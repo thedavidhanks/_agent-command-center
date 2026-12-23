@@ -58,22 +58,22 @@ function folderPreviewSummary(f: FolderFactsView): string {
   const container = f.runtime === 'devcontainer' ? "the folder's own dev container" : 'an ACC container that mounts only this folder';
   return [
     `ACC will add the folder ${f.relPath} as the project ${f.name}.`,
-    'ACC writes nothing in the folder, so only its own database record changes.',
+    'ACC writes nothing in the folder. It only adds a record to its own database.',
     `The project's agents will run in ${container}.`,
   ].join(' ');
 }
 
 function clonePreviewSummary(preview: AddClonePreview): string {
   if (!preview.url) {
-    return "ACC can't build a plan for this input yet. Fix the problems below, then show the preview again.";
+    return "ACC can't build a plan for this input yet. Fix the problems below. Then show the preview again.";
   }
   if (!preview.place) {
-    return `ACC will clone ${preview.url}, but it can't finish the plan yet. Fix the problems below, then show the preview again.`;
+    return `ACC will clone ${preview.url}. It can't finish the plan yet. Fix the problems below. Then show the preview again.`;
   }
   return [
     `ACC will clone ${preview.url} into its own Docker volume, ${preview.place.volume}.`,
     `The container ${preview.place.container} will mount only that volume.`,
-    'ACC writes nothing on your host, so your workspace stays unchanged.',
+    'ACC writes nothing on your host. Your workspace stays unchanged.',
   ].join(' ');
 }
 

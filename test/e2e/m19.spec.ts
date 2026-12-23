@@ -230,6 +230,9 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   expect(await cloneDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
   await expect(page.getByTestId('clone-command')).toBeVisible();
   await bothSchemes(page, 'The Add project origin preview with details open');
+  // Close it again, so the clone below confirms with the details closed.
+  await cloneDetails.locator('summary').click();
+  expect(await cloneDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
 
   await confirm.click();
   const result = page.getByTestId('clone-result');
