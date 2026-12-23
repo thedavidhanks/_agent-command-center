@@ -1,7 +1,7 @@
 // The "needs you" list, its counts, and the sign-in reminder settings
 // (spec sections 6.8, 6.9, and 6.16). A later milestone redesigns every page
 // with the impeccable skill, so this stays plain.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { countsLabel, tabTitle, type Alert, type AlertCounts, type AlertList } from '../shared/alerts';
 import type { ServerEvent } from '../shared/events';
 import { api, type SigninSnapshot } from './api';
@@ -129,11 +129,16 @@ function AlertItem(props: {
 export function NeedsYou({ list, reload }: { list: AlertList; reload: () => void }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const autoOpened = useRef(false);
 
-  // Open the first alert when nothing is open yet.
+  // Open the first alert once, when the list first has one. After that, only
+  // Dave and the "next alert" rule open alerts, so a collapsed alert stays closed.
   useEffect(() => {
-    if (openId === null && list.needYou[0]) setOpenId(list.needYou[0].id);
-  }, [list, openId]);
+    if (!autoOpened.current && list.needYou[0]) {
+      autoOpened.current = true;
+      setOpenId(list.needYou[0].id);
+    }
+  }, [list]);
 
   const act = (p: Promise<unknown>) =>
     p.then(
