@@ -133,6 +133,11 @@ The app fails, even if it technically works, in any of these cases:
       records of all projects.
    2. A repo dev container that VS Code built may hold both GitHub accounts.
       ACC can only warn about it.
+
+   Dave decided on 2026-12-23 that ACC clones a project that he adds by git
+   origin into its own Docker volume, which ACC manages. The project's agent
+   container mounts only that volume, so it can't see another project's
+   files (section 6.2).
 2. The app edits another project's files without Dave pressing a button that
    says what will change.
 3. The app pushes to GitHub or merges anything that Dave did not ask for.
@@ -277,6 +282,17 @@ folder or by git origin. A separate milestone is changing the code, and it
 will report the exact details. Until then, the items below describe the scan
 that was built.
 
+Dave made two more decisions on 2026-12-23 about projects that he adds by git
+origin.
+
+1. Dave decided on 2026-12-23 that ACC clones such a project and works on it
+   inside ACC's containers. ACC therefore needs no access to `~/workspace`.
+   Dave noted that `~/workspace` may not exist on his other computers.
+2. Dave decided on 2026-12-23 that each cloned project lives in its own
+   Docker volume, which ACC manages. The project's agent container mounts
+   only that volume. As a result, no project can see another project's
+   files.
+
 1. The app container mounts the host's `~/workspace` at `/workspace`.
 2. The indexer walks `/workspace` to a depth of three folders. It skips
    `node_modules`, `.git`, `.venv`, and folders whose names start with
@@ -353,6 +369,13 @@ container definition that ACC keeps in its own folder. The project's repo
 stays unchanged. Some projects need tools and logins that exist only on the
 Windows host today. For example, `claude-convos/travel-assistant` uses the
 Playwright MCP server, which needs a browser.
+
+Dave decided on 2026-12-23 that a project that he adds by git origin is
+cloned and worked on inside ACC's containers. ACC then needs no access to
+`~/workspace`, which may not exist on his other computers. Dave also decided
+on 2026-12-23 that each cloned project lives in its own Docker volume, which
+ACC manages. The project's ACC container mounts only that volume as its
+project folder. A separate milestone is changing the code (section 6.2).
 
 1. ACC stores each definition in `_agent-command-center/containers/<slug>/`.
    A definition is a Dockerfile and a list of mounts and environment
