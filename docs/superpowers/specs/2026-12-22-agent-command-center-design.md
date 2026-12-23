@@ -278,9 +278,9 @@ He gave these three points.
    or GitHub as its origin (section 6.11).
 
 This decision replaces the scan in the items below with adding projects by
-folder or by git origin. A separate milestone is changing the code, and it
-will report the exact details. Until then, the items below describe the scan
-that was built.
+folder or by git origin. Milestone M19 built this change. The items below
+describe the scan that ACC ran before M19. ACC no longer runs that scan. It
+now only indexes the projects that Dave adds, by folder or by git origin.
 
 Dave made two more decisions on 2026-12-23 about projects that he adds by git
 origin.
@@ -375,7 +375,7 @@ cloned and worked on inside ACC's containers. ACC then needs no access to
 `~/workspace`, which may not exist on his other computers. Dave also decided
 on 2026-12-23 that each cloned project lives in its own Docker volume, which
 ACC manages. The project's ACC container mounts only that volume as its
-project folder. A separate milestone is changing the code (section 6.2).
+project folder. Milestone M19 built this change (section 6.2).
 
 1. ACC stores each definition in `_agent-command-center/containers/<slug>/`.
    A definition is a Dockerfile and a list of mounts and environment
@@ -653,6 +653,24 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
     "needs you" list. The control center added this repeat after a single
     evening window went unanswered.
 
+#### The browser terminal
+
+11. Dave opens the terminal from a sign-in alert, a sign-in reminder, or the
+    Google sign-in section on the settings page. The terminal runs the fixing
+    command over a real TTY inside the right container. Dave approved
+    `xterm.js` for this terminal on 2026-12-23, together with the dependency.
+    Dave also approved the terminal's screens on 2026-12-23, through his own
+    UI review of early screenshots of the panel.
+12. The terminal starts a closing countdown only after its command exits with
+    code 0. The coordinator of the build proposed a 5-second countdown. The
+    first build used that proposal. Dave decided at 20:10 UTC on 2026-12-23
+    to raise it to 20 seconds. The longer time meets WCAG 2.2.1
+    (Timing Adjustable) better. It gives Dave more time to find and use a
+    "Keep it open" button from the keyboard before the panel closes. A "Keep
+    it open" button cancels the countdown. The panel then stays open. A
+    non-zero exit, an error, or a disconnect never starts the countdown. A
+    failed sign-in therefore stays on screen. Dave can then read it.
+
 ### 6.9 Alerts in the browser
 
 1. The page header shows a count of items that need Dave.
@@ -660,7 +678,8 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
 3. The app shows alerts only inside its own page and in the tab title. It
    sends no desktop notification and plays no sound. Dave decided this on
    2026-12-22.
-4. Phase 7 adds phone push. That work starts as a GitHub issue.
+4. Phase 7 adds phone push through ntfy. Phase 7 started as a GitHub issue.
+   Phase 7 is now built (section 8).
 
 #### Order of the "needs you" list
 
@@ -692,6 +711,44 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
     the same conversation is a new alert, and it is not postponed.
 12. Postponing a scheduled sign-in reminder stops its hourly repeat until the
     next morning or evening hour.
+
+#### Phone push
+
+Dave chose ntfy as the push service on 2026-12-23 at 18:31 UTC. He already
+reads ntfy on his phone through its Android app. The default server is the
+hosted `https://ntfy.sh`. The settings page lets Dave point it at a
+self-hosted server instead.
+
+13. ACC pushes a notification to Dave's phone only for a "needs you" alert
+    that is still open once a delay has passed. The push does not happen at
+    the moment the alert is raised. The delay defaults to 2 minutes. The
+    settings page's "Push after" field lets Dave change it, including to 0
+    for an immediate push.
+14. A push for a project's alert needs both the global phone-alerts switch on
+    the settings page and that project's own phone-alerts switch to be on.
+    Dave made this decision at 18:47 UTC on 2026-12-23. An alert with no
+    project, such as a Google sign-in reminder, follows only the global
+    switch. ACC checks the global switch twice: once when the alert is
+    raised, and again when the delay ends. ACC checks a project's switch only
+    once, when the delay ends. Turning a project's switch off during the
+    delay therefore still stops that push.
+15. Every project's phone-alerts switch starts off. This includes a project
+    that existed before this feature. Dave made this decision at 19:43 UTC on
+    2026-12-23. Dave turns the switch on, project by project, before that
+    project's alerts reach his phone.
+16. A push message always names the alert's kind. It also names the
+    project's display name by default. Dave can turn on "Never name the
+    project in a push" on the settings page to drop the project's name from
+    every push. That setting is off by default. A push message never carries
+    a URL, a path, a token, file contents, code, a prompt, or tool input.
+17. ACC keeps the ntfy server URL, the topic, and the access token in a file
+    outside SQLite, the same way it keeps the Asana tokens and the Bitbucket
+    settings. A route can report only whether a topic and a token are
+    configured. A route may also report the topic's last 3 characters. No
+    route ever returns the full topic or the full token.
+18. ACC batches several alerts that become push-worthy within a short window
+    into one message. ACC also waits at least a minute between two pushes. A
+    burst of alerts therefore does not become a burst of pushes.
 
 ### 6.10 GitHub accounts
 
@@ -759,21 +816,40 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
    the account, and commits the files.
 5. The app adds the remote. Dave decided on 2026-12-23 that Bitbucket joins
    the NAS and GitHub as an origin choice. Each new project still creates its
-   own git repo. A separate milestone is adding Bitbucket to the form and the
+   own git repo. Milestone M19 added Bitbucket to the creation form and the
    code.
    - For the NAS, the app creates a bare repository over SSH and adds it as
      `origin`. Dave enters the NAS host, SSH user, and base path on the
-     settings page. The page offers the values of the existing `meal-planner`
-     remote as defaults: host `192.168.1.85`, user `dphanks`, and base path
-     `/volume1/Backup/git-workspace`. The app's SSH key lives in the
-     `acc-ssh` volume, so it survives a rebuild. The settings page can
+     settings page. The page offers placeholder defaults instead of Dave's
+     real values: host `your-nas-host`, user `your-nas-user`, port 22, and
+     base path `/volume1/git-workspace`. A private defaults file outside the
+     repo, or a value Dave already saved on the settings page, supplies
+     Dave's real values instead (section 10, item 7). The app's SSH key lives
+     in the `acc-ssh` volume, so it survives a rebuild. The settings page can
      generate the key, show the public key for Dave to add to the NAS, and
      test the connection. If the
      test fails, the page shows the steps to enable SSH and the Git Server
      package on the Synology.
+   - ACC never accepts a NAS host key on its own. Dave decided on 2026-12-23
+     that he checks the NAS's current host key once on the settings page. He
+     trusts it there. After that, every SSH command ACC makes to the NAS
+     refuses to run unless the NAS still offers that exact key. This rule
+     covers four commands:
+     1. The connection test needs the trusted key.
+     2. The bare-repository create above needs the trusted key.
+     3. The first push needs the trusted key.
+     4. A volume clone (section 6.2) needs the trusted key.
+
+     A changed key needs a fresh check and a fresh trust from Dave before ACC
+     will use the NAS again.
    - For GitHub, the app creates a private repository with
      `gh repo create` under the chosen account and adds it as `origin`. The
      app shows what it will create and waits for Dave to confirm.
+   - For Bitbucket, the app creates a private repository under the workspace
+     that Dave set on the Bitbucket settings page, and adds it as `origin`.
+     Bitbucket is a work host only. The form offers it only to work projects.
+     Dave types the exact `workspace/repo` to confirm it before ACC creates
+     the repository.
 6. The app pushes the first commit to the remote and indexes the project.
 7. ACC makes no automatic backup push. A NAS remote works like any other
    remote. A push to it happens only when Dave runs one or allows an agent to
@@ -857,6 +933,13 @@ its branch.
    environment that runs the operation.
 9. A topic project without git has no worktree. Its tasks work in the
    project folder.
+9a. Dave decided on 2026-12-23 that a volume (cloned) project's tasks get a
+   branch and a worktree too, the same as a workspace project's. ACC's own
+   container can't mount a project's volume. Every git and file operation for
+   such a task's worktree therefore runs through the project's own running
+   container instead of through ACC's container. A task refuses to start
+   when that container can't be reached or started. ACC can't promise a
+   branch and a worktree that it never confirmed it can create.
 10. Dave can choose "work in the main checkout" for a quick task that needs
     no branch.
 11. When Dave marks a task done, ACC offers to remove the worktree. ACC
@@ -1194,6 +1277,28 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
     Haiku. ACC passes them as `ANTHROPIC_DEFAULT_OPUS_MODEL`,
     `ANTHROPIC_DEFAULT_SONNET_MODEL`, and `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
 11. Dave can pin a model on any task or project. A pin overrides the rules.
+    Dave decided on 2026-12-23 how the two pins relate. A task's own pin
+    always wins over its project's pin. A project's pin applies to every task
+    in that project which has no pin of its own.
+
+    The order in which a session picks its lead model, including where a
+    project's pin falls against the provider's model, is the builder's call
+    rather than a decision Dave made (section 12, item 136). A session picks
+    its lead model in this order:
+    1. ACC uses a model chosen for that one conversation, when there is one.
+    2. Otherwise ACC uses the task's pin, when there is one.
+    3. Otherwise ACC uses the project's pin, when there is one.
+    4. Otherwise ACC uses the model that the session's provider sets, when
+       one is set. ACC picks the provider from three sources, in this
+       order:
+       1. ACC uses the project's own provider, when the project has one.
+       2. Otherwise, when the project runs in its repository's own dev
+          container, ACC uses that container's `ANTHROPIC_MODEL` setting.
+       3. Otherwise, ACC uses its default provider.
+    5. Otherwise ACC uses the default lead model, Opus, unless the session's
+       provider came from sub-item 2 above, the project's own dev container.
+       In that case ACC passes no model, and the container's own setting
+       decides.
 
 #### Usage records
 
@@ -1555,8 +1660,17 @@ An agent built and tested the dev container on the Windows desktop.
    - A trial run that tries `git push` is denied.
    - An adopted agent shows its live time to completion and cost next to its
      trial numbers.
-8. **Phase 7: phone alerts.** This phase starts as a GitHub issue filed with
-   the `github-workflow` plugin's `create-github-issue` skill.
+8. **Phase 7: phone alerts.** This phase started as a GitHub issue. The
+   `github-workflow` plugin's `create-github-issue` skill filed that issue as
+   issue #1. Dave approved filing it on 2026-12-23. Phase 7 is built.
+   - A "needs you" alert reaches Dave's phone through ntfy once its delay has
+     passed. This only happens when phone alerts are on both globally and
+     for that alert's project.
+   - The push message always names the alert's kind. It also names the
+     project's name by default. Dave can turn on "Never name the project in
+     a push" to drop the project's name.
+   - Every project's phone-alerts switch starts off. Dave turns it on,
+     project by project, before that project's alerts reach his phone.
 
 ## 9. Stack
 
@@ -1590,6 +1704,34 @@ An agent built and tested the dev container on the Windows desktop.
    container that mounts `claude-code-config` can read that secret. The app
    accepts this risk because Dave is the only user and every such container
    is his.
+7. The repo is public. The code ships placeholders for every account
+   identity, the NAS, and the Vertex project. The code's placeholders are:
+
+   1. The login placeholder is `your-personal-login`.
+   2. The name placeholder is `Your Name`.
+   3. The email placeholder is `you@example.com`.
+   4. The NAS user placeholder is `your-nas-user`.
+   5. The Vertex project placeholder is `your-gcp-project`.
+
+   Other parts of the repo still carry real detail. That detail falls into
+   four kinds:
+
+   1. Dave's real accounts.
+   2. His real Vertex project.
+   3. His real Windows user folder.
+   4. Some of his real project names.
+
+   Section 12, item 135, lists every file and folder that still carries one
+   of them.
+
+   Dave decided on 2026-12-23 that his real account, NAS, and Vertex project
+   values live in a private defaults file outside the repository, instead of
+   in the shipped code. ACC reads that file at startup. A value Dave already
+   saved on a settings page always wins over it. A test fixture once named
+   its Asana workspace "Rice University." It now uses a synthetic name
+   instead. Dave also decided on 2026-12-23 that ACC does not rewrite the
+   git history that carries his earlier, real personal data. He chose to
+   leave that history as it is.
 
 ## 11. Left to the builder
 
@@ -1659,8 +1801,8 @@ These are proposals. Dave can overturn any of them.
 10. ACC containers share the `acc-runner` base image but each project gets
     its own container.
 11. ACC containers hide nested project folders behind empty volumes.
-12. The NAS settings default to the values of the existing `meal-planner`
-    remote.
+12. Moved to section 6.11, in the NAS bullet, after Dave's decision on
+    2026-12-23.
 13. The daily instance runs as a Docker Compose service, separate from the
     development instance (section 6.17). The compose file is built in
     Phase 2.
@@ -1732,7 +1874,9 @@ These are proposals. Dave can overturn any of them.
 ### Calls from the autonomous build, 2026-12-23
 
 The builders added items 55 to 129 on 2026-12-23 during the autonomous build.
-Each item waits for Dave's review. The items come from three sources.
+Each item waits for Dave's review. The items come from three sources. Later
+work added more items below. Each later item sits under its own heading,
+which names the work that added it.
 
 1. The "Proposed spec updates" section of
    `docs/spikes/2026-12-23-phase2-spikes.md` supplied items 55 to 66.
@@ -1797,12 +1941,8 @@ Each item waits for Dave's review. The items come from three sources.
 69. Git ignores the per-project definitions under `containers/<slug>/`. The
     folder names carry real project names, and the repo is public
     (`containers/.gitignore`).
-70. Server defaults in `src/server/settings.ts` and
-    `src/server/runtime/constants.ts` hold Dave's name, email addresses,
-    GitHub logins, NAS user, and employer. The repo is public. Dave should
-    decide whether to replace them with placeholders.
-71. Test fixtures use "Rice University" as an Asana workspace name. Dave
-    should decide whether that name may stay in the public repo.
+70. Moved to section 10, item 7, after Dave's decision on 2026-12-23.
+71. Moved to section 10, item 7, after Dave's decision on 2026-12-23.
 72. `.npmrc` sets `ignore-scripts=true`, so npm runs no dependency's install
     script. `better-sqlite3` ships prebuilt binaries, and its `node-gyp`
     rebuild would fail without a full Python.
@@ -1877,9 +2017,8 @@ Each item waits for Dave's review. The items come from three sources.
     `gcloud auth login --update-adc` rewrites that file. The time therefore
     catches a sign-in that Dave makes while the old one still works.
 92. ACC raises no sign-in reminder while it does not know the sign-in time.
-93. The browser terminal for sign-in is not built.
-    `POST /api/settings/signin/signed-in` records a sign-in until the
-    terminal exists (section 11, item 6).
+93. Moved to section 6.8, items 11 and 12, after Dave's decision on
+    2026-12-23.
 
 #### Creation and catalog
 
@@ -1963,8 +2102,7 @@ Each item waits for Dave's review. The items come from three sources.
      item 17.
 119. A task model pin stores an alias such as `sonnet`. The pin then follows
      a change to the model IDs in Settings.
-120. A project-level model pin is not built. It waits on Dave's decision about
-     how a project pin relates to the project's provider setting.
+120. Moved to section 6.20, item 11, after Dave's decision on 2026-12-23.
 121. The model ID settings refuse a family alias such as `opus`. The session
      environment needs the full Vertex ID. A change to a model ID applies to
      new sessions.
@@ -1993,3 +2131,95 @@ Each item waits for Dave's review. The items come from three sources.
      the models on the draft afterward.
 129. A suggestion's evidence does not link to the cited calls. No route
      returns those records by ID in one call.
+
+#### Found while building M23 to M26
+
+130. The Bitbucket volume fill removes whatever already sits at the
+     credentials path before it writes a fresh one. That removal covers two
+     cases:
+     1. A plain file was already there.
+     2. A symlink was already there.
+
+     The builder added this hardening on 2026-12-23. A planted symlink could
+     otherwise make the fill write the Bitbucket token through the symlink
+     to a path outside the volume (section 6.10, item 6).
+131. Every consumer of `accounts.identities` that would hand a placeholder
+     login or a placeholder commit name and email to a real action refuses
+     instead of running with the fake value. Four consumers refuse this way:
+     1. A running task's or session's `gh` command refuses.
+     2. Creation's `gh repo create`, and its `git config user.name` and
+        `user.email`, refuse.
+     3. Cloning a project by its GitHub origin refuses.
+     4. Filling a split GitHub login volume refuses.
+
+     A session or an ACC container simply gets no `GIT_AUTHOR_NAME` or
+     `GIT_AUTHOR_EMAIL` while an account's identity is still the placeholder.
+     Git's own commit refusal therefore covers that case instead of a
+     separate check (section 6.10, item 3).
+132. ACC reads the phone-push delay once, at the moment it schedules an
+     alert's timer. ACC never reads that delay again for the same alert.
+     Changing the delay on the settings page therefore changes the wait only
+     for an alert that is raised after the change (section 6.9).
+133. A pending phone push lives only in the server's memory. A restart drops
+     every push that was still waiting out its delay when the server
+     stopped. ACC sends no catch-up push for it when the server comes back.
+     The builder accepted this gap for a single-user local tool (section
+     6.9).
+134. A checkbox, a radio button, and the sign-in terminal's "Keep it open"
+     button are at least 24 by 24 pixels. Two such controls in a row also
+     keep at least 24 pixels between them. Both measurements meet WCAG 2.2's
+     minimum target size.
+
+#### Found during the 2026-12-23 docs sync
+
+135. Section 10, item 7, points here for the complete list of real detail
+     that the public repo still carries. The coordinator of the 2026-12-23
+     build left every item below in place.
+     1. `src/server/hook/install.ts` sets a constant, `DEFAULT_WINDOWS_HOME`,
+        to Dave's real Windows user folder. That line is code which runs, not
+        a comment.
+     2. Comments in `src/server/paths.ts` and
+        `src/server/history/vscode-links.ts` also show that folder.
+     3. `.devcontainer/devcontainer.json` shows that folder, and it also
+        shows Dave's real Vertex project.
+     4. `deploy/.env.example` and `docs/spikes/scripts/devcontainer-up-host.mjs`
+        show that folder as well.
+     5. `docs/build/DAILY.md`, `docs/build/DEVELOPING.md`, and
+        `docs/spikes/2026-12-23-phase2-spikes.md` show that folder too.
+     6. About 15 files under `test/` show that folder, among them
+        `test/helpers/fixture.ts` and `test/paths.test.ts`.
+     7. `.devcontainer/login.sh`, `CLAUDE.md`, `README.md`, and
+        `docs/spikes/2026-12-23-phase2-spikes.md` show Dave's real Vertex
+        project, beyond the devcontainer file named in item 3.
+     8. `.claude/settings.json`, `.devcontainer/login.sh`, and `README.md`
+        show Dave's real GitHub and Google accounts.
+     9. Dave decided on 2026-12-23 that `.devcontainer/post-create.sh` must
+        not hard-code his commit name and email. The script now reads
+        `GIT_USER_NAME` and `GIT_USER_EMAIL` from the repo root's
+        git-ignored `.env` file, and it leaves the global git identity
+        unchanged for a key which `.env` does not set. `.env.example` lists
+        those keys with placeholder values only. The real commit name and
+        email which the script used to hard-code still remain in this
+        repo's git history.
+     10. About 30 files under `test/`, plus `src/web/PRODUCT.md`,
+         `src/shared/types.ts`, `src/server/auth/runtime-exec.ts`,
+         `.devcontainer/devcontainer.json`, and
+         `docs/spikes/2026-12-23-phase2-spikes.md`, use some of Dave's real
+         project names.
+     11. CLAUDE.md names Dave's real Vertex project. CLAUDE.md names no real
+         account and no real project name. This design spec names Dave's
+         real accounts, his real Vertex project, his real project names,
+         his real Windows user folder, and his real commit name and email,
+         throughout its own narrative text, because it records the design
+         and the build as they actually happened.
+     12. Several files under `test/` use a short macOS-style username in a
+         path. Nobody has confirmed whether that username is the real
+         account on Dave's MacBook. Those files are
+         `test/claude-records.test.ts`, `test/history.test.ts`,
+         `test/paths.test.ts`, `test/runtime-acc-container.test.ts`, and
+         `test/runtime-devcontainer.test.ts`.
+
+     Dave has not decided whether to replace any of it.
+136. Section 6.20, item 11, describes the order in which a session picks its
+     lead model. That order, including a project's pin winning over the
+     provider's model, is the builder's call. Dave has not decided on it.

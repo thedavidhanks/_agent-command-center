@@ -1,8 +1,11 @@
 // Browser tests for milestone M25: phone push alerts through ntfy (Phase 7,
 // GitHub issue #1). The launcher gives the push sender a recording fake
 // fetch (see server.mjs, "pushFetch"), so no test reaches the network.
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 import { clearAlerts, expectAccessible, projectId } from './helpers.js';
+
+const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
@@ -13,6 +16,21 @@ async function bothSchemes(page: Page, label: string): Promise<void> {
     await expectAccessible(page, `${label} in ${scheme} mode`);
   }
   await page.emulateMedia({ colorScheme: 'light' });
+}
+
+/** Saves one section in light and dark mode for design review. */
+async function shootSection(page: Page, section: Locator, name: string): Promise<void> {
+  if (process.env.CI) return;
+  mkdirSync(SCREENS, { recursive: true });
+  // The sticky rail would cover part of a section that the shot scrolls to.
+  const unstick = await page.addStyleTag({ content: '.rail { position: static !important; }' });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(200);
+    await section.screenshot({ path: `${SCREENS}/${name}-${scheme}.png` });
+  }
+  await unstick.evaluate((el) => (el as Element).remove());
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
 async function pushCalls(request: APIRequestContext): Promise<{ kind: string; method?: string; headers?: Record<string, string> }[]> {
@@ -29,6 +47,7 @@ test('Dave saves the push settings, the topic and token never come back, and a t
   const section = page.getByTestId('push-section');
   await expect(section.getByRole('heading', { name: 'Phone push' })).toBeVisible();
   await expect(section).toContainText('not set up');
+  await shootSection(page, section, 'settings-phone-push');
 
   await section.getByLabel('ntfy server').fill('https://ntfy.example.invalid');
   await section.getByLabel('Topic').fill('acc-e2e-made-up-topic');
@@ -47,6 +66,7 @@ test('Dave saves the push settings, the topic and token never come back, and a t
   await section.getByTestId('push-test').click();
   await expect(section).toContainText('ACC sent a test push.');
   await bothSchemes(page, 'The push settings');
+  await shootSection(page, section, 'settings-phone-push-ready');
 
   const calls = await pushCalls(request);
   expect(calls).toHaveLength(1);
@@ -87,6 +107,7 @@ test("The per-project Phone alerts switch starts off, toggles from the keyboard,
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(400);
   await expectAccessible(page, 'Project settings with the phone alerts switch in dark mode');
+  await shootSection(page, section, 'project-phone-alerts');
   await page.emulateMedia({ colorScheme: 'light' });
 
   await page.setViewportSize({ width: 390, height: 844 });

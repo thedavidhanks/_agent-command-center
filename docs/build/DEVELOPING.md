@@ -14,6 +14,15 @@ Run this line in every shell before `node` or `npm`:
 export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
 ```
 
+## Git identity in the dev container
+
+`.devcontainer/post-create.sh` sets the dev container's global git identity
+from `GIT_USER_NAME` and `GIT_USER_EMAIL` in the repo root's `.env` file.
+Git ignores `.env`, so each machine keeps its own copy. `.env.example` at the
+repo root lists the keys that `.env` can set, with placeholder values. Copy
+it to `.env` and fill in the real values. The script leaves the git name or
+the git email unchanged when `.env` does not set the matching key.
+
 ## Installing
 
 The project's `.npmrc` sets `ignore-scripts=true`.
