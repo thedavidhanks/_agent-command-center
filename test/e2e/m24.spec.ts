@@ -2,8 +2,11 @@
 // (milestone M24, spec sections 6.10, item 6, and 12, item 51). The launcher
 // gives the volume service a fake Docker CLI with one in-memory volume (see
 // server.mjs, rule 13), so no test runs docker or reads a real credential file.
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 import { clearAlerts, expectAccessible } from './helpers.js';
+
+const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
 const TOKEN = 'bb-e2e-m24-fake-token';
 
@@ -32,6 +35,21 @@ async function bothSchemes(page: Page, label: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+/** Saves one section in light and dark mode for design review. */
+async function shootSection(page: Page, section: Locator, name: string): Promise<void> {
+  if (process.env.CI) return;
+  mkdirSync(SCREENS, { recursive: true });
+  // The sticky rail would cover part of a section that the shot scrolls to.
+  const unstick = await page.addStyleTag({ content: '.rail { position: static !important; }' });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(200);
+    await section.screenshot({ path: `${SCREENS}/${name}-${scheme}.png` });
+  }
+  await unstick.evaluate((el) => (el as Element).remove());
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
 async function expectNoSideScroll(page: Page, label: string): Promise<void> {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(wide, `${label} scrolls sideways by ${wide}px`).toBeLessThanOrEqual(1);
@@ -54,6 +72,7 @@ test('Settings shows a missing volume, and Dave previews and fills it after savi
   await expect(status.locator('.tag')).toHaveText('not created');
   await expect(status).toContainText('Docker has no volume named bitbucket-config.');
   await bothSchemes(page, 'The bitbucket-config volume, missing');
+  await shootSection(page, section, 'settings-bitbucket-volume');
 
   // With no stored token, the preview lists the problem and confirming is disabled.
   await status.getByRole('button', { name: 'Preview filling bitbucket-config' }).click();
@@ -89,6 +108,8 @@ test('Settings shows a missing volume, and Dave previews and fills it after savi
   );
   await expect(status.locator('.tag')).toHaveText('filled');
   await expect(status).toContainText('x-bitbucket-api-token-auth @ bitbucket.org');
+  await bothSchemes(page, 'The bitbucket-config volume, filled');
+  await shootSection(page, section, 'settings-bitbucket-volume-filled');
 
   const fills = (await fakeCalls(request)).slice(before).filter((c) => c.containerKind === 'acc.kind=bitbucket-volume-fill');
   expect(fills).toHaveLength(1);
