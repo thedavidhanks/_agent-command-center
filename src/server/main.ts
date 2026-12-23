@@ -46,6 +46,8 @@ async function main(): Promise<void> {
   ctx.review.start();
   // Usage outcomes, trial cleanup after a restart, the weekly advisor, and adoption checks (spec section 6.20).
   ctx.trials.start().catch((err: unknown) => app.log.error(err, 'trials start failed'));
+  // Removes sign-in terminal containers that a crash left behind (milestone M21).
+  ctx.terminals.sweep().catch((err: unknown) => app.log.error(err, 'terminal sweep failed'));
 }
 
 main().catch((err: unknown) => {

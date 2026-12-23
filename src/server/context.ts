@@ -54,6 +54,7 @@ import { createTrials, type TrialsModule, type TrialsOptions } from './trials/in
 import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
 import { Docker } from './runtime/docker.js';
 import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
+import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 
 export interface AppContext {
   config: Config;
@@ -99,6 +100,8 @@ export interface AppContext {
   ghVolumes: GhVolumeService;
   /** Reads a running runtime's effective Claude setup (milestone M17). */
   effectiveSetup: EffectiveSetupService;
+  /** The browser terminal for sign-in (milestone M21). */
+  terminals: TerminalService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -160,6 +163,19 @@ export interface ContextOptions {
   ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
   /** Replaces how the effective setup read finds and runs in a runtime, for the browser tests (milestone M17). */
   effectiveSetup?: Partial<Pick<EffectiveSetupDeps, 'getHandle' | 'exec'>>;
+  /**
+   * Replaces the browser terminal's parts, for tests (milestone M21). Under
+   * Vitest, the Docker Engine API is off unless a test injects a backend or
+   * sets ACC_DOCKER_TESTS=1.
+   */
+  terminals?: {
+    backend?: TtyBackend;
+    runtimes?: TerminalRuntimeSource;
+    runner?: CommandRunner;
+    image?: string;
+    maxOpen?: number;
+    idleMs?: number;
+  };
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -406,6 +422,38 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  // The browser terminal for sign-in (milestone M21). The browser names a
+  // purpose and an ACC id, and the terminal module picks the container.
+  const refusingBackend: TtyBackend = {
+    open: async () => {
+      throw new Error('The Docker Engine API is off in tests. Inject a terminal backend or set ACC_DOCKER_TESTS=1.');
+    },
+  };
+  const terminals = createTerminals({
+    instance: config.instance,
+    docker: opts.terminals?.runner ? new Docker(opts.terminals.runner) : runtime.docker,
+    alerts,
+    auth,
+    monitorRuntimes: opts.runtimeSource ?? runtimeMonitor,
+    runtimes: opts.terminals?.runtimes,
+    records: () => runtime.store.list(),
+    ghVolumes,
+    gcloudVolume: () => runtime.volumes.gcloud,
+    ghVolumeNames: () => ({ personal: runtime.volumes.ghPersonal, work: runtime.volumes.ghWork }),
+    ghLogins: () => {
+      const ids = settings.get('accounts.identities');
+      return { personal: ids.personal?.login ?? '', work: ids.work?.login ?? '' };
+    },
+    image: () => opts.terminals?.image ?? runtime.runnerImage,
+    extraLabels: () => runtime.extraLabels,
+    network: opts.runtime?.network ?? null,
+    backend: opts.terminals?.backend ?? (!underTest || process.env.ACC_DOCKER_TESTS === '1' ? undefined : refusingBackend),
+    clock,
+    maxOpen: opts.terminals?.maxOpen,
+    idleMs: opts.terminals?.idleMs,
+    log: opts.log,
+  });
+
   return {
     config,
     db,
@@ -434,7 +482,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     review,
     trials,
     ghVolumes,
+    terminals,
     async close() {
+      await terminals.closeAll();
       hook.stop();
       review.stop();
       trials.stop();

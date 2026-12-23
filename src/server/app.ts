@@ -51,6 +51,7 @@ import type { GhVolumeService } from './accounts/gh-volumes.js';
 import { effectiveSetupRoutes } from './project-settings/effective-routes.js';
 import type { EffectiveSetupService } from './project-settings/effective.js';
 import { modelChoicesRoutes } from './routes/model-choices.js';
+import { terminalRoutes, type TerminalService } from './terminal/index.js';
 
 export interface AppDeps {
   config: Config;
@@ -84,6 +85,8 @@ export interface AppDeps {
   ghVolumes?: GhVolumeService;
   /** Milestone M17. Optional, so older callers still build an app. */
   effectiveSetup?: EffectiveSetupService;
+  /** Milestone M21. Optional, so older callers still build an app. */
+  terminals?: TerminalService;
   logger?: boolean;
 }
 
@@ -92,12 +95,16 @@ export const VERSION = '0.1.0';
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: deps.logger ?? false });
 
+  // The WebSocket plugin registers first, so its onRequest hook marks an
+  // upgrade before the local-only check runs. When that check refuses an
+  // upgrade, the plugin then destroys the raw socket instead of leaving it
+  // open (milestone M21).
+  await app.register(fastifyWebsocket);
+
   // A hook in a dev container addresses host.docker.internal. Only hook
   // routes with a valid secret may do that (spec 6.7, item 15, and 10, item 6).
   const hook = deps.hook;
   app.addHook('onRequest', createLocalOnlyHook(hook ? { hookSecretValid: (req) => hook.verify(req.headers[SECRET_HEADER]) } : {}));
-
-  await app.register(fastifyWebsocket);
 
   app.get('/api/health', async () => ({ ok: true, instance: deps.config.instance, version: VERSION }));
 
@@ -120,6 +127,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(accountRoutes, { settings: deps.settings, ghVolumes: deps.ghVolumes });
   if (deps.effectiveSetup) await app.register(effectiveSetupRoutes, { effectiveSetup: deps.effectiveSetup });
   await app.register(modelChoicesRoutes, { settings: deps.settings });
+  if (deps.terminals) {
+    const terminals = deps.terminals;
+    await app.register(terminalRoutes, { terminals });
+    app.addHook('onClose', async () => terminals.closeAll());
+  }
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

@@ -37,6 +37,11 @@
 //      with in-memory volumes and a fake token reader. No test runs docker,
 //      reads a real gh volume or token, or reaches GitHub. The accounts use
 //      invented logins.
+//  11. Milestone M21 gives the browser terminal a fake TTY backend, a fake
+//      runtime list, and a fake Docker CLI for its throwaway containers. The
+//      fake TTY prints scripted sign-in text and echoes what Dave types. It
+//      never runs a command, and it records only the container, the user,
+//      and the command, never the input.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -336,6 +341,74 @@ const ghTokenReader = async (login) => {
   return token;
 };
 
+// ---- The browser terminal fakes (milestone M21) --------------------------------
+// The fake TTY stands in for the Docker Engine API. It prints a scripted
+// sign-in prompt, echoes each typed key, and ends when a line is entered:
+// "ok" exits with code 0, and anything else exits with code 1.
+const { Duplex } = await import('node:stream');
+const terminalRuntimes = [
+  { name: 'acc-dev-meal-planner', containerId: 'e2e0'.repeat(16), user: 'vscode', cwd: '/workspaces/meal-planner', volumes: { gcloud: 'gcloud-config', gh: 'gh-config-personal' } },
+];
+const TERMINAL_BANNERS = {
+  gcloud:
+    'Go to the following link in your browser, and complete the sign-in prompts:\r\n\r\n    https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=e2e-fake.apps.example\r\n\r\nOnce finished, enter the verification code provided in your browser: ',
+  gh: '! First copy your one-time code: E2E0-F4KE\r\nOpen this URL to continue in your web browser: https://github.com/login/device\r\nType ok when you are done: ',
+};
+const fakeTty = {
+  open: async (spec) => {
+    const cmd = spec.argv.includes('gcloud') ? 'gcloud' : spec.argv.includes('gh') ? 'gh' : 'other';
+    fakeCalls.push({ kind: 'terminal', container: spec.container, user: spec.user, argv: spec.argv.filter((a) => !a.startsWith('/tmp/acc/term/')) });
+    let line = '';
+    let code = null;
+    let running = true;
+    const stream = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        for (const ch of chunk.toString('utf8')) {
+          if (!running) break;
+          if (ch === '\r' || ch === '\n') {
+            stream.push(Buffer.from('\r\n'));
+            code = line.trim() === 'ok' ? 0 : 1;
+            stream.push(Buffer.from(code === 0 ? 'You are now logged in.\r\n' : 'The sign-in failed.\r\n'));
+            running = false;
+            setTimeout(() => stream.push(null), 50);
+          } else if (ch === '\u007f') {
+            line = line.slice(0, -1);
+            stream.push(Buffer.from('\b \b'));
+          } else {
+            line += ch;
+            stream.push(Buffer.from(ch));
+          }
+        }
+        cb();
+      },
+    });
+    setTimeout(() => stream.push(Buffer.from(TERMINAL_BANNERS[cmd] ?? '$ ')), 30);
+    return {
+      stream,
+      resize: async () => {},
+      exitCode: async () => (running ? null : code),
+      running: async () => running,
+    };
+  },
+};
+/** The fake Docker CLI for throwaway sign-in containers. Volume and image checks go to the volume fake. */
+const terminalDocker = {
+  run: async (cmd, args, opts) => {
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+    if (args[0] === 'run' && args.includes('acc.kind=terminal-signin')) {
+      fakeCalls.push({ kind: 'terminal-container', name: args[args.indexOf('--name') + 1], mounts: args.flatMap((a, i) => (args[i - 1] === '--mount' ? [a] : [])) });
+      return ok(`${'c0ffee'.repeat(10)}0001\n`);
+    }
+    if (args[0] === 'exec' || args[0] === 'ps') return ok();
+    if (args[0] === 'rm') {
+      fakeCalls.push({ kind: 'terminal-rm', name: args[args.length - 1] });
+      return ok();
+    }
+    return ghDocker.run(cmd, args, opts);
+  },
+};
+
 // ---- The server ----------------------------------------------------------------
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
@@ -522,6 +595,8 @@ const ctx = createContext(config, {
   pushExecutor,
   asanaFetch,
   ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
+  // Milestone M21: the browser terminal never reaches Docker.
+  terminals: { backend: fakeTty, runtimes: { list: async () => terminalRuntimes }, runner: terminalDocker, image: 'acc-runner:e2e' },
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
   hook: { configDir: volume, hostSettingsPath: path.join(hostClaude, 'settings.json') },
@@ -588,6 +663,12 @@ app.post('/__e2e/gh-volumes', async (req) => {
   for (const [name, logins] of Object.entries(b.volumes ?? {})) ghVolumeState[name] = logins;
   if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
   return { volumes: ghVolumeState, image: ghImage };
+});
+/** Sets the running runtimes that the terminal sees, such as { "runtimes": [] } (milestone M21). */
+app.post('/__e2e/terminal-runtimes', async (req) => {
+  const list = req.body?.runtimes;
+  if (Array.isArray(list)) terminalRuntimes.splice(0, terminalRuntimes.length, ...list);
+  return { runtimes: terminalRuntimes, open: ctx.terminals.openCount };
 });
 /** Switches a fake's answer, such as { "sshTest": "ok" }. */
 app.post('/__e2e/fakes', async (req) => {

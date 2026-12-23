@@ -95,6 +95,7 @@ components:
 This file records the visual system that the M7 front end ships.
 Milestone M13 extended it for the Phase 3 pages: Catalog, New project, Project settings, and the new Settings sections.
 Milestone M16 extended it for the Phase 6 pages: agent suggestions, trials, Apply, adopted agents, and the usage records.
+Milestone M21 added the terminal dock for sign-in.
 `PRODUCT.md` beside it records the product facts that the design serves.
 The tokens live in `styles/tokens.css`. The frontmatter repeats the light values, and `tokens.css` holds the dark values.
 
@@ -295,6 +296,18 @@ Two shadows exist.
 1. A field with an error sets `aria-invalid="true"` and names its error with `aria-describedby`.
 2. The shared field rule gives such a field a danger border, two pixels thick. The danger token has at least 5.7:1 contrast against every field surface in both schemes.
 3. A form message may then say "the fields marked in red", because the red border is real.
+
+### Terminal dock (milestone M21)
+
+1. The sign-in terminal docks at the bottom of the window. It sits at the end of the page and sticks to the window's bottom edge, so it never covers the end of a page.
+2. The dock is a sheet with a strong top rule and the raised shadow. Its content keeps the 96rem page width.
+3. The head holds the terminal icon, the title, a state tag, and "Close the terminal" on the right. The tag names the state in words: Connecting, Connected, "Ended with exit code N", or Error.
+4. A facts row names the container in mono with a tag that says "project runtime" or "throwaway, removed on close". It also names the user and the command in mono.
+5. A full sentence under the facts names the account or volume that the sign-in changes.
+6. The terminal screen is a framed box in the mono stack. xterm.js needs plain colours, so its two themes use hex values. Every foreground keeps at least 4.5:1 against its background.
+7. The screen takes the focus ring while the terminal has focus.
+8. Under the screen, a hint says how to leave the terminal, a real link opens the last https link that the command printed, and a status line says the state in full sentences.
+9. The dock is not a modal. Escape leaves the terminal, and the rest of the page stays reachable.
 
 ### Scope notes
 

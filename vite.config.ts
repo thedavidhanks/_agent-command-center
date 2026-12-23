@@ -19,7 +19,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': { target },
+      // ws: true carries the browser terminal's WebSocket at /api/terminal/ws (milestone M21).
+      '/api': { target, ws: true },
       '/ws': { target: target.replace('http', 'ws'), ws: true },
     },
   },
