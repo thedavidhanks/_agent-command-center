@@ -1731,7 +1731,12 @@ Each run works like this (items 23 to 26).
       2. Read, Edit, Write, MultiEdit, NotebookEdit, Glob, and Grep must name a path inside the scratch checkout. ACC resolves `..` and absolute paths. A missing path means the working folder, which is allowed.
       3. A Glob pattern or a Grep file filter may not climb out with `..` or start outside the checkout.
       4. ACC maps each path to the scratch folder on its own side and follows symlinks there.
-      5. A shell command may not name an absolute path outside the checkout, a path that climbs out with `..`, the home folder, or a variable such as `$HOME` or `$CLAUDE_CONFIG_DIR`. `git diff --no-index` is denied too.
+      5. A shell command must be one plain `git status`, `git diff`, `git log`, `git show`, `git add`, or `git commit`.
+         1. The command may not hold any shell syntax. ACC denies `$`, backticks, `;`, `|`, `&`, `<`, `>`, brackets, braces, parentheses, backslashes, glob characters, and line breaks.
+         2. Only `--no-pager` and `-P` may come before the subcommand.
+         3. Each subcommand has its own list of allowed options. Options that read or write a named file are not on any list, so `-F`, `--template`, `--output`, `-O`, `--pathspec-from-file`, `-C`, `-c`, and `--no-index` are denied.
+         4. Every argument that is not an option must resolve inside the checkout. A `~` is allowed only as a revision suffix such as `HEAD~1`.
+         5. The older checks for absolute paths, `..`, and home folder variables still run as a second layer.
       6. The hook also denies every git push, gh command that writes, Salesforce change, network write, SSH connection, and MCP tool.
    5. Only project settings load. No MCP server loads, and the session is not persisted.
 5. ACC records the tokens, the cost, the time, the turns, the output, the changed files, and the denied calls.
