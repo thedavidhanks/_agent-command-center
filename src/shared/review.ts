@@ -90,7 +90,8 @@ export interface MessageLink {
   href: string;
 }
 
-export type FindingSource = 'dave' | 'judge' | 'always_allow';
+/** 'adoption' comes from milestone M14: an adopted agent's live pass signals fell below its trial (spec section 6.20, item 32). */
+export type FindingSource = 'dave' | 'judge' | 'always_allow' | 'adoption';
 export type FindingStatus = 'open' | 'awaiting_check' | 'answered' | 'applied' | 'dismissed';
 
 export interface Finding {

@@ -39,7 +39,7 @@ import { estimateCost } from './pricing.js';
 import { ReviewSettings } from './settings.js';
 import { conversationFacts, detectSigns, isMeasured, type ConversationFacts } from './signs.js';
 import { alwaysAllowCandidates, changeEffect, interactionsReport } from './stats.js';
-import { OPEN_STATUSES, ReviewStore } from './store.js';
+import { OPEN_STATUSES, ReviewStore, type NewFinding } from './store.js';
 import { buildTranscript } from './transcript.js';
 
 export interface ReviewServiceOptions {
@@ -553,6 +553,20 @@ export class ReviewService {
     }
     if (created.length) this.publishCount();
     return created;
+  }
+
+  /**
+   * Creates a finding from another module and publishes it, such as the
+   * finding that milestone M14 raises when an adopted agent's live pass
+   * signals fall below its trial (spec section 6.20, item 32). A finding with
+   * a dedupe key that already exists is not created again, and null comes back.
+   */
+  raiseFinding(input: NewFinding): Finding | null {
+    if (input.dedupeKey && this.store.hasDedupe(input.dedupeKey)) return null;
+    const finding = this.store.createFinding(input, this.now());
+    this.o.bus.publish('finding.created', { finding });
+    this.publishCount();
+    return finding;
   }
 
   // -------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 import path from 'node:path';
 import {
   query as sdkQuery,
+  type AgentDefinition,
   type HookCallback,
   type Options,
   type SDKMessage,
@@ -89,6 +90,13 @@ export interface SessionManagerOptions {
   tasks?: TaskLookup;
   /** Runs `git worktree repair` in the runtime. Defaults to docker exec. */
   worktreeRepair?: (handle: RuntimeHandle, worktreeDir: string) => Promise<void>;
+  /**
+   * The project's ACC project agents as the SDK's `agents` option (spec
+   * section 6.19, item 13.3). The context passes M12's
+   * projectAgentsForSession. A failure is logged and the session starts
+   * without them.
+   */
+  projectAgents?: (projectId: number) => Record<string, AgentDefinition>;
   /** Extra SDK options, such as `maxTurns` in live tests. */
   extraOptions?: Partial<Options>;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -346,6 +354,18 @@ export class SessionManager {
     return p;
   }
 
+  /** The project's enabled ACC project agents, or null when it has none. */
+  private projectAgentsFor(projectId: number): Record<string, AgentDefinition> | null {
+    if (!this.o.projectAgents) return null;
+    try {
+      const agents = this.o.projectAgents(projectId);
+      return Object.keys(agents).length ? agents : null;
+    } catch (err) {
+      this.log('project agents could not be read', { projectId, error: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  }
+
   private async startLive(id: number): Promise<Live> {
     const row = this.store.row(id)!;
     const project = this.store.project(row.project_id);
@@ -440,6 +460,7 @@ export class SessionManager {
     const queue = new AsyncQueue<SDKUserMessage>();
     const helpers = new HelperTracker();
     const conversationId = id;
+    const agents = this.projectAgentsFor(project.id);
 
     const options: Options = {
       cwd,
@@ -453,6 +474,7 @@ export class SessionManager {
       allowedTools: rules.allow,
       disallowedTools: [...rules.deny, ...baselineDenyRules({ baseBranch: task?.baseBranch ?? null, defaultBranch: repo.defaultBranch })],
       ...(resumeId ? { resume: resumeId } : {}),
+      ...(agents ? { agents } : {}),
       canUseTool: (toolName, input, opts) =>
         broker.request({
           conversationId,

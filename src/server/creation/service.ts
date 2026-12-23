@@ -375,6 +375,8 @@ export class CreationService {
     if (Object.keys(selection.mcpServers).length > 0) {
       files.push({ path: `${folder}/.mcp.json`, content: json({ mcpServers: selection.mcpServers }) });
     }
+    // Agents that Dave adopted into ACC's catalog after a trial (spec section 6.20, item 19).
+    for (const a of selection.accAgents) files.push({ path: `${folder}/.claude/agents/${a.name}.md`, content: a.content });
     return files;
   }
 

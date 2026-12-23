@@ -3,12 +3,12 @@
 //
 // Integration point for the session manager (spec section 11, item 17):
 //   1. `projectAgentsForSession(db, projectId)` returns the enabled agents in
-//      the shape of the SDK's `agents` option. The session manager can pass it
-//      as `options.agents` when it starts a Claude process.
+//      the shape of the SDK's `agents` option. Since milestone M14 the session
+//      manager passes it as `options.agents` when it starts a Claude process.
 //   2. `projectSkillsForSession(db, projectId)` returns the enabled skills.
 //      The SDK has no option that takes a skill's text, so the session manager
 //      would write them as a local plugin in the container before it starts
-//      Claude. This milestone does not change the session manager.
+//      Claude. No milestone delivers skills yet.
 import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 import type { Db } from '../db/index.js';
 

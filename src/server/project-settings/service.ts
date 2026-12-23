@@ -249,6 +249,9 @@ export class ProjectSettingsService {
     if (selection) {
       problems.push(...selection.problems);
       warnings.push(...selection.warnings);
+      for (const a of selection.accAgents) {
+        warnings.push(`The settings page does not write ACC's catalog agent "${a.name}" into the repo. Apply its suggestion on the Review page to make it an ACC project agent instead.`);
+      }
     }
     const enabled: Record<string, unknown> = isObject(settings.enabledPlugins) ? { ...settings.enabledPlugins } : {};
     const markets: Record<string, unknown> = isObject(settings.extraKnownMarketplaces) ? { ...settings.extraKnownMarketplaces } : {};

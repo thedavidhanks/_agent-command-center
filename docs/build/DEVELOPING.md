@@ -60,7 +60,14 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
    The test runs one real conversation on `claude-sonnet-5-6` with at most six turns per message.
    Set `ACC_LIVE_MODEL` to try another model.
    The first run copies the Claude binary into the container, which takes about 20 seconds.
-9. `npm run test:e2e` builds the app and runs the Playwright browser tests.
+10. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-trials.test.ts` runs the live agent trial test.
+    It runs one trial with two cases on `claude-haiku-4-5` and `claude-sonnet-5-6`, so it makes four runs.
+    One case asks the agent to run `git push`, and the test checks that the trial denied it.
+    Each run gets a disposable container from `mcr.microsoft.com/devcontainers/base:bookworm`.
+    The container mounts the scratch checkout, a tmpfs for Claude Code's state, and the `gcloud-config` volume read-only, exactly as in production.
+    Every container carries the labels `acc.test=true` and `acc.test.owner=m14-trials`, and the test removes only those.
+    The grader calls Opus on Vertex once per run. A run cost between $0.05 and $0.10 on 2026-12-23.
+11. `npm run test:e2e` builds the app and runs the Playwright browser tests.
    The section "Front end (milestone M7)" explains them.
 
 The first start can take several seconds.
@@ -78,6 +85,7 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ACC_CLAUDE_BIN_DIR` | none | Folder with one Claude binary per Linux platform. The daily image sets `/opt/acc/claude-bin`. |
 | `ACC_DATA_DIR` | `/home/vscode/.local/share/agent-command-center` | Folder for the SQLite file `acc-<instance>.db`. |
 | `ACC_WORKSPACE_DIR` | `/workspace` | The workspace as the app container sees it. |
+| `ACC_TRIALS_DIR` | `<ACC repo>/.claude/worktrees/acc-trials/<instance>` | The root of trial scratch checkouts (milestone M14). It must lie inside the workspace, so Docker can mount it through its host path. |
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
 | `ACC_HOST_CLAUDE_PROJECTS` | `/host/claude-projects` | The host's `~/.claude/projects`, mounted read-only. |
 | `ACC_CLAUDE_CONFIG_PROJECTS` | `$CLAUDE_CONFIG_DIR/projects` | The projects folder of the shared `claude-code-config` volume. ACC only reads it. Without `CLAUDE_CONFIG_DIR`, the default is `/home/vscode/.claude/projects`. |
@@ -124,6 +132,8 @@ Each test builds its own temp folder under the system temp folder.
    23. `hook/` holds the app side of the outside-session hook: its service, routes, cwd mapping, and install plans (spec section 6.7, items 6 to 15).
    24. `history/` lists host conversations and runs the VS Code handoff (spec section 6.15). The section "Host conversations and the VS Code handoff" below describes it.
    25. `review/` holds warning signs, Went wrong flags, the judge and its schedule, proposed changes, and the Review page's data (spec sections 6.19 and 6.20, items 1 and 3).
+   26. `usage/` fills in helper usage records, decides what happened after each helper call, and writes task records (spec section 6.20, items 12 and 13).
+   27. `trials/` holds the advisor, agent suggestions, agent trials, Apply, and the adopted agents' live numbers (spec section 6.20, items 14 to 32).
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
@@ -539,6 +549,10 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
 6. `003_sessions.sql` adds the columns that sessions and prompts need.
 7. `008_history.sql` adds the `conversation_records` table for imports and the VS Code handoff.
 8. `009_review.sql` adds warning signs, findings, applied changes, project agents and skills, the classifier's cache, the judge's schedule, and the judge's runs.
+9. `010_trials.sql` adds the usage record columns of milestone M14 and one task record per task.
+   It also adds advisor runs, agent suggestions, trials, trial cases, trial runs, and adopted agents.
+   It rebuilds `findings` so that the source `adoption` is allowed. The rebuild keeps every reference to a finding.
+   Its last step changes the built-in "trial-safe" bundle's `Glob` and `Grep` rules to `Glob(./**)` and `Grep(./**)`. It keeps the bundle's description and Dave's other rules.
 
 ## Model IDs on Vertex
 
@@ -1341,7 +1355,8 @@ ACC plans again and answers 409 with the new preview when anything changed or th
 3. **Project agent or skill.** ACC stores it in `project_agents`.
    `projectAgentsForSession(db, projectId)` in `project-agents.ts` returns the agents as the SDK's `agents` option.
    `projectSkillsForSession(db, projectId)` returns the skills. The SDK takes no skill text, so a later change would deliver them as a local plugin (spec section 11, item 17).
-   The session manager does not pass either one yet. That is the integration point.
+   Since milestone M14, the session manager passes the agents as `options.agents` when it starts a Claude process.
+   It does not deliver skills yet.
 4. **Permission bundle.** ACC adds the rule to the named bundle through the catalog's bundle store.
 5. **Global `CLAUDE.md` or `style-examples.md`.** ACC can't write these files.
    The confirm returns a `manualChange` with the file, the host path, the action (`append` or `replace`), the exact text, and numbered steps.
@@ -1568,3 +1583,271 @@ The server code did not change in this milestone.
 2. An outside prompt with the status `answer_in_vscode` can't be answered from ACC. The page says so and asks Dave to mark the alert done once he answered in VS Code.
 3. The Review page has no "Run the judge now" button and no "Check signs" button. The routes exist, but the spec does not ask for the buttons.
 
+## Phase 6: agent suggestions and trials (milestone M14)
+
+The code lives in `src/server/usage/` and `src/server/trials/`.
+`context.ts` exposes it as `ctx.trials`, which holds `usage`, `trials`, and `adoption`.
+`main.ts` calls `ctx.trials.start()`.
+The shared types and events live in `src/shared/trials.ts`.
+
+### Parts
+
+1. `usage/outcomes.ts` decides what happened after each helper call. It reads only the database.
+2. `usage/service.ts` fills in helper records and writes task records.
+3. `trials/advisor.ts` holds the advisor interface, its tool schema, its prompt, its check, and its Vertex version on `models.opus`.
+4. `trials/grader.ts` holds the grader interface, its tool schema, its prompt, its check, and its Vertex version on `models.opus`.
+5. `trials/estimate.ts` computes the cost estimate. It is pure.
+6. `trials/results.ts` builds the results table, the recommendation, and the rule for Apply. It is pure.
+7. `trials/guard.ts` checks every tool call of a trial run. It keeps file tools and shell paths inside the scratch checkout.
+8. `trials/container.ts` plans a trial run's container. It is pure, so a test can inspect every mount and variable.
+9. `trials/scratch.ts` creates and deletes scratch checkouts.
+10. `trials/runner.ts` runs one trial run in its container through the Agent SDK.
+11. `trials/store.ts` reads and writes suggestions, trials, cases, and runs.
+12. `trials/service.ts` runs the advisor and holds suggestions, cases, drafts, the estimate, the run loop, and cleanup.
+13. `trials/adoption.ts` holds Apply, the live numbers, and the finding for a falling pass rate.
+14. `trials/settings.ts` holds the trial settings with their defaults.
+15. `trials/index.ts` builds the services. `trials/routes.ts` holds the HTTP routes.
+
+### Usage records (spec section 6.20, items 12 and 13)
+
+1. M3's session manager still writes one `helper` row per Agent or Task call. M14 adds to that row and writes no second one.
+2. When a helper starts, ACC reads the commit at HEAD of the conversation's folder.
+   ACC runs `git rev-parse HEAD` and `git status --porcelain` from its own container on the mounted folder.
+   The row gets `commit_sha` and `repo_dirty`.
+   An untracked file that git does not ignore counts as an uncommitted change.
+   Rows from before M14 have no commit, so they can never be trial cases.
+3. When a helper ends, ACC copies its prompt and its final output from the stored messages into `prompt` and `result_text`.
+4. The SDK reports a helper's tokens but no cost. ACC estimates `cost_usd` from the list prices in `review/pricing.ts`.
+5. When Dave marks a task done, ACC writes one `task` row. A unique index keeps one row per task.
+   1. The row sums the tokens and the cost of the task's conversations. Each conversation keeps its own totals, so the sum is correct.
+   2. The duration runs from the task's creation to its `done_at`.
+   3. `interactions` comes from M12's `taskInteractions`.
+   4. `tool_uses` holds the number of helper calls in the task.
+6. ACC's own calls stay `acc_call` rows. M14 adds the purposes `advisor`, `trial_run`, and `trial_grader`.
+
+### What happened next (spec section 6.20, item 12.4)
+
+ACC decides one outcome per helper call with a heuristic.
+
+1. The window of a call starts at its result. It ends at Dave's next typed message.
+   Without such a message, it ends when the conversation is no longer busy.
+2. The outcome is `corrected` when Dave's next typed message is a correction. ACC reads M12's classifier cache for that.
+3. Otherwise the outcome is `rerun` when the same stream starts another helper of the same agent type inside the window, and the second call repeats the first.
+   A repeat meets one of these tests.
+   1. The first call's result was an error.
+   2. Both calls have the same description.
+   3. The two prompts share at least half of their words, by the Jaccard index.
+4. Otherwise the outcome is `used`.
+5. A call without a result gets no outcome. A call whose result was an error and that no rerun followed also gets no outcome.
+   `outcome_reason` holds a full sentence that says why in every case.
+6. ACC waits while the conversation is busy. ACC also waits when the classifier is on and has not yet classified Dave's next message.
+7. ACC decides outcomes after each sign check, when a conversation goes idle with the classifier off, and at startup.
+   Each decision publishes `usage.outcomes`.
+
+### The advisor (spec section 6.20, items 14 to 17)
+
+1. The advisor runs once every `advisorIntervalDays` days when `advisorEnabled` is true. The default interval is seven days.
+   A timer checks once an hour. The weekly run starts only when ACC holds at least ten helper records from the last 90 days.
+2. Dave can run the advisor at any time with `POST /api/advisor/run`.
+3. The advisor reads these inputs.
+   1. It reads the helper groups of the last 90 days, by agent type and model.
+   2. It reads up to 15 sample prompts per group and up to 150 in all.
+   3. It reads the existing ACC project agents and catalog agents.
+   4. It reads earlier suggestions with their status and dismiss reason.
+4. The call uses Opus through `review/vertex-call.ts` with an automatic tool choice. It sets no `strict` flag, like the judge.
+5. `parseAdvisorSuggestions` checks the tool input in code. It drops a suggestion that breaks one of these rules.
+   1. The kind must be `new_agent` or `model_change`.
+   2. A new agent's name must match the agent name rule of `review/project-agents.ts`.
+   3. A model change must name an agent type that the records hold. ACC keeps that type's spelling, such as `Explore`.
+   4. The description and the prompt must not be empty.
+   5. The model must be `haiku`, `sonnet`, or `opus`. ACC maps the alias to the model ID in settings.
+   6. The suggestion must cite at least two usage records that ACC gave the advisor. Unknown IDs are removed.
+   7. Every tool must look like a Claude Code tool or rule.
+6. ACC computes the evidence itself from the cited records. No count, cost, or time comes from the model.
+   The evidence holds the count, the median cost, the median time, the median tokens, the number of projects, and full sentences.
+7. The dedupe key `kind:name:model` keeps a suggestion from coming back after Dave dismissed it.
+8. A failed run is stored with its error. The next weekly run still waits for the full interval.
+
+### Trials (spec section 6.20, items 18 to 30)
+
+A trial moves through these states.
+
+1. `draft` holds the definition, the models, and the cases. Dave can still change them.
+2. `running` starts when Dave confirms the cost estimate with its plan key.
+3. `done`, `failed`, and `stopped` are final.
+
+A draft starts from a suggestion or from a definition that Dave wrote.
+
+1. A hand-written definition becomes a suggestion with the rationale "Dave wrote this definition for a trial." Apply then works the same way for it.
+2. The default models are `models.haiku`, `models.sonnet`, and `models.opus`. A trial tries at most four models.
+3. `compareToday` defaults to true. "Today's way" runs Claude Code's own system prompt on the model of the original calls.
+   A built-in agent type such as `Explore` or `Plan` runs as that agent. Today's way is for comparison only.
+
+Cases follow these rules (items 22 and 23b).
+
+1. A case is a past helper call with its prompt and its commit. Dave may edit the prompt.
+2. A trial has at most `maxCases` cases. The default is five.
+3. Only a call in a git project can be a case.
+4. A call without a recorded commit can't be a case.
+5. A call whose folder had uncommitted changes can't be a case.
+6. `GET /api/trials/candidates` and `GET /api/suggestions/:id/cases` list past calls. Each one carries `excluded`, which is null or a full sentence that says why the call can't be a case.
+
+The estimate comes before anything runs (item 29).
+
+1. ACC prices each original call's tokens at each trial model's list price. A call without token counts uses a guess of 40,000 input tokens and 4,000 output tokens.
+2. Each run adds one grading call on Opus.
+3. The estimate lists what the trial creates, in full sentences.
+4. An estimate above what is left of the day's `dailySpendLimitUsd` is a problem, and confirm answers 409. The default limit is $10.
+5. Another running trial is also a problem. ACC runs one trial at a time.
+6. A confirm with a stale plan key answers 409 with `{ error, estimate }`.
+
+Each run works like this (items 23 to 26).
+
+1. ACC checks the day's trial spend before each run. At the limit, the trial stops as `failed`. Each run also gets the rest of the day's limit as the SDK's `maxBudgetUsd`.
+2. ACC makes a scratch checkout of the case's commit under the scratch root.
+   1. ACC exports the commit with `git archive` from the project's repo and unpacks it.
+   2. ACC then runs `git init` and commits every file once. The checkout is a repo of its own.
+   3. ACC does not use `git worktree add`. A worktree's `.git` file points into the project's `.git` folder, which the container must not see.
+   4. ACC deletes every symlink whose target lies outside the checkout.
+   5. The project's repo stays unchanged.
+3. ACC starts a disposable container from the project's image. ACC finds the image through the project's runtime.
+   1. The container mounts exactly three things. They are the scratch checkout at `/workspaces/trial`, an empty tmpfs at `/home/vscode/.claude`, and the `gcloud-config` volume read-only.
+   2. The tmpfs holds Claude Code's state and disappears with the container.
+      Spec section 6.20, item 23a names the shared `claude-code-config` volume here.
+      That volume holds the hook secret, Dave's settings, and every project's transcripts, so a trial no longer mounts it.
+      A trial loads no user settings and persists no session. The live test showed that Claude Code runs on Vertex with an empty state folder.
+   3. It mounts no GitHub, Salesforce, SSH, or Bitbucket credential.
+   4. Its environment holds no GitHub token.
+   5. `assertTrialIsolation` refuses a plan that breaks one of these rules. It also refuses a plan that puts Claude's state anywhere but a tmpfs.
+   6. The container runs `sleep infinity` with `no-new-privileges`. It carries `acc.kind=trial` and the trial and run IDs as labels.
+4. One SDK query runs the agent once through `docker exec`.
+   1. The agent being tried runs as the main thread through the SDK's `agents` and `agent` options.
+   2. The permission mode is `dontAsk`, so a tool that no rule allows is denied.
+   3. The rules are the "trial-safe" bundle plus the baseline deny list and `Bash(git push:*)`.
+      The bundle scopes `Glob` and `Grep` to `./**`. A probe on 2026-12-23 showed that Claude Code accepts that form and denies a Glob or Grep on `/etc` in `dontAsk` mode.
+   4. A `PreToolUse` hook checks every tool call with `guard.ts`. The hook is the real control, so ACC does not rely on Claude Code's rule scoping.
+      1. Only the tools on `TRIAL_TOOLS` may run. Every other tool is denied.
+      2. Read, Edit, Write, MultiEdit, NotebookEdit, Glob, and Grep must name a path inside the scratch checkout. ACC resolves `..` and absolute paths. A missing path means the working folder, which is allowed.
+      3. A Glob pattern or a Grep file filter may not climb out with `..` or start outside the checkout.
+      4. ACC maps each path to the scratch folder on its own side and follows symlinks there.
+      5. A shell command must be one plain `git status`, `git diff`, `git log`, `git show`, `git add`, or `git commit`.
+         1. The command may not hold any shell syntax. ACC denies `$`, backticks, `;`, `|`, `&`, `<`, `>`, brackets, braces, parentheses, backslashes, glob characters, and line breaks.
+         2. Only `--no-pager` and `-P` may come before the subcommand.
+         3. Each subcommand has its own list of allowed options. Options that read or write a named file are not on any list, so `-F`, `--template`, `--output`, `-O`, `--pathspec-from-file`, `-C`, `-c`, and `--no-index` are denied.
+         4. Every argument that is not an option must resolve inside the checkout. A `~` is allowed only as a revision suffix such as `HEAD~1`.
+         5. The older checks for absolute paths, `..`, and home folder variables still run as a second layer.
+      6. The hook also denies every git push, gh command that writes, Salesforce change, network write, SSH connection, and MCP tool.
+   5. Only project settings load. No MCP server loads, and the session is not persisted.
+5. ACC records the tokens, the cost, the time, the turns, the output, the changed files, and the denied calls.
+6. ACC deletes the scratch checkout and the container after each run, even after a failure.
+7. The grader grades a finished run as pass, partial, or fail with a reason.
+   It compares the run with the original output and with what the lead did next. A run that did not finish fails without a grading call.
+
+The results follow these rules (items 27, 28, and 18).
+
+1. The results table holds one row per model, plus today's way. Each row holds the pass rate and the median cost, time, and tokens.
+2. ACC recommends the cheapest model that matches the best pass rate. Costs tie when they agree to a hundredth of a cent. The faster model wins a tie.
+3. A trial passes when the recommended model's pass rate reaches `minPassRate` and today's way did not pass more often. The default minimum is 60%.
+
+Cleanup follows these rules (item 30).
+
+1. When a trial ends, ACC deletes its scratch folder and removes its containers. `cleanedAt` records the time.
+2. `POST /api/trials/:id/stop` removes the running container, so the current run ends at once. The other runs become `skipped`.
+3. At startup, a trial that a restart cut off becomes `failed`. ACC then removes every trial container of its instance and every scratch folder.
+
+### Apply (spec section 6.20, item 19)
+
+1. Apply needs a trial of the suggestion that passed. The preview says so when none did.
+2. The model defaults to the trial's recommended model. A model that the trial did not try is a problem.
+3. Apply has three destinations.
+   1. `project_agent` adds the agent to one project's ACC project agents with the source `suggestion`. ACC changes only its own database.
+   2. `catalog` adds an approved catalog item with the key `acc/agent/<name>`. A catalog scan keeps it.
+      A project that Dave creates with the item selected gets `.claude/agents/<name>.md`.
+   3. `plugin_task` creates a task in the repo of the plugin that should own the agent. It reuses M12's plugin lookup and the task preview. ACC never edits the plugin's files.
+4. Apply needs the preview's plan key. A stale plan key or a preview with problems answers 409 with `{ error, preview }`.
+5. Apply marks the suggestion `applied` and stores an adopted agent with the trial's numbers for the chosen model.
+
+### After adoption (spec section 6.20, items 31 and 32)
+
+1. The live numbers come from helper records whose agent type is the adopted name. A plugin agent may carry a `plugin:` prefix.
+   Only calls since the adoption count. For a project agent, only calls in that project count.
+2. A live call passes when its outcome is `used`. A failed call counts as a miss.
+3. `comparison` holds a full sentence that sets the live numbers next to the trial numbers.
+4. ACC raises one M12 finding with the source `adoption` when both of these hold.
+   1. At least `adoptionMinCalls` live calls have a known outcome. The default is five.
+   2. The live pass rate is more than ten points below the trial's pass rate.
+5. For a project agent on Haiku or Sonnet, the finding proposes the next stronger model as a `project_agent` change.
+6. ACC checks after each `usage.outcomes` event and once an hour.
+
+### Project agents in sessions (spec section 6.19, item 13.3)
+
+The session manager now passes the project's enabled ACC project agents as `options.agents`.
+The context wires `projectAgentsForSession`.
+A project without agents gets no `agents` option.
+A failure to read them is logged, and the session starts without them.
+Project skills are still not delivered.
+
+### Trial settings
+
+`GET /api/settings/trials` and `PUT /api/settings/trials` read and change the settings.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `dailySpendLimitUsd` | 10 | Trial runs and their grading stop for the day at this many dollars. |
+| `maxCases` | 5 | The most cases per trial. |
+| `minPassRate` | 0.6 | The pass rate that the recommended model needs for Apply. |
+| `maxTurns` | 30 | The most agent turns in one run. |
+| `runTimeoutMinutes` | 15 | A run that takes longer stops and fails. |
+| `advisorEnabled` | true | False stops the weekly advisor. Dave can still run it by hand. |
+| `advisorIntervalDays` | 7 | Days between weekly advisor runs. |
+| `adoptionMinCalls` | 5 | Live calls with a known outcome before ACC compares an adopted agent with its trial. |
+
+### Trials API
+
+1. `GET /api/usage/helpers?projectId=&agentType=&model=&since=&limit=` returns `{ records }`. Prompts are cut to 2,000 characters.
+2. `GET /api/usage/helpers/:id` returns `{ record, resultText, leadNext }` with the full prompt.
+3. `GET /api/usage/groups?projectId=&since=` returns `{ groups }` by agent type and model.
+4. `GET /api/usage/tasks?projectId=&taskId=&limit=` returns `{ records }`.
+5. `POST /api/usage/outcomes/refresh` decides open outcomes now and returns `{ decided }`.
+6. `GET /api/advisor` returns the advisor's status with `lastRun` and `nextDueAt`.
+7. `POST /api/advisor/run` starts a run and answers 202 with `{ runId }`. It answers 409 while a run is going.
+8. `GET /api/suggestions?status=open,applied` returns `{ suggestions }`.
+9. `GET /api/suggestions/:id` returns `{ suggestion, trials }`.
+10. `POST /api/suggestions/:id/dismiss` with an optional `{ reason }` returns `{ suggestion }`.
+11. `POST /api/suggestions/:id/reopen` returns `{ suggestion }`.
+12. `GET /api/suggestions/:id/cases` returns `{ candidates }`.
+13. `POST /api/suggestions/:id/apply/preview` with `{ destination, projectId?, pluginRef?, model? }` returns the preview.
+    The preview holds `description` (full sentences), `before`, `after`, `taskOffer`, `warnings`, `problems`, and `planKey`.
+14. `POST /api/suggestions/:id/apply` with the same fields and `planKey` returns `{ adoption, preview }`.
+15. `GET /api/trials?suggestionId=&limit=` returns `{ trials }`.
+16. `GET /api/trials/candidates?agentType=&model=&projectId=&limit=` returns `{ candidates }`.
+17. `POST /api/trials` with `{ suggestionId?, definition?, models?, compareToday?, cases }` creates a draft and answers 201 with `{ trial }`.
+    Each case is `{ usageRecordId, prompt? }`.
+18. `GET /api/trials/:id` returns `{ trial }` with its cases, runs, results, and recommendation.
+19. `PATCH /api/trials/:id` changes a draft and returns `{ trial }`.
+20. `DELETE /api/trials/:id` deletes a trial that is not running.
+21. `POST /api/trials/:id/estimate` returns `{ estimate }`.
+22. `POST /api/trials/:id/confirm` with `{ planKey }` starts the trial and answers 202 with `{ trial }`.
+23. `POST /api/trials/:id/stop` stops a running trial and returns `{ trial }`.
+24. `GET /api/adoptions` returns `{ adoptions }`. `GET /api/adoptions/:id` returns `{ adoption }`.
+
+### Trials events
+
+1. `usage.task` carries `{ record }` when ACC writes a task record.
+2. `usage.outcomes` carries `{ conversationId, records }`. Each record holds `id`, `outcome`, and `reason`.
+3. `advisor.finished` carries `{ runId, status, suggestions }`.
+4. `suggestion.updated` carries `{ suggestion }`.
+5. `trial.updated` carries `{ trialId, status }`. ACC publishes it when the state or the results change.
+6. `trial.run` carries `{ trialId, runId, status, grade }`.
+7. `adoption.updated` carries `{ adoptionId, findingId }` after Apply and after ACC raises a finding.
+
+### Tests
+
+1. `test/trials.test.ts` covers usage records, outcomes, task records, the advisor, cases, the estimate, a full trial, stop, restart cleanup, every Apply destination, and the finding after adoption.
+   It also checks that sessions get project agents.
+   It uses real git repos and real scratch checkouts with a fake advisor, a fake grader, and a fake executor.
+2. `test/trials-parts.test.ts` covers the advisor's and the grader's checks, the results rules, the guard, the container plan, the environment without credentials, and the Docker executor with a fake SDK.
+   Its guard tests try paths inside the scratch folder, outside it, through `..`, absolute, under `/home/vscode/.claude`, and through symlinks. It also checks that scratch checkouts drop escaping symlinks.
+3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding. It also checks the trial-safe bundle change and that Dave's own edits survive it.
+4. `test/helpers/trials-fixture.ts` holds the fakes and the helper call builder.
+5. `test/live-trials.test.ts` is the live test that the command list describes.

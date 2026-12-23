@@ -44,6 +44,8 @@ async function main(): Promise<void> {
   ctx.hook.start();
   // Warning signs after restart and the judge's schedule (spec section 6.19).
   ctx.review.start();
+  // Usage outcomes, trial cleanup after a restart, the weekly advisor, and adoption checks (spec section 6.20).
+  ctx.trials.start().catch((err: unknown) => app.log.error(err, 'trials start failed'));
 }
 
 main().catch((err: unknown) => {

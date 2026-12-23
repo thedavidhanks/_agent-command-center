@@ -16,6 +16,8 @@ export interface Selection {
   marketplaces: Record<string, { source: Record<string, unknown> }>;
   /** Server name to its .mcp.json entry. */
   mcpServers: Record<string, Record<string, unknown>>;
+  /** Agents that ACC owns, from an agent trial (spec section 6.20, item 19). Creation writes each as `.claude/agents/<name>.md`. */
+  accAgents: { name: string; content: string }[];
   warnings: string[];
   problems: string[];
 }
@@ -63,7 +65,7 @@ export function mcpEntry(item: CatalogItem, warnings: string[]): Record<string, 
 
 /** Resolves catalog keys into plugins, marketplaces, and MCP servers. */
 export function resolveSelection(catalog: CatalogService, keys: string[]): Selection {
-  const out: Selection = { plugins: [], marketplaces: {}, mcpServers: {}, warnings: [], problems: [] };
+  const out: Selection = { plugins: [], marketplaces: {}, mcpServers: {}, accAgents: [], warnings: [], problems: [] };
   const unique = [...new Set(keys.map((k) => String(k).trim()).filter(Boolean))];
   const items = catalog.getByKeys(unique);
   const addPlugin = (pluginKey: string, via: CatalogItem | null) => {
@@ -117,6 +119,7 @@ export function resolveSelection(catalog: CatalogService, keys: string[]): Selec
     if (item.kind === 'plugin') addPlugin(item.key, null);
     else if (item.pluginKey) addPlugin(item.pluginKey, item);
     else if (item.kind === 'mcp_server') out.mcpServers[item.name] = mcpEntry(item, out.warnings);
+    else if (item.kind === 'agent' && item.details.accAgent) out.accAgents.push({ name: item.name, content: accAgentFile(item.name, item.details.accAgent) });
     else out.problems.push(`ACC can't install ${describe(item)}.`);
   }
   return out;
@@ -124,4 +127,14 @@ export function resolveSelection(catalog: CatalogService, keys: string[]): Selec
 
 function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** The `.claude/agents/<name>.md` file of an agent that ACC owns. */
+export function accAgentFile(name: string, a: NonNullable<CatalogItem['details']['accAgent']>): string {
+  const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const lines = ['---', `name: ${name}`, `description: ${JSON.stringify(oneLine(a.description))}`];
+  if (a.tools?.length) lines.push(`tools: ${a.tools.join(', ')}`);
+  if (a.model) lines.push(`model: ${a.model}`);
+  lines.push('---', '', a.prompt.trim(), '');
+  return lines.join('\n');
 }

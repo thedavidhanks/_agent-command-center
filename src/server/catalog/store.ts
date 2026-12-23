@@ -74,6 +74,9 @@ export interface ApplyScanOptions {
   markMissing?: boolean;
 }
 
+/** Keys of items that ACC owns. Scans leave them alone. */
+export const ACC_KEY_PREFIX = 'acc/';
+
 const KIND_ORDER = `CASE kind WHEN 'plugin' THEN 0 WHEN 'skill' THEN 1 WHEN 'agent' THEN 2 ELSE 3 END`;
 
 function likePattern(q: string): string {
@@ -159,6 +162,25 @@ export class CatalogStore {
     return info.changes ? this.get(id) : null;
   }
 
+  /**
+   * Adds or replaces an item that ACC owns, such as an agent that Dave adopted
+   * from a trial (spec section 6.20, item 19). Its key starts with "acc/", so
+   * a scan never marks it missing. Dave applied it, so it is approved.
+   */
+  putAccItem(item: { kind: CatalogKind; key: string; name: string; description: string; details: CatalogDetails }, now: string = new Date().toISOString()): CatalogItem {
+    if (!item.key.startsWith(ACC_KEY_PREFIX)) throw new Error(`An ACC catalog key must start with ${ACC_KEY_PREFIX}.`);
+    this.db
+      .prepare(
+        `INSERT INTO catalog_items (kind, key, name, plugin_key, marketplace, description, version, source_path, details_json, review_state,
+           review_note, reviewed_at, present, first_seen_at, last_seen_at, updated_at)
+         VALUES (@kind, @key, @name, NULL, NULL, @description, NULL, NULL, @details, 'approved', 'Adopted after an agent trial.', @now, 1, @now, @now, @now)
+         ON CONFLICT (key) DO UPDATE SET name = excluded.name, description = excluded.description, details_json = excluded.details_json,
+           review_state = 'approved', reviewed_at = excluded.reviewed_at, present = 1, last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at`,
+      )
+      .run({ kind: item.kind, key: item.key, name: item.name, description: item.description, details: JSON.stringify(item.details), now });
+    return this.getByKey(item.key)!;
+  }
+
   /** Upserts the scanned items by key in one transaction. */
   applyScan(items: ScannedItem[], now: string = new Date().toISOString(), opts: ApplyScanOptions = {}): ApplyScanResult {
     const markMissing = opts.markMissing ?? true;
@@ -217,7 +239,8 @@ export class CatalogStore {
       if (markMissing) {
         const gone = this.db.prepare('UPDATE catalog_items SET present = 0, updated_at = @now WHERE id = @id');
         for (const row of existing.values()) {
-          if (seen.has(row.key) || row.present !== 1) continue;
+          // Items that ACC wrote itself, such as an adopted agent, are not on disk (spec section 6.20, item 19).
+          if (seen.has(row.key) || row.present !== 1 || row.key.startsWith(ACC_KEY_PREFIX)) continue;
           gone.run({ id: row.id, now });
           result.missing++;
         }
