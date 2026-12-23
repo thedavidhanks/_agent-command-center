@@ -1,0 +1,4 @@
+# Dave's machine-specific values for compose.yaml. Copy .env.example to .env.
+# The root .gitignore also ignores .env. This file makes the rule explicit for
+# this folder.
+.env

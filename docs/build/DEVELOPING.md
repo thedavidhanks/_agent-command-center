@@ -57,7 +57,11 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | Variable | Default | Meaning |
 |---|---|---|
 | `ACC_INSTANCE` | `dev` | `daily` uses port 4317. `dev` uses port 4318 (spec section 6.17). |
-| `ACC_PORT` | by instance | Overrides the port. The host is always `127.0.0.1`. |
+| `ACC_PORT` | by instance | Overrides the port. |
+| `ACC_LISTEN_HOST` | `127.0.0.1` | The listen address. Only `127.0.0.1` and `0.0.0.0` are accepted. `0.0.0.0` needs the next variable and a container (see "Daily instance"). |
+| `ACC_PUBLISHED_ON_HOST_LOOPBACK` | none | Set it to `1` only in a container whose port Docker publishes on the host's `127.0.0.1` alone. |
+| `ACC_SELF_CONTAINER` | the hostname | The name or ID of the app's own container. The listen check runs `docker inspect` on it. |
+| `ACC_CLAUDE_BIN_DIR` | none | Folder with one Claude binary per Linux platform. The daily image sets `/opt/acc/claude-bin`. |
 | `ACC_DATA_DIR` | `/home/vscode/.local/share/agent-command-center` | Folder for the SQLite file `acc-<instance>.db`. |
 | `ACC_WORKSPACE_DIR` | `/workspace` | The workspace as the app container sees it. |
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
@@ -86,6 +90,7 @@ Each test builds its own temp folder under the system temp folder.
    9. `projects-store.ts` reads and writes projects and the FTS5 index.
    10. `settings.ts` holds settings with defaults, including the model IDs.
    11. `security.ts` rejects requests whose Host or Origin header is not local.
+       `listen-host.ts` decides the listen address and checks how Docker publishes the port.
    12. `db/` opens SQLite and runs migrations.
    13. `git/` runs git against the mounted project folders (spec section 6.13).
    14. `tasks/` holds the task service, the task store, branch name proposals,
@@ -99,7 +104,9 @@ Each test builds its own temp folder under the system temp folder.
 3. `src/web/` holds the React front end.
    1. `router.tsx` is a minimal History API router. `Routes.tsx` picks the page.
    2. `ProjectPage.tsx` serves `/projects/:id`. `TaskPage.tsx` serves `/tasks/:id`.
-4. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
+4. `deploy/` holds the daily instance's image, compose file, entrypoint, and smoke test.
+   `docs/build/DAILY.md` explains how to run it.
+5. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
    `test/helpers/git-fixture.ts` builds git repos in the temp folder with a private git config.
 
 ## Database migrations
@@ -292,3 +299,121 @@ The alert service publishes these events.
    The scheduler ticks every 30 seconds and saves its state in the settings table, so it catches up after a restart.
 6. The browser terminal should call `ctx.auth.reminders.recordSignIn(at, 'terminal')` when a sign-in completes.
 7. The settings live in the settings table under keys that start with `signin.`.
+
+## Daily instance
+
+`docs/build/DAILY.md` is the operator guide. This section covers what a builder needs.
+
+### The image and the dev container image
+
+Spec section 6.17, item 2, says that the compose service uses the same image as the dev container.
+`deploy/Dockerfile` follows that as closely as Docker allows.
+
+1. Both images start from `mcr.microsoft.com/devcontainers/base:bookworm` with the user `vscode`.
+2. Both install the gcloud CLI from Google's apt repository and create the same volume mount targets.
+3. The dev container gets Node 22, the GitHub CLI, and the Docker CLI from dev container features.
+   Only the devcontainer CLI or VS Code can apply features, and Docker Compose cannot.
+   `deploy/Dockerfile` therefore installs the same tools with plain steps.
+   Node comes from the official `node:22-bookworm-slim` image.
+   The Docker CLI, buildx, compose, and the GitHub CLI come from their vendors' apt repositories.
+4. The daily image adds the devcontainer CLI, the built app in `/opt/acc/app`, the four Linux Claude binaries, and an entrypoint.
+5. The daily image leaves out the Claude Code feature.
+   `/usr/local/bin/claude` links to the image's own Claude binary instead.
+6. `.devcontainer/Dockerfile` stays unchanged.
+   A change to its apt packages or mount targets should be repeated in `deploy/Dockerfile`.
+
+One shared base file would remove that duplication.
+It would need a change to the dev container files, so this milestone did not make it.
+
+Nothing in the Dockerfile names an architecture.
+The image builds on x64 and arm64.
+Only the x64 build was tested.
+
+### Claude binaries (spec section 6.6, item 3, and section 11, item 19)
+
+npm installs only the SDK platform package for the machine that builds.
+The image therefore fetches all four Linux packages with `npm pack` in its own build stage.
+
+1. The SDK version comes from `package-lock.json`.
+   Until the SDK is a dependency, the build argument `CLAUDE_AGENT_SDK_VERSION` supplies it. Its default is `0.3.357`.
+2. `deploy/claude-bins.mjs fetch` checks each binary's size and SHA-256 against the SDK's `manifest.json`.
+   A mismatch fails the build.
+3. The folder `ACC_CLAUDE_BIN_DIR` (`/opt/acc/claude-bin` in the image) has this layout:
+
+   ```text
+   /opt/acc/claude-bin/
+     manifest.json             the SDK's manifest, with the Claude Code version and the checksums
+     sdk-version               the SDK version, such as 0.3.357
+     linux-x64/claude          glibc, x86_64
+     linux-arm64/claude        glibc, aarch64
+     linux-x64-musl/claude     musl (Alpine), x86_64
+     linux-arm64-musl/claude   musl (Alpine), aarch64
+   ```
+
+4. The session manager picks `linux-<arch>` from `uname -m` in the project's container.
+   `x86_64` maps to `x64`, and `aarch64` maps to `arm64`.
+   It adds `-musl` when `/lib/ld-musl-*` exists in the container (spike 3).
+5. The session manager should read the Claude Code version from `manifest.json` for the name `/tmp/acc/claude-<version>`.
+   It can check a copy with the manifest's `checksum` for that platform.
+6. When `ACC_CLAUDE_BIN_DIR` is unset, as in the dev container, the session manager can fall back to the SDK platform package in `node_modules`.
+   That fallback serves only the dev container's own architecture.
+7. The build replaces the binary in npm's installed platform package with a link to the checked copy.
+   This saves about 330 MB once the SDK is a dependency.
+   The link is made only when the package's version equals `sdk-version`.
+8. `node /opt/acc/claude-bins.mjs verify /opt/acc/claude-bin` checks the folder again inside a running container.
+
+### The listen address (spec section 10, item 1)
+
+The server binds `127.0.0.1` everywhere except in the daily instance's container.
+Docker forwards a published port to the container's own interface, so the server must bind `0.0.0.0` there.
+`src/server/listen-host.ts` enforces these rules.
+
+1. `ACC_LISTEN_HOST` must be `127.0.0.1` or `0.0.0.0`.
+   Any other value stops the server at start.
+2. `0.0.0.0` also needs `ACC_PUBLISHED_ON_HOST_LOOPBACK=1`.
+3. `0.0.0.0` also needs `/.dockerenv` or `/run/.containerenv`, which mark a container.
+4. Before it listens, the server runs `docker inspect` on its own container.
+   It refuses to start when a binding of its port uses an address other than `127.0.0.1` or `::1`.
+   It also refuses when the container uses the host network or publishes all ports.
+   A failed inspect also stops the server, so the check fails closed.
+5. The server logs a warning whenever it binds `0.0.0.0`.
+
+`Config.host` stays `127.0.0.1`. It is the address that clients use.
+`Config.listen.host` is the address that the server binds.
+
+### The Docker socket
+
+On Docker Desktop for Windows and macOS, the socket inside a container belongs to `root:root` with mode 660.
+`deploy/entrypoint.sh` starts socat, which offers a copy at `/var/run/docker.sock` that only `vscode` can use.
+
+socat runs with `-t 86400`.
+By default socat closes a connection half a second after one side stops sending.
+The docker CLI stops sending on a `docker exec` without `-i`.
+socat's default therefore cuts off the output of any such command that runs longer than half a second, and the exit code becomes 0.
+
+The dev container's own socket proxy, from the `docker-outside-of-docker` feature, has this fault today (seen on 2026-12-23).
+In the dev container, `docker exec <container> sh -c 'sleep 1; echo hi'` prints nothing and exits 0.
+Code that runs `docker exec` in the dev container must either keep stdin open with `-i` or call the Engine API directly.
+`deploy/smoke-test.mjs` calls the Engine API for this reason.
+
+### The smoke test
+
+`node deploy/smoke-test.mjs` builds the image as `acc-test-daily:test` and runs it with the real `compose.yaml`.
+It adds a test override, a test env file, five empty `acc-test-*` volumes, and port 4397.
+It never calls Vertex, because `ANTHROPIC_VERTEX_PROJECT_ID` is empty and no gcloud login is mounted.
+
+It checks these things.
+
+1. `/api/health` answers through `host.docker.internal:4397`.
+2. Docker publishes the port only on `127.0.0.1`, and the container carries the app labels.
+3. The server runs as `vscode`, and `docker ps` and a slow `docker exec` work inside the container.
+4. git is 2.48 or later. Node 22, gh, gcloud, the devcontainer CLI, buildx, and compose run.
+5. `TZ` reaches the container.
+6. All four Claude binaries match the manifest, and the native binary runs.
+7. The app discovers the fixture project through the workspace bind mount.
+8. The host's `CLAUDE.md` is mounted read-only.
+9. A saved setting survives a container restart and a new container.
+10. The server refuses to start when its port is published on `127.0.0.2`, and it refuses `0.0.0.0` without the flag.
+
+Use `--skip-build` to reuse an image, `--keep` to leave everything running, and `--cleanup-only` to remove what a kept run left.
+
