@@ -8,7 +8,7 @@
 //      "<commit>:<path>" argument that starts with a commit ID.
 //   4. Only worktreeAdd, worktreeRemove, and worktreeRepair write to a repo.
 //      The task service calls them after Dave approves a preview.
-import { readFile as readFsFile, realpath, stat } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   BranchList,
@@ -22,6 +22,7 @@ import type {
   TreeResult,
   UnpushedReport,
 } from '../../shared/tasks.js';
+import { LocalFileProbe, type FileProbe } from '../tasks/container-files.js';
 import { ConflictError, InvalidInputError, NotFoundError } from './errors.js';
 import { ExecGitRunner, GitError, type GitRunner, type GitRunOptions } from './exec.js';
 import { assertRef, normalizeRepoPath } from './validate.js';
@@ -136,7 +137,16 @@ function countLines(text: string): number {
 export class GitService {
   private versionCache: Promise<GitVersion | null> | null = null;
 
-  constructor(private readonly runner: GitRunner = new ExecGitRunner()) {}
+  constructor(
+    private readonly runner: GitRunner = new ExecGitRunner(),
+    /**
+     * Reads an untracked working-tree file (milestone M22). Defaults to
+     * ACC's own filesystem. TaskService.gitFor gives a volume project's
+     * GitService a ContainerFileProbe instead, so this read runs inside the
+     * project's own container, the same as every other call this runner makes.
+     */
+    private readonly files: FileProbe = new LocalFileProbe(),
+  ) {}
 
   private run(cwd: string, args: string[], opts: Omit<GitRunOptions, 'cwd'> = {}) {
     return this.runner.run(args, { ...opts, cwd });
@@ -383,17 +393,10 @@ export class GitService {
   /** Reads an untracked file from a working tree. It refuses links that leave the folder. */
   private async readWorkingFile(dir: string, relPath: string): Promise<{ text: string; binary: boolean; size: number }> {
     const rel = normalizeRepoPath(relPath);
-    const root = await realpath(dir);
-    const full = await realpath(path.join(dir, rel));
-    if (full !== root && !full.startsWith(root + path.sep)) {
-      throw new InvalidInputError('The path leaves the working folder.');
-    }
-    const st = await stat(full);
-    if (!st.isFile()) throw new InvalidInputError('The path is not a file.');
-    if (st.size > DEFAULT_MAX_FILE_BYTES) return { text: '', binary: true, size: st.size };
-    const buf = await readFsFile(full);
-    if (looksBinary(buf)) return { text: '', binary: true, size: st.size };
-    return { text: buf.toString('utf8'), binary: false, size: st.size };
+    const { data, size } = await this.files.readWorkingFile(dir, rel, DEFAULT_MAX_FILE_BYTES);
+    if (size > DEFAULT_MAX_FILE_BYTES) return { text: '', binary: true, size };
+    if (looksBinary(data)) return { text: '', binary: true, size };
+    return { text: data.toString('utf8'), binary: false, size };
   }
 
   /**

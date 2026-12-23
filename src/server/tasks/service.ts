@@ -236,7 +236,7 @@ export class TaskService {
       if (!this.deps.volumeExec) {
         throw new UnavailableError("ACC has no way to run git inside this project's own container yet.");
       }
-      git = new GitService(new ContainerGitRunner(this.deps.volumeExec, project));
+      git = new GitService(new ContainerGitRunner(this.deps.volumeExec, project), new ContainerFileProbe(this.deps.volumeExec, project));
       this.containerGit.set(project.id, git);
     }
     return git;
@@ -289,9 +289,11 @@ export class TaskService {
 
     // A volume project's git runs inside its own container through docker
     // exec, because ACC's own container can't mount the volume (milestone
-    // M22). Without a way to reach that container (no volumeExec, or the
-    // container fails to start), its tasks fall back to working in the
-    // project folder, with no branch and no worktree, as before M22.
+    // M22). When ACC has no way to reach that container (no volumeExec, or
+    // the container fails to start), Start must stay disabled: ACC cannot
+    // promise a branch and a worktree it never confirmed it can create. This
+    // is different from a project that truly has no git repo, which still
+    // gets a non-blocking project-folder task further down.
     let git: GitService | null = null;
     let dirExists = false;
     let gitUnavailable: string | null = null;
@@ -369,10 +371,10 @@ export class TaskService {
     };
 
     if (!git) {
-      actions.push(
-        `The task works in the project folder inside its ACC container. ${gitUnavailable ?? ''}`.trim(),
+      const detail = gitUnavailable ? ` ${gitUnavailable}` : '';
+      problems.push(
+        `ACC could not reach this project's container, so it cannot create the task's branch and worktree.${detail} Retry once the container can start.`,
       );
-      actions.push('ACC changes no files.');
       return finish('project_folder', {});
     }
 

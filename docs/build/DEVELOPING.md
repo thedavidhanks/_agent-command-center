@@ -2440,11 +2440,12 @@ project's own running ACC container, with the same mechanism
    `GitService.version()` runs `git --version` at `/` instead of
    `process.cwd()`, because `process.cwd()` is ACC's own folder, which does
    not exist inside a volume project's container either.
-7. When `volumeExec` is unset, or the project's container can't be reached,
-   a volume project's task falls back to the pre-M22 behavior: it works in
-   the project folder, with no branch and no worktree, and the preview's
-   actions explain why. This keeps the task start button working even
-   before the project's container has ever run.
+7. When `volumeExec` is unset, or the project's container can't be reached or
+   started, the preview reports a problem, and the Start button stays
+   disabled: ACC cannot promise a branch and a worktree it never confirmed it
+   can create. This is different from a project that genuinely has no git
+   repo at all, which still gets the pre-M22, non-blocking project-folder
+   task, since that case is not about the container's reachability.
 8. Finishing and cleaning up a task's worktree (`TaskService.removeWorktree`)
    runs `git worktree repair` and `git worktree remove` through the same
    container runner. It never deletes the branch and never pushes it (spec
