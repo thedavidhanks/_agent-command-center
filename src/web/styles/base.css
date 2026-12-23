@@ -358,6 +358,11 @@ main:focus {
     /* The wrapped rail is about 12.5rem tall at 390px. The fallback covers it until Shell.tsx measures the rail. */
     scroll-padding-top: calc(var(--rail-live, 12.5rem) + var(--s-3));
   }
+  .preview-anchor,
+  .change-preview,
+  .change-panel {
+    scroll-margin-top: calc(var(--rail-live, 12.5rem) + var(--s-3));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
