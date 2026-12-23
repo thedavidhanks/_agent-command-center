@@ -180,7 +180,7 @@ export function checkDefinition(d: DefinitionDraft): { errors: Partial<Record<ke
   else if (prompt.length > 20000) errors.prompt = 'The prompt has at most 20,000 characters.';
   const tools = parseTools(d.tools);
   const bad = tools.find((t) => !TOOL_NAME.test(t));
-  if (bad) errors.tools = `"${bad}" does not look like a Claude Code tool. Write a tool name such as Read, or a rule such as Bash(npm test:*).`;
+  if (bad) errors.tools = `"${bad}" does not look like a Claude Code tool. Write a tool name such as Read, or a rule such as Bash(git diff:*).`;
   else if (tools.length > 30) errors.tools = 'A definition names at most 30 tools.';
   return { errors, value: { name, description, prompt, tools: tools.length ? tools : null } };
 }

@@ -253,7 +253,7 @@ function DefinitionForm({ draft, setDraft, showErrors }: { draft: DefinitionDraf
     <div className="definition-form" data-testid="definition-form">
       {field('name', 'Name', 'input', 'Lowercase letters, digits, and hyphens, such as ui-reviewer.', { mono: true })}
       {field('description', 'Description', 'textarea', 'Say when the lead should use this agent. The lead reads it to pick a helper.', { rows: 2 })}
-      {field('tools', 'Tools', 'input', 'Optional. Separate tools with commas, such as Read, Grep, Bash(npm test:*). Leave it empty to allow every tool that the session allows.', { mono: true })}
+      {field('tools', 'Tools', 'input', 'Optional. Separate tools with commas, such as Read, Grep, Bash(git diff:*). Leave it empty to allow every tool that the session allows.', { mono: true })}
       {field('prompt', 'Prompt', 'textarea', "The agent's system prompt. It says what the agent does and how it reports.", { rows: 8 })}
     </div>
   );

@@ -54,6 +54,17 @@ function pct(n: number): string {
   return `${Math.round(n * 100)}%`;
 }
 
+/** A count as a capitalized word, such as "Two", so a sentence can start with it. */
+function countWord(n: number): string {
+  return ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'][n] ?? String(n);
+}
+
+/** Joins names into one phrase, such as "Haiku and Sonnet" or "Haiku, Sonnet, and Opus". */
+function joinAnd(names: string[]): string {
+  if (names.length <= 2) return names.join(' and ');
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
 /**
  * Recommends the cheapest model whose pass rate matches the best model's
  * pass rate (spec section 6.20, item 28). When two models tie on median cost,
@@ -74,9 +85,9 @@ export function recommend(rows: TrialResultRow[]): TrialRecommendation {
   const reason = [`The best pass rate was ${pct(best)}.`];
   if (top.length === 1) reason.push(`${pick.label} was the only model that reached it.`);
   else {
-    reason.push(`${top.map((r) => r.label).join(', ')} reached it.`);
+    reason.push(`${countWord(top.length)} models reached it: ${joinAnd(top.map((r) => r.label))}.`);
     const tied = sorted.filter((r) => cost(r) === cost(pick));
-    if (tied.length > 1) reason.push(`${tied.map((r) => r.label).join(' and ')} tied on median cost, so the faster one wins.`);
+    if (tied.length > 1) reason.push(`${joinAnd(tied.map((r) => r.label))} tied on median cost, so the faster one wins.`);
     else reason.push(`${pick.label} had the lowest median cost at ${money(pick.medianCostUsd)}.`);
   }
   return { model: pick.model, label: pick.label, reason };

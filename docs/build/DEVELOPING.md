@@ -1914,6 +1914,5 @@ The only server change in this milestone is the wording of the unverified link n
 ### Gaps that the pages work around
 
 1. No route returns the model IDs in settings. The new trial page therefore saves the draft with the default models, and Dave changes the models on the draft, where the trial's own model list names them.
-2. The estimate's action list still says that each container mounts the claude-code-config volume. Since milestone M14's isolation fix, a trial container mounts a tmpfs for Claude Code's state instead. The page shows the server's sentence as it is.
-3. A suggestion's evidence holds only the cited calls. The page does not link to those calls, because no route returns a suggestion's records by ID in one call.
+2. A suggestion's evidence holds only the cited calls. The page does not link to those calls, because no route returns a suggestion's records by ID in one call.
 

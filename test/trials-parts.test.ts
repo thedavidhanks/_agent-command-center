@@ -133,6 +133,21 @@ describe('the results table and the recommendation', () => {
     expect(recommend(rows).model).toBe(MODELS.sonnet);
   });
 
+  it('writes the reason as full sentences', () => {
+    const two = resultsTable(
+      [run(MODELS.haiku, 'fail', 0.01, 1000), run(MODELS.sonnet, 'pass', 0.03, 2000), run(MODELS.opus, 'pass', 0.08, 3000)],
+      order.slice(0, 3),
+      MODELS,
+    );
+    expect(recommend(two).reason).toEqual(['The best pass rate was 100%.', 'Two models reached it: Sonnet and Opus.', 'Sonnet had the lowest median cost at $0.0300.']);
+    const tie = resultsTable([run(MODELS.haiku, 'pass', 0.03, 5000), run(MODELS.sonnet, 'pass', 0.03, 2000), run(MODELS.opus, 'pass', 0.03, 1000)], order.slice(0, 3), MODELS);
+    expect(recommend(tie).reason).toEqual([
+      'The best pass rate was 100%.',
+      'Three models reached it: Haiku, Sonnet, and Opus.',
+      'Opus, Sonnet, and Haiku tied on median cost, so the faster one wins.',
+    ]);
+  });
+
   it('does not pass when the pick does worse than today\'s way', () => {
     const rows = resultsTable(
       [run(MODELS.haiku, 'pass', 0.01, 1000), run(MODELS.haiku, 'fail', 0.01, 1000), run(MODELS.opus, 'pass', 0.08, 3000, 'today'), run(MODELS.opus, 'pass', 0.08, 3000, 'today')],

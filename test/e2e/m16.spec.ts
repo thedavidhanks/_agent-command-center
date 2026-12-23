@@ -243,7 +243,7 @@ test('Dave writes his own agent, sees the hints, and stops the running trial', a
   await form.getByLabel('Name').fill(`keys-${t}`);
   await form.getByLabel('Tools').fill('Read, read files');
   await expect(form).toContainText('"read files" does not look like a Claude Code tool.');
-  await form.getByLabel('Tools').fill('Read, Grep, Bash(npm test:*)');
+  await form.getByLabel('Tools').fill('Read, Grep, Bash(git diff:*)');
   await form.getByLabel('Description').fill('Checks that every control on a page works with the keyboard.');
   await form.getByLabel('Prompt').fill('Tab through the page. List each control that you cannot reach or use, with its file.');
   await expect(form.locator('.error')).toHaveCount(0);

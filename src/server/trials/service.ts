@@ -707,7 +707,7 @@ export class TrialService {
       `ACC makes ${runs} runs: one for each of the ${cases.length} cases on each of the ${variants.length} variants.`,
       `For each run, ACC copies the case's commit from ${projects.join(' and ')} into a new scratch folder under ${this.o.scratch.root}. The project's own folder stays unchanged.`,
       "For each run, ACC starts a disposable container from the project's image.",
-      'Each container mounts only its scratch folder, the claude-code-config volume, and the gcloud-config volume, which is read-only.',
+      "Each container mounts only three things: its scratch folder, an empty tmpfs for Claude Code's state, and the gcloud-config volume, which is read-only.",
       'No GitHub, Salesforce, SSH, or Bitbucket credential reaches a run.',
       'The trial-safe bundle and the baseline deny list apply, and every git push is denied.',
       'After each run, the judge model grades it as pass, partial, or fail.',
