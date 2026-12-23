@@ -839,15 +839,17 @@ self-hosted server instead.
      2. The bare-repository create above needs the trusted key.
      3. The first push needs the trusted key.
      4. A volume clone (section 6.2) needs the trusted key.
+
      A changed key needs a fresh check and a fresh trust from Dave before ACC
      will use the NAS again.
    - For GitHub, the app creates a private repository with
      `gh repo create` under the chosen account and adds it as `origin`. The
      app shows what it will create and waits for Dave to confirm.
-   - For Bitbucket, the app creates a private repository under the chosen
-     workspace and adds it as `origin`. Bitbucket is a work host only. The
-     form offers it only to work projects. Dave types the exact
-     `workspace/repo` to confirm it before ACC creates the repository.
+   - For Bitbucket, the app creates a private repository under the workspace
+     that Dave set on the Bitbucket settings page, and adds it as `origin`.
+     Bitbucket is a work host only. The form offers it only to work projects.
+     Dave types the exact `workspace/repo` to confirm it before ACC creates
+     the repository.
 6. The app pushes the first commit to the remote and indexes the project.
 7. ACC makes no automatic backup push. A NAS remote works like any other
    remote. A push to it happens only when Dave runs one or allows an agent to
@@ -1277,15 +1279,20 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
 11. Dave can pin a model on any task or project. A pin overrides the rules.
     Dave decided on 2026-12-23 how the two pins relate. A task's own pin
     always wins over its project's pin. A project's pin applies to every task
-    in that project which has no pin of its own. A project's pin also wins
-    over that project's provider model (section 6.14). A session picks its
-    lead model in this order:
+    in that project which has no pin of its own.
+
+    The order in which a session picks its lead model, including where a
+    project's pin falls against the project's provider model, is the
+    builder's call rather than a decision Dave made (section 12, item 136).
+    A session picks its lead model in this order:
     1. ACC uses a model chosen for that one conversation, when there is one.
     2. Otherwise ACC uses the task's pin, when there is one.
     3. Otherwise ACC uses the project's pin, when there is one.
     4. Otherwise ACC uses the project's provider model, when the provider
        sets one.
-    5. Otherwise ACC uses the default lead model, Opus.
+    5. Otherwise ACC uses the default lead model, Opus, unless the
+       project's provider came from its own dev container. In that case ACC
+       passes no model, and the container's own setting decides.
 
 #### Usage records
 
@@ -1691,23 +1698,31 @@ An agent built and tested the dev container on the Windows desktop.
    container that mounts `claude-code-config` can read that secret. The app
    accepts this risk because Dave is the only user and every such container
    is his.
-7. The repo is public. The app's code under `src/`, plus `test/`, `deploy/`,
-   and `docs/build/`, ships placeholders only, and carries no personal
-   detail. Other parts of the repo still name Dave's real accounts and
-   projects, such as `README.md`, `.devcontainer/`, and
-   `.claude/settings.json`. The code's placeholders are:
+7. The repo is public. The code ships placeholders for every account
+   identity, the NAS, and the Vertex project. The code's placeholders are:
+
    1. The login placeholder is `your-personal-login`.
    2. The name placeholder is `Your Name`.
    3. The email placeholder is `you@example.com`.
    4. The NAS user placeholder is `your-nas-user`.
    5. The Vertex project placeholder is `your-gcp-project`.
-   Dave decided on 2026-12-23 that his real values live in a private
-   defaults file outside the repository, instead of in the shipped code. ACC
-   reads that file at startup. A value Dave already saved on a settings page
-   always wins over it. A test fixture once named its Asana workspace "Rice
-   University." It now uses a synthetic name instead. Dave also decided on
-   2026-12-23 that ACC does not rewrite the git history that carries his
-   earlier, real personal data. He chose to leave that history as it is.
+
+   Other parts of the repo still carry real detail. `README.md`,
+   `.devcontainer/`, and `.claude/settings.json` still name Dave's real
+   accounts. Test fixtures in `test/`, and some code comments in `src/`,
+   still use some real project names. `deploy/.env.example`,
+   `docs/build/DAILY.md`, and `docs/build/DEVELOPING.md` still show Dave's
+   real Windows user folder. Section 12, item 135, records this remaining
+   work.
+
+   Dave decided on 2026-12-23 that his real account, NAS, and Vertex project
+   values live in a private defaults file outside the repository, instead of
+   in the shipped code. ACC reads that file at startup. A value Dave already
+   saved on a settings page always wins over it. A test fixture once named
+   its Asana workspace "Rice University." It now uses a synthetic name
+   instead. Dave also decided on 2026-12-23 that ACC does not rewrite the
+   git history that carries his earlier, real personal data. He chose to
+   leave that history as it is.
 
 ## 11. Left to the builder
 
@@ -2113,6 +2128,7 @@ Each item waits for Dave's review. The items come from three sources.
      cases:
      1. A plain file was already there.
      2. A symlink was already there.
+
      The builder added this hardening on 2026-12-23. A planted symlink could
      otherwise make the fill write the Bitbucket token through the symlink
      to a path outside the volume (section 6.10, item 6).
@@ -2124,6 +2140,7 @@ Each item waits for Dave's review. The items come from three sources.
         `user.email`, refuse.
      3. Cloning a project by its GitHub origin refuses.
      4. Filling a split GitHub login volume refuses.
+
      A session or an ACC container simply gets no `GIT_AUTHOR_NAME` or
      `GIT_AUTHOR_EMAIL` while an account's identity is still the placeholder.
      Git's own commit refusal therefore covers that case instead of a
@@ -2141,3 +2158,18 @@ Each item waits for Dave's review. The items come from three sources.
      button are at least 24 by 24 pixels. Two such controls in a row also
      keep at least 24 pixels between them. Both measurements meet WCAG 2.2's
      minimum target size.
+135. Section 10, item 7, lists real detail that is still in the public
+     repo. The coordinator of the 2026-12-23 build left it in place, in
+     three groups of files:
+     1. Real accounts remain in `README.md`, `.devcontainer/`, and
+        `.claude/settings.json`.
+     2. Real project names remain in test fixtures and in some code
+        comments.
+     3. Dave's real Windows user folder remains in `deploy/.env.example`,
+        `docs/build/DAILY.md`, and `docs/build/DEVELOPING.md`.
+
+     Dave has not decided whether to replace any of it.
+136. Section 6.20, item 11, describes the order in which a session picks its
+     lead model. That order, including a project's pin winning over the
+     project's provider model, is the builder's call. Dave has not decided
+     on it.
