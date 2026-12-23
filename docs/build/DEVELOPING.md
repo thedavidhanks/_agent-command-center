@@ -261,6 +261,14 @@ The alert repeats after each finished reply, but the alerts module keeps one ope
       It is also denied when it makes an HTTP request and names GitHub, a token, or the environment.
       It is also denied when it runs another program and names git, gh, sf, a shell, curl, or wget.
    10. Decoded text, such as the output of `base64 -d` or `rev`, is denied when it goes to a shell or an interpreter.
+   11. `git send-pack` and `git http-push` are judged as pushes, because they push the same way.
+       Either one without named refs, or with `--all` or `--mirror`, is denied, because it can push every branch.
+       The raw text check in layer 1, item 3, treats `send-pack` like the word `push`. The name `http-push` already contains it.
+   12. `git receive-pack` and `git upload-pack` are allowed. They are the server side of a push or a fetch, so running them changes only a local repo.
+   13. `git update-ref` is allowed, because it changes only local refs. A later push is checked on its own.
+   14. `git remote set-head` is denied. So is a write to `refs/remotes/<remote>/HEAD` with `git symbolic-ref` or `git update-ref`.
+       ACC reads the default branch from that ref, so changing it could unprotect the default branch.
+       For the same reason, `main` and `master` are protected in every repo, whatever the default branch is.
 
 ### Baseline limits
 

@@ -721,7 +721,7 @@ export class SessionManager {
       const cwd = (input as { cwd?: string }).cwd ?? handle.workdir;
       let repo: RepoState = EMPTY_REPO_STATE;
       // Quotes can split the word, as in `pu''sh`, so the check ignores them.
-      if (/push/i.test(command.replace(/['"\\]/g, '')) || (/\b(sf|sfdx)\b/.test(command) && project.productionTargets.length)) {
+      if (/push|send-pack/i.test(command.replace(/['"\\]/g, '')) || (/\b(sf|sfdx)\b/.test(command) && project.productionTargets.length)) {
         repo = await this.repoState(handle, cwd);
       }
       const decision = checkBaseline(command, {

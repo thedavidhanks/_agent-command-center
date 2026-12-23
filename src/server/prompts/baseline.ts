@@ -30,17 +30,17 @@ const ALLOWED: BaselineDecision = { allowed: true };
 const GH_PR_MERGE_TEXT = /(?:^|[\s;&|('"`])gh\s+(?:[^\n;&|]*\s)?pr\s+(?:[^\n;&|]*\s)?merge(?=$|[\s;&|)'"`])/;
 
 /**
- * The branches that no push may reach. When the default branch is unknown,
- * `main` and `master` stand in for it, which errs on the side of blocking.
+ * The branches that no push may reach: the task's base branch, the repo's
+ * default branch, and always `main` and `master`. The default branch comes
+ * from `refs/remotes/origin/HEAD`, which an agent could change, so the two
+ * usual names stay protected whatever it says.
  */
 export function protectedBranches(ctx: Pick<BaselineContext, 'baseBranch' | 'defaultBranch'>): string[] {
   const set = new Set<string>();
   if (ctx.baseBranch) set.add(stripHeads(ctx.baseBranch));
   if (ctx.defaultBranch) set.add(stripHeads(ctx.defaultBranch));
-  else {
-    set.add('main');
-    set.add('master');
-  }
+  set.add('main');
+  set.add('master');
   return [...set];
 }
 
@@ -104,8 +104,8 @@ interface Scan {
 const GITHUB_MERGE_TEXT =
   /\/pulls\/[^\s/'"]+\/merge(?![\w-])|\/merges(?![\w-])|\/merge-upstream(?![\w-])|\bmergePullRequest\b|\benablePullRequestAutoMerge\b|\bmergeBranch\b|\bcreateCommitOnBranch\b/;
 
-/** The word push, standing alone or inside a name such as `force:source:push`. */
-const PUSH_WORD = /(?:^|[^A-Za-z0-9_])push(?![A-Za-z0-9_])/i;
+/** The word push or send-pack, standing alone or inside a name such as `force:source:push` or `http-push`. */
+const PUSH_WORD = /(?:^|[^A-Za-z0-9_])(?:push|send-pack)(?![A-Za-z0-9_])/i;
 
 /** Characters that may surround a branch name in a ref-like token. */
 const REF_EDGE = `\\s'"\`:{},/+=;()|&<>~^@`;
@@ -131,7 +131,7 @@ function deny(reason: string): BaselineDecision {
 }
 
 /** Text that could belong to a push, a merge, or a deploy. */
-const RISKY_TEXT = /push|merge|deploy/i;
+const RISKY_TEXT = /push|send-pack|merge|deploy/i;
 
 /** True when a word holds a substitution or a variable that ACC can't resolve. */
 export function hasExpansion(word: string): boolean {
@@ -340,7 +340,7 @@ function checkCommand(cmd: Cmd, ctx: BaselineContext, risky: boolean, scan: Scan
   const decision = checkSimple(cmd, ctx, risky, scan, line);
   // A word with "push" in a command that the parser did not resolve as a
   // safe push, such as an awk program, leaves the raw text check in force.
-  if (decision.allowed && scan.safePushes === pushesBefore && cmd.words.some((w) => /push/i.test(w))) scan.uncertain = true;
+  if (decision.allowed && scan.safePushes === pushesBefore && cmd.words.some((w) => /push|send-pack/i.test(w))) scan.uncertain = true;
   return decision;
 }
 
@@ -397,11 +397,28 @@ function checkGit(args: string[], ctx: BaselineContext, risky: boolean, unknownA
   // A computed subcommand could be push, so it always counts against the command.
   if (isComputed(sub)) return deny(UNRESOLVED_REASON);
   if (sub === 'config') return checkGitConfig(args.slice(i + 1), risky);
-  if (sub !== 'push') return ALLOWED;
-  const decision = checkPush(args.slice(i + 1), ctx, unknownArgs);
+  const rest = args.slice(i + 1);
+  if (sub === 'remote' && rest[0] === 'set-head') return deny(DEFAULT_REF_REASON);
+  if ((sub === 'symbolic-ref' || sub === 'update-ref') && rest.some((a) => /^refs\/remotes\/[^/]+\/HEAD$/.test(a))) {
+    // A read with one argument is fine. A write changes what ACC sees as the default branch.
+    const positional = rest.filter((a) => !a.startsWith('-'));
+    if (sub === 'update-ref' || positional.length > 1 || rest.includes('-d') || rest.includes('--delete')) return deny(DEFAULT_REF_REASON);
+  }
+  if (sub === 'send-pack' || sub === 'http-push') {
+    // Plumbing that pushes like `git push`. Without refs, send-pack pushes
+    // every branch that both sides have, which includes the base branch.
+    const refs = rest.filter((a) => !a.startsWith('-')).slice(1);
+    if (refs.length === 0 || rest.some((a) => a === '--all' || a === '--mirror')) {
+      return deny(`ACC blocks \`git ${sub}\` without named refs, because it can push the base branch (spec section 6.7, item 17).`);
+    }
+  } else if (sub !== 'push') return ALLOWED;
+  const decision = checkPush(rest, ctx, unknownArgs);
   if (decision.allowed) scan.safePushes++;
   return decision;
 }
+
+const DEFAULT_REF_REASON =
+  'ACC blocks changes to `refs/remotes/<remote>/HEAD`, because ACC reads the default branch from it to protect that branch (spec section 6.7, item 17).';
 
 /** `git config` options that take a separate value. */
 const CONFIG_WITH_VALUE = new Set(['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--file=']);

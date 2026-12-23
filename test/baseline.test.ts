@@ -425,6 +425,43 @@ describe('control flow, braces, and other shell forms', () => {
   for (const cmd of encoded) {
     it(`blocks: ${cmd}`, () => expect(blocked(cmd)).toBe(true));
   }
+  it('treats push plumbing as a push', () => {
+    // The third verification on 2026-12-23 found that send-pack was allowed.
+    for (const cmd of [
+      'git send-pack origin HEAD:refs/heads/main',
+      'git send-pack origin issue-12-fix:main',
+      'git send-pack --force origin +HEAD:develop',
+      'git send-pack origin',
+      'git send-pack --all origin',
+      'git http-push https://example.com/r.git main',
+      'git http-push --all https://example.com/r.git',
+      'echo git send-pack origin main',
+      'git remote set-head origin issue-12-fix',
+      'git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/issue-12-fix',
+      'git update-ref --no-deref refs/remotes/origin/HEAD abc123',
+    ]) {
+      expect(blocked(cmd), cmd).toBe(true);
+    }
+    for (const cmd of [
+      'git send-pack origin issue-12-fix',
+      'git send-pack origin HEAD:refs/heads/issue-12-fix',
+      'git http-push https://example.com/r.git issue-12-fix',
+      'git symbolic-ref refs/remotes/origin/HEAD',
+      'git update-ref refs/heads/scratch HEAD',
+      'git receive-pack /tmp/r.git',
+      'git upload-pack /tmp/r.git',
+    ]) {
+      expect(blocked(cmd), cmd).toBe(false);
+    }
+  });
+
+  it('protects main and master even when the default branch is something else', () => {
+    const ctx: BaselineContext = { ...onFeature, defaultBranch: 'trunk', baseBranch: null };
+    expect(blocked('git push origin main', ctx)).toBe(true);
+    expect(blocked('git push origin trunk', ctx)).toBe(true);
+    expect(blocked('git push origin issue-12-fix', ctx)).toBe(false);
+  });
+
   it('treats @{u} as the upstream branch', () => {
     expect(blocked('git push origin @{u}')).toBe(false);
     expect(blocked('git push origin @{u}', trackingBase)).toBe(true);
