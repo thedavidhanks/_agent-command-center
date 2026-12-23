@@ -1,0 +1,240 @@
+---
+name: Agent Command Center
+description: A calm, dense operator tool for answering agents across every project.
+colors:
+  ground: "oklch(0.972 0.006 250)"
+  panel: "oklch(0.995 0.002 250)"
+  panel-2: "oklch(0.952 0.009 250)"
+  panel-3: "oklch(0.925 0.012 250)"
+  ink: "oklch(0.24 0.025 262)"
+  ink-2: "oklch(0.45 0.022 262)"
+  line: "oklch(0.885 0.012 255)"
+  line-strong: "oklch(0.78 0.016 255)"
+  rail: "oklch(0.285 0.06 260)"
+  rail-ink: "oklch(0.97 0.01 250)"
+  rail-hot: "oklch(0.86 0.12 85)"
+  accent: "oklch(0.49 0.15 258)"
+  accent-soft: "oklch(0.935 0.035 255)"
+  focus: "oklch(0.56 0.19 258)"
+  ok: "oklch(0.47 0.12 150)"
+  warn: "oklch(0.48 0.11 65)"
+  danger: "oklch(0.5 0.18 27)"
+  holder-signin: "oklch(0.925 0.05 5)"
+  holder-question: "oklch(0.93 0.07 88)"
+  holder-permission: "oklch(0.925 0.045 250)"
+  holder-failure: "oklch(0.925 0.05 40)"
+  holder-container: "oklch(0.925 0.045 305)"
+  holder-done: "oklch(0.925 0.05 155)"
+typography:
+  page-title:
+    fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    fontSize: "1.375rem"
+    fontWeight: 650
+    lineHeight: 1.25
+    letterSpacing: "-0.01em"
+  panel-title:
+    fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 650
+    lineHeight: 1.25
+  body:
+    fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  meta:
+    fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  holder-label:
+    fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 700
+    letterSpacing: "0.05em"
+  code:
+    fontFamily: "ui-monospace, Cascadia Mono, SF Mono, Menlo, Consolas, monospace"
+    fontSize: "0.8125rem"
+    lineHeight: 1.5
+rounded:
+  sm: "4px"
+  md: "6px"
+  pill: "999px"
+spacing:
+  s1: "4px"
+  s2: "8px"
+  s3: "12px"
+  s4: "16px"
+  s5: "24px"
+  s6: "32px"
+components:
+  button:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    padding: "5px 13px"
+    height: "32px"
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.panel}"
+    rounded: "{rounded.md}"
+    padding: "5px 13px"
+    height: "32px"
+  tag:
+    backgroundColor: "{colors.panel-2}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.pill}"
+    height: "20px"
+  strip-holder:
+    width: "100px"
+    typography: "{typography.holder-label}"
+---
+
+# Design System: Agent Command Center
+
+This file records the visual system that the M7 front end ships.
+`PRODUCT.md` beside it records the product facts that the design serves.
+The tokens live in `styles/tokens.css`. The frontmatter repeats the light values, and `tokens.css` holds the dark values.
+
+## Overview
+
+**Creative North Star: "The strip bay"**
+
+Air traffic controllers track each flight on a paper strip in a coloured holder.
+The strips sit in a bay in the order that they need attention, and a controller moves a strip to another rack when its state changes.
+ACC treats everything that needs Dave the same way.
+Each alert is a strip, and the needs-you list is the bay.
+Later moves a strip to a lower rack.
+
+The world lends ACC four things: type, palette, density, and the strip.
+Navigation, forms, tabs, and tables stay the standard web controls, so the tool disappears into the work.
+The page refuses the grey admin card grid and the dark terminal dashboard with one neon accent.
+
+**Key Characteristics:**
+
+1. An ink-blue rail carries the shell in both modes.
+2. Content sits on cool paper grounds in light mode and on cool slate in dark mode.
+3. Each strip has a tinted holder cell that names its kind in words.
+4. One system sans carries everything, and mono appears only for code, paths, branches, and diffs.
+5. The layout is dense, with 14px body text and a 4px spacing step.
+
+## Colors
+
+The palette is restrained, with tinted cool neutrals, one blue accent, and six holder tints that each do one job.
+
+### Primary
+
+- **Ink-blue rail** (`--rail`): The header band. It holds navigation, search, and the counts.
+- **Signal blue** (`--accent`): Primary buttons, links, the current tab, and selected options. It is never decoration.
+- **Rail amber** (`--rail-hot`): The header count when something needs Dave. It is the only warm field in the shell.
+
+### Neutral
+
+- **Paper** (`--ground`): The page.
+- **Sheet** (`--panel`): Panels and strips.
+- **Shelf** (`--panel-2`, `--panel-3`): Code blocks, previews, the Later rack, and the bay behind the strips.
+- **Ink** (`--ink`, `--ink-2`): Text. Secondary text keeps at least 4.5:1 against every ground.
+- **Rule** (`--line`, `--line-strong`): Borders and row separators.
+
+### Holders
+
+- **Rose** (`--h-signin-*`): Sign-in alerts and reminders.
+- **Buff** (`--h-question-*`): Agent questions and tasks that wait on Dave.
+- **Blue** (`--h-permission-*`): Permission prompts and modified files.
+- **Brick** (`--h-failure-*`): Failed runtimes, conversation errors, and deleted files.
+- **Violet** (`--h-container-*`): Container choices and renamed files.
+- **Green** (`--h-done-*`): Finished tasks, active tasks, and added files.
+
+### Named Rules
+
+**The Holder Rule.** A holder tint always sits behind a word that names the kind. Colour never carries meaning alone.
+
+**The One Warm Field Rule.** Only the header count turns amber, and only while something needs Dave.
+
+## Typography
+
+**UI font:** the system sans stack. It reads as the operating system itself, which suits a tool that Dave keeps open all day.
+**Code font:** the system mono stack. It marks text that a machine reads, such as commands, paths, branches, and diffs.
+
+### Hierarchy
+
+- **Page title** (650, 22px, 1.25): One per page.
+- **Panel title** (650, 16px, 1.25): Each panel's heading.
+- **Body** (400, 14px, 1.45, at most 75ch for prose): Chat text, descriptions, and alert bodies.
+- **Meta** (400, 13px): Hints, tables, strip metadata, and counts. Counts use tabular numerals.
+- **Holder label** (700, 12px, uppercase, 0.05em tracking): Only inside a strip holder.
+
+## Layout
+
+1. Pages sit in a 96rem container with 16px gutters.
+2. Home splits into the bay (5 parts, sticky, with its own scroll) and the project list (7 parts).
+3. The project page splits 7 to 4 between tasks and the runtime side column.
+4. The task page splits 2 to 1 between the chat and the prompts and usage column. Branch files span the full width below.
+5. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
+6. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
+
+## Elevation & Depth
+
+The system is flat. Borders and tonal layers carry depth.
+Two shadows exist.
+
+1. `--shadow` is for small raised controls.
+2. `--shadow-raised` lifts only the open strip, so Dave sees which alert he is answering.
+
+## Shapes
+
+1. Panels, strips, and buttons use a 6px radius. Inputs, code, and kbd keys use 4px.
+2. Tags and the header count are pills.
+3. Placeholder panels use a dashed border, which marks work that a later milestone fills.
+
+## Components
+
+### Strips (the signature component)
+
+1. A strip is a three-column row: the holder cell (100px), the title and metadata, and the waiting time in tabular numerals.
+2. The title is a button that opens the strip in place. An open strip lifts and continues its holder tint down the left side.
+3. The Later rack drops the holder tint to a quiet grey, so postponed strips recede.
+4. Task rows on the project page use the same strip with a status holder.
+
+### Buttons
+
+1. The default button is a sheet with a strong rule. The primary button is signal blue. The danger button is brick.
+2. A quiet button has no border until hover.
+3. Buttons that have a keyboard shortcut show it in a kbd key, such as "Later l".
+
+### Prompt answers
+
+1. A permission prompt shows the command in a code block, then Allow once, Allow always, and Deny.
+2. Allow always and Deny open an inline form in place. Neither uses a modal.
+3. A question shows each option as a full-width selectable row. The recommended option carries a blue "Recommended" tag and a blue outline.
+4. "Other" is always the last option, and it reveals a text field.
+
+### Inputs
+
+Inputs are 32px tall with a strong rule. Focus draws a 2px focus-blue ring.
+
+### Navigation
+
+The rail's current page gets a lighter tab with an underline in rail ink.
+
+### Focus
+
+Every interactive element shows a 2px focus ring with a 2px offset. Inside a strip or a file row, the ring sits inset.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** put a word in every holder, such as "Question" or "Finished".
+- **Do** show the waiting time and every count in tabular numerals.
+- **Do** keep standard controls: native radios, checkboxes, selects, and buttons.
+- **Do** name the change on every button that changes a file, such as "Start: create branch x in .claude/worktrees/x".
+- **Do** check new colours against both modes with axe.
+
+### Don't:
+
+- **Don't** draw a thin coloured bar down one side of a box. Use a holder cell, a tint, or a full border.
+- **Don't** use mono for anything a person wrote, such as descriptions or chat text.
+- **Don't** add a modal for a task that can happen in place.
+- **Don't** add a heading label above a heading.
+- **Don't** use unicode symbols or emoji as icons. The icons in `components/icons.tsx` share one 1.5px stroke.

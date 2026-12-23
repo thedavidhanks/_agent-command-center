@@ -1,0 +1,607 @@
+// The project page (spec section 6.16, item 2): its tasks, the task start form
+// with its preview (sections 6.13 items 2 to 4, and 6.20 item 2), the runtime
+// status and capability check (section 6.4), and room for conversations that
+// later milestones fill.
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import type { BranchList, GitHubIssue, Task, TaskPreview } from '../../shared/tasks';
+import type { CapabilityItem, Project, RuntimeStatus } from '../../shared/types';
+import { api, subscribeEvents } from '../api';
+import { RefreshIcon } from '../components/icons';
+import { localTime, plural } from '../lib/format';
+import { Link, navigate } from '../router';
+import { ApiError, tasksApi, type StartForm } from '../tasks-api';
+
+const STATUS_LABEL: Record<Task['status'], string> = { active: 'Active', waiting: 'Waiting on Dave', done: 'Done' };
+
+export function startLabel(p: TaskPreview | null): string {
+  if (!p) return 'Start task';
+  if (p.mode === 'worktree' && p.branch) {
+    return p.branchExists ? `Start: check out ${p.branch} in ${p.folder}` : `Start: create branch ${p.branch} in ${p.folder}`;
+  }
+  if (p.mode === 'main_checkout') return 'Start in the main checkout';
+  return 'Start in the project folder';
+}
+
+function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t: Task) => void }) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [doneCriteria, setDoneCriteria] = useState('');
+  const [mode, setMode] = useState<'worktree' | 'main_checkout'>('worktree');
+  const [branch, setBranch] = useState('');
+  const [branchEdited, setBranchEdited] = useState(false);
+  const [base, setBase] = useState('');
+  const [modelPin, setModelPin] = useState('');
+  const [asanaUrl, setAsanaUrl] = useState('');
+  const [issue, setIssue] = useState<GitHubIssue | null>(null);
+  const [issues, setIssues] = useState<GitHubIssue[] | null>(null);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [branches, setBranches] = useState<BranchList | null>(null);
+  const [preview, setPreview] = useState<TaskPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  const id = useId();
+
+  useEffect(() => {
+    if (!project.hasGit) return;
+    tasksApi.branches(project.id).then(setBranches, () => setBranches(null));
+  }, [project.id, project.hasGit]);
+
+  const form: StartForm = {
+    name,
+    description: description || null,
+    doneCriteria: doneCriteria || null,
+    mode,
+    branch: branchEdited && branch ? branch : null,
+    base: base || null,
+    modelPin: modelPin || null,
+    asanaUrl: asanaUrl || null,
+    issue: issue ? { number: issue.number, title: issue.title, url: issue.url || null, body: issue.body || null } : null,
+  };
+  const formKey = JSON.stringify(form);
+
+  useEffect(() => {
+    if (!name.trim()) {
+      setPreview(null);
+      return;
+    }
+    const mine = ++seq.current;
+    setPreviewing(true);
+    const handle = setTimeout(() => {
+      tasksApi.preview(project.id, JSON.parse(formKey) as StartForm).then(
+        (p) => {
+          if (mine !== seq.current) return;
+          setPreview(p);
+          setPreviewing(false);
+          setError(null);
+          if (!branchEdited && p.branch) setBranch(p.branch);
+        },
+        (e: Error) => {
+          if (mine !== seq.current) return;
+          setPreviewing(false);
+          setError(e.message);
+        },
+      );
+    }, 250);
+    return () => clearTimeout(handle);
+  }, [formKey, project.id, name, branchEdited]);
+
+  const loadIssues = () => {
+    setIssueError(null);
+    tasksApi.issues(project.id).then(setIssues, (e: Error) => setIssueError(e.message));
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!preview || preview.problems.length > 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onStarted(await tasksApi.create(project.id, form, preview.planKey));
+    } catch (err) {
+      if (err instanceof ApiError && err.body?.details?.preview) setPreview(err.body.details.preview);
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isGit = branches !== null;
+  const blocked = !preview || preview.problems.length > 0 || previewing;
+  return (
+    <form className="panel start-form" onSubmit={submit} aria-labelledby={`${id}-title`}>
+      <div className="panel-head">
+        <h2 id={`${id}-title`}>Start a task</h2>
+        {project.gitRemote?.includes('github.com') && (
+          <div className="panel-tools">
+            <button type="button" className="btn btn-sm" onClick={loadIssues}>
+              Pick a GitHub issue
+            </button>
+          </div>
+        )}
+      </div>
+      {issueError && <p className="notice">{issueError}</p>}
+      {issues && (
+        <ul className="issue-list" aria-label="Open GitHub issues">
+          {issues.length === 0 && <li className="muted">No open issues.</li>}
+          {issues.map((i) => (
+            <li key={i.number}>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                aria-pressed={issue?.number === i.number}
+                onClick={() => {
+                  setIssue(i);
+                  setName(i.title);
+                  setBranchEdited(false);
+                }}
+              >
+                #{i.number} {i.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {issue && (
+        <p className="hint">
+          From issue #{issue.number}.{' '}
+          <button type="button" className="link" onClick={() => setIssue(null)}>
+            Clear the issue
+          </button>
+        </p>
+      )}
+
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-desc`}>
+          Description <span className="optional">optional</span>
+        </label>
+        <textarea id={`${id}-desc`} value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-done`}>What does done look like?</label>
+        <textarea
+          id={`${id}-done`}
+          value={doneCriteria}
+          onChange={(e) => setDoneCriteria(e.target.value)}
+          rows={2}
+          aria-describedby={`${id}-done-hint`}
+        />
+        <p className="hint" id={`${id}-done-hint`}>
+          The lead agent checks its work against this answer before it reports that the task is done.
+        </p>
+      </div>
+
+      {isGit && (
+        <fieldset className="field">
+          <legend>Where the task works</legend>
+          <div className="choice-row">
+            <label className="choice">
+              <input type="radio" name={`${id}-mode`} checked={mode === 'worktree'} onChange={() => setMode('worktree')} />
+              <span>A new worktree on its own branch</span>
+            </label>
+            <label className="choice">
+              <input type="radio" name={`${id}-mode`} checked={mode === 'main_checkout'} onChange={() => setMode('main_checkout')} />
+              <span>The main checkout</span>
+            </label>
+          </div>
+        </fieldset>
+      )}
+      {isGit && (
+        <div className="field-row">
+          {mode === 'worktree' && (
+            <div className="field">
+              <label htmlFor={`${id}-branch`}>Proposed branch</label>
+              <input
+                id={`${id}-branch`}
+                className="mono"
+                value={branch}
+                placeholder="ACC proposes one from the name"
+                onChange={(e) => {
+                  setBranch(e.target.value);
+                  setBranchEdited(e.target.value.trim() !== '');
+                }}
+                maxLength={100}
+              />
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor={`${id}-base`}>Base</label>
+            <select id={`${id}-base`} value={base} onChange={(e) => setBase(e.target.value)}>
+              <option value="">Default branch ({branches.defaultBranch ?? 'none'})</option>
+              {branches.local.map((b) => (
+                <option key={b.name} value={b.name}>
+                  {b.name}
+                </option>
+              ))}
+              {branches.remote.map((b) => (
+                <option key={b.name} value={b.name}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+      {!project.hasGit && <p className="hint">This project has no git repo, so the task works in the project folder.</p>}
+      <details className="more">
+        <summary>More options</summary>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor={`${id}-model`}>
+              Model pin <span className="optional">optional</span>
+            </label>
+            <input id={`${id}-model`} className="mono" value={modelPin} onChange={(e) => setModelPin(e.target.value)} placeholder="claude-opus-5-5" maxLength={100} />
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-asana`}>
+              Asana link <span className="optional">optional</span>
+            </label>
+            <input id={`${id}-asana`} value={asanaUrl} onChange={(e) => setAsanaUrl(e.target.value)} placeholder="https://app.asana.com/…" />
+          </div>
+        </div>
+      </details>
+
+      <div className={`preview${preview ? '' : ' preview--empty'}`} aria-live="polite" data-testid="task-preview">
+        <h3>What the start button will do</h3>
+        {!preview ? (
+          <p className="hint">Type a name to see the plan. ACC changes nothing until you press the start button.</p>
+        ) : (
+          <>
+            <ol className="preview-actions">
+              {preview.actions.map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ol>
+            {preview.changesGitConfig && (
+              <p className="notice">The repo's git config will change, because the worktree uses relative paths.</p>
+            )}
+            {preview.problems.length > 0 && (
+              <ul className="error-list">
+                {preview.problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="btn btn-primary btn-start" disabled={busy || blocked} data-testid="start-task">
+          {busy ? 'Starting…' : startLabel(preview)}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const STATE_LABEL: Record<RuntimeStatus['state'], string> = {
+  unknown: 'Unknown',
+  missing: 'Not built',
+  stopped: 'Stopped',
+  starting: 'Starting',
+  building: 'Building',
+  running: 'Running',
+  failed: 'Failed',
+};
+
+function CapabilityList({ items }: { items: CapabilityItem[] }) {
+  return (
+    <ul className="checks">
+      {items.map((i) => (
+        <li key={i.id} className={`check check--${i.status}`}>
+          <span className={`tag tag--${i.status === 'pass' ? 'ok' : i.status === 'warn' ? 'warn' : 'danger'}`}>
+            {i.status === 'pass' ? 'Pass' : i.status === 'warn' ? 'Warning' : 'Failed'}
+          </span>
+          <div>
+            <p className="check-title">{i.title}</p>
+            <p className="check-reason">{i.reason}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RuntimePanel({ project }: { project: Project }) {
+  const [status, setStatus] = useState<RuntimeStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    api.runtime(project.id).then(
+      (s) => {
+        setStatus(s);
+        setError(null);
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, [project.id]);
+
+  useEffect(() => {
+    load();
+    return subscribeEvents((e) => {
+      const data = e.data as { projectId?: number | null };
+      if (e.type.startsWith('runtime.') && (data.projectId === undefined || data.projectId === project.id)) load();
+    });
+  }, [load, project.id]);
+
+  const run = (p: Promise<unknown>) => {
+    setBusy(true);
+    p.then(
+      () => {
+        setError(null);
+        load();
+      },
+      (e: Error) => setError(e.message),
+    ).finally(() => setBusy(false));
+  };
+
+  const cap = status?.capability ?? null;
+  const failed = cap?.items.filter((i) => i.status === 'fail') ?? [];
+  const warned = cap?.items.filter((i) => i.status === 'warn') ?? [];
+
+  return (
+    <section className="panel" aria-labelledby="runtime-title" data-testid="runtime-panel">
+      <div className="panel-head">
+        <h2 id="runtime-title">Runtime</h2>
+        {status && <span className={`tag tag--state-${status.state}`}>{STATE_LABEL[status.state]}</span>}
+        <div className="panel-tools">
+          <button type="button" className="btn btn-sm btn-quiet" onClick={load} aria-label="Refresh the runtime status">
+            <RefreshIcon />
+          </button>
+        </div>
+      </div>
+      {error && <p className="notice">ACC could not read the runtime: {error}</p>}
+      {!status && !error && <p className="muted">Loading the runtime…</p>}
+      {status && (
+        <>
+          <dl className="facts">
+            <div className="facts-row">
+              <dt>Container</dt>
+              <dd>{status.choice === 'devcontainer' ? "The repo's own dev container" : 'An ACC container'}</dd>
+            </div>
+            <div className="facts-row">
+              <dt>Name</dt>
+              <dd>{status.containerName ? <code className="code-inline">{status.containerName}</code> : 'Not created yet'}</dd>
+            </div>
+            {status.choice === 'acc' && (
+              <div className="facts-row">
+                <dt>Template</dt>
+                <dd>
+                  {status.template ?? 'Base image'}
+                  {status.addons.length > 0 && `, with ${status.addons.join(' and ')}`}
+                </dd>
+              </div>
+            )}
+            {status.lastActivityAt && (
+              <div className="facts-row">
+                <dt>Last activity</dt>
+                <dd>{localTime(status.lastActivityAt)}</dd>
+              </div>
+            )}
+          </dl>
+          {status.lastError && <p className="error">{status.lastError}</p>}
+          {status.hint && <p className="notice">{status.hint}</p>}
+
+          {status.choicePending && (
+            <div className="decision" data-testid="container-choice">
+              <h3>Choose the container for this project</h3>
+              <p>This repo now has its own dev container. ACC can keep using its own container or switch to the repo's.</p>
+              {failed.length > 0 && (
+                <p>
+                  The repo's container failed {plural(failed.length, 'check')}: {failed.map((f) => f.title).join(', ')}. ACC recommends
+                  keeping the ACC container until the repo's container is fixed.
+                </p>
+              )}
+              <div className="actions">
+                <button type="button" className={`btn${status.recommended === 'devcontainer' ? ' btn-primary' : ''}`} disabled={busy} onClick={() => run(api.chooseRuntime(project.id, 'devcontainer'))}>
+                  Use the repo's dev container{status.recommended === 'devcontainer' && ' (recommended)'}
+                </button>
+                <button type="button" className={`btn${status.recommended === 'acc' ? ' btn-primary' : ''}`} disabled={busy} onClick={() => run(api.chooseRuntime(project.id, 'acc'))}>
+                  Keep the ACC container{status.recommended === 'acc' && ' (recommended)'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="subsection">
+            <div className="subsection-head">
+              <h3>Capability check</h3>
+              {project.hasDevcontainer && (
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run(api.checkCapability(project.id))}>
+                  Check now
+                </button>
+              )}
+            </div>
+            {!cap ? (
+              <p className="hint">
+                {project.hasDevcontainer
+                  ? 'ACC runs the check on the first start of the repo dev container.'
+                  : 'The check applies only to a repo dev container. This project uses an ACC container.'}
+              </p>
+            ) : (
+              <>
+                <p className={failed.length ? 'error' : 'hint'} data-testid="capability-summary">
+                  {failed.length > 0
+                    ? `${plural(failed.length, 'item')} failed: ${failed.map((f) => f.title).join(', ')}.`
+                    : warned.length > 0
+                      ? `Every item passed, with ${plural(warned.length, 'warning')}.`
+                      : 'Every item passed.'}{' '}
+                  Checked {localTime(cap.checkedAt)} on <code className="code-inline">{cap.containerName}</code>.
+                </p>
+                <CapabilityList items={cap.items} />
+              </>
+            )}
+          </div>
+          {(status.state === 'stopped' || status.state === 'missing' || status.state === 'failed') && (
+            <div className="actions">
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run(api.startRuntime(project.id))}>
+                Start the container
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function ProjectPage({ id }: { id: number }) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false);
+
+  const load = useCallback(() => {
+    tasksApi.project(id).then(setProject, (e: Error) => setError(e.message));
+    tasksApi.list(id).then(setTasks, (e: Error) => setError(e.message));
+  }, [id]);
+
+  useEffect(() => {
+    load();
+    return subscribeEvents((e) => {
+      if ((e.type.startsWith('task.') || e.type === 'project.updated') && (e.data as { projectId?: number }).projectId === id) load();
+    });
+  }, [id, load]);
+
+  if (error && !project) {
+    return (
+      <div className="page">
+        <p role="alert" className="error">
+          {error}
+        </p>
+        <Link to="/">Back to Home</Link>
+      </div>
+    );
+  }
+  if (!project) return <div className="page"><p className="muted">Loading the project…</p></div>;
+
+  const open = (tasks ?? []).filter((t) => t.status !== 'done');
+  const done = (tasks ?? []).filter((t) => t.status === 'done');
+  const top = project.relPath.includes('/') ? project.relPath.split('/').slice(0, -1).join('/') : null;
+
+  return (
+    <div className="page page-project">
+      <nav aria-label="Breadcrumb" className="crumbs">
+        <ol>
+          <li>
+            <Link to="/">Home</Link>
+          </li>
+          {top && <li>{top}</li>}
+          <li aria-current="page">{project.name}</li>
+        </ol>
+      </nav>
+      <header className="page-head">
+        <div className="page-title">
+          <h1>{project.name}</h1>
+          <span className="tag">{project.kind}</span>
+          {project.account !== 'none' && <span className="tag">{project.account} account</span>}
+          {project.hasGit && <span className="tag">git</span>}
+        </div>
+        <p className="page-path">
+          <code className="code-inline">{project.relPath}</code>
+          {project.gitRemote && (
+            <>
+              {' '}
+              from <code className="code-inline">{project.gitRemote}</code>
+            </>
+          )}
+        </p>
+        {project.description && <p className="page-desc">{project.description}</p>}
+        <div className="page-actions">
+          <Link className="btn" to={`/projects/${project.id}/settings`}>
+            Project settings
+          </Link>
+        </div>
+      </header>
+
+      <div className="project-grid">
+        <div className="project-main">
+          <section className="panel" aria-labelledby="tasks-title">
+            <div className="panel-head">
+              <h2 id="tasks-title">Tasks</h2>
+              <span className="panel-sub">{plural(open.length, 'open task')}</span>
+            </div>
+            {tasks === null ? (
+              <p className="muted">Loading tasks…</p>
+            ) : open.length === 0 ? (
+              <p className="hint">No open tasks. Start one below. Each task in a git project gets its own branch and worktree.</p>
+            ) : (
+              <ul className="strips" data-testid="task-list">
+                {open.map((t) => (
+                  <TaskStrip key={t.id} task={t} />
+                ))}
+              </ul>
+            )}
+            {done.length > 0 && (
+              <div className="subsection">
+                <button type="button" className="btn btn-sm btn-quiet" aria-expanded={showDone} onClick={() => setShowDone((s) => !s)}>
+                  {showDone ? 'Hide' : 'Show'} {plural(done.length, 'finished task')}
+                </button>
+                {showDone && (
+                  <ul className="strips strips--later">
+                    {done.map((t) => (
+                      <TaskStrip key={t.id} task={t} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
+          <StartTaskForm project={project} onStarted={(t) => navigate(`/tasks/${t.id}`)} />
+        </div>
+        <aside className="project-side" aria-label="Project details">
+          <RuntimePanel project={project} />
+          <section className="panel panel--placeholder" aria-labelledby="loose-title">
+            <div className="panel-head">
+              <h2 id="loose-title">Conversations without a task</h2>
+            </div>
+            <p className="hint">
+              Conversations that ACC runs outside any task will appear here. The session manager (milestone M3) fills this list.
+            </p>
+          </section>
+          <section className="panel panel--placeholder" aria-labelledby="imported-title">
+            <div className="panel-head">
+              <h2 id="imported-title">Host conversations</h2>
+            </div>
+            <p className="hint">
+              Conversations from VS Code and the host's Claude records will appear here by date and first prompt, so you can continue
+              them in ACC (spec section 6.15). A later milestone fills this list.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+export function TaskStrip({ task }: { task: Task }) {
+  return (
+    <li className={`strip strip--task strip--task-${task.status}`}>
+      <span className="strip-kind">{STATUS_LABEL[task.status]}</span>
+      <Link className="strip-main" to={`/tasks/${task.id}`}>
+        <span className="strip-title">{task.name}</span>
+        <span className="strip-meta">
+          {task.branch ? (
+            <code className="code-inline">{task.branch}</code>
+          ) : (
+            <span>{task.mode === 'main_checkout' ? 'main checkout' : 'project folder'}</span>
+          )}
+          {task.baseBranch && <span>from {task.baseBranch}</span>}
+          {task.issueNumber && <span>issue #{task.issueNumber}</span>}
+        </span>
+      </Link>
+      <span className="strip-time">{localTime(task.updatedAt)}</span>
+    </li>
+  );
+}

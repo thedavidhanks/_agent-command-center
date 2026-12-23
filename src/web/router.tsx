@@ -13,16 +13,29 @@ function subscribe(cb: () => void): () => void {
   };
 }
 
-export function navigate(to: string): void {
-  if (to === location.pathname + location.search) return;
-  history.pushState(null, '', to);
+function notify(): void {
   for (const l of [...listeners]) l();
-  window.scrollTo(0, 0);
+}
+
+/** Opens a page. `replace` swaps the current history entry instead of adding one. */
+export function navigate(to: string, opts: { replace?: boolean } = {}): void {
+  const current = location.pathname + location.search;
+  if (to === current) return;
+  const samePath = new URL(to, location.href).pathname === location.pathname;
+  if (opts.replace) history.replaceState(null, '', to);
+  else history.pushState(null, '', to);
+  notify();
+  if (!samePath) window.scrollTo(0, 0);
 }
 
 /** The current path, such as "/tasks/4". */
 export function usePathname(): string {
   return useSyncExternalStore(subscribe, () => location.pathname);
+}
+
+/** The current query string, such as "?q=climb". */
+export function useSearch(): string {
+  return useSyncExternalStore(subscribe, () => location.search);
 }
 
 export function Link({ to, onClick, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {

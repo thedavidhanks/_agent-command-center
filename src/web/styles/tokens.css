@@ -1,0 +1,152 @@
+/*
+ * ACC design tokens. src/web/DESIGN.md explains them.
+ *
+ * The world: flight progress strips in a bay. An ink-blue rail carries the
+ * shell, content sits on cool paper, and each strip has a tinted holder cell
+ * that names its kind. The page follows the system light or dark setting.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Type. One system sans carries everything. Mono is only for code, paths, and diffs. */
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --fs-xs: 0.75rem; /* 12px: tags, holder labels */
+  --fs-sm: 0.8125rem; /* 13px: meta, hints, tables */
+  --fs-base: 0.875rem; /* 14px: body */
+  --fs-md: 1rem; /* 16px: panel titles */
+  --fs-lg: 1.125rem; /* 18px: section titles */
+  --fs-xl: 1.375rem; /* 22px: page titles */
+  --lh-tight: 1.25;
+  --lh: 1.45;
+
+  /* Space, on a 4px step. */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --rail-h: 3.25rem;
+  --holder-w: 6.25rem;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 160ms;
+
+  /* Light: cool paper under an ink-blue rail. */
+  --ground: oklch(0.972 0.006 250);
+  --panel: oklch(0.995 0.002 250);
+  --panel-2: oklch(0.952 0.009 250);
+  --panel-3: oklch(0.925 0.012 250);
+  --ink: oklch(0.24 0.025 262);
+  --ink-2: oklch(0.45 0.022 262);
+  --line: oklch(0.885 0.012 255);
+  --line-strong: oklch(0.78 0.016 255);
+  --shadow: 0 1px 2px oklch(0.3 0.03 260 / 0.08), 0 2px 6px oklch(0.3 0.03 260 / 0.06);
+  --shadow-raised: 0 2px 4px oklch(0.3 0.03 260 / 0.1), 0 8px 20px oklch(0.3 0.03 260 / 0.1);
+
+  --rail: oklch(0.285 0.06 260);
+  --rail-2: oklch(0.345 0.06 260);
+  --rail-ink: oklch(0.97 0.01 250);
+  --rail-ink-2: oklch(0.84 0.03 252);
+  --rail-line: oklch(0.42 0.06 258);
+  --rail-hot: oklch(0.86 0.12 85);
+  --rail-hot-ink: oklch(0.25 0.05 70);
+
+  --accent: oklch(0.49 0.15 258);
+  --accent-hover: oklch(0.43 0.15 258);
+  --accent-ink: oklch(0.99 0 0);
+  --accent-soft: oklch(0.935 0.035 255);
+  --focus: oklch(0.56 0.19 258);
+
+  --ok: oklch(0.47 0.12 150);
+  --ok-soft: oklch(0.935 0.045 150);
+  --warn: oklch(0.48 0.11 65);
+  --warn-soft: oklch(0.94 0.06 85);
+  --danger: oklch(0.5 0.18 27);
+  --danger-soft: oklch(0.94 0.04 25);
+  --danger-hover: oklch(0.44 0.18 27);
+
+  /* Strip holders: the tint names the kind, and the label names it in words. */
+  --h-signin-bg: oklch(0.925 0.05 5);
+  --h-signin-ink: oklch(0.42 0.16 5);
+  --h-question-bg: oklch(0.93 0.07 88);
+  --h-question-ink: oklch(0.42 0.1 70);
+  --h-permission-bg: oklch(0.925 0.045 250);
+  --h-permission-ink: oklch(0.42 0.13 258);
+  --h-failure-bg: oklch(0.925 0.05 40);
+  --h-failure-ink: oklch(0.44 0.15 35);
+  --h-container-bg: oklch(0.925 0.045 305);
+  --h-container-ink: oklch(0.43 0.14 305);
+  --h-done-bg: oklch(0.925 0.05 155);
+  --h-done-ink: oklch(0.4 0.1 155);
+  --h-neutral-bg: oklch(0.935 0.01 255);
+  --h-neutral-ink: oklch(0.42 0.02 262);
+
+  --diff-add-bg: oklch(0.95 0.045 150);
+  --diff-add-ink: oklch(0.36 0.1 150);
+  --diff-del-bg: oklch(0.95 0.035 25);
+  --diff-del-ink: oklch(0.42 0.15 27);
+  --diff-hunk-ink: oklch(0.45 0.1 258);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: oklch(0.185 0.012 262);
+    --panel: oklch(0.222 0.014 262);
+    --panel-2: oklch(0.252 0.016 262);
+    --panel-3: oklch(0.285 0.018 262);
+    --ink: oklch(0.93 0.008 250);
+    --ink-2: oklch(0.75 0.016 252);
+    --line: oklch(0.315 0.018 262);
+    --line-strong: oklch(0.41 0.02 262);
+    --shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 2px 6px oklch(0 0 0 / 0.25);
+    --shadow-raised: 0 2px 4px oklch(0 0 0 / 0.35), 0 8px 20px oklch(0 0 0 / 0.35);
+
+    --rail: oklch(0.15 0.03 262);
+    --rail-2: oklch(0.22 0.035 262);
+    --rail-ink: oklch(0.95 0.01 250);
+    --rail-ink-2: oklch(0.78 0.03 252);
+    --rail-line: oklch(0.3 0.04 260);
+    --rail-hot: oklch(0.83 0.12 85);
+    --rail-hot-ink: oklch(0.22 0.05 70);
+
+    --accent: oklch(0.74 0.12 252);
+    --accent-hover: oklch(0.8 0.1 252);
+    --accent-ink: oklch(0.17 0.03 262);
+    --accent-soft: oklch(0.31 0.05 258);
+    --focus: oklch(0.76 0.14 252);
+
+    --ok: oklch(0.78 0.12 150);
+    --ok-soft: oklch(0.3 0.05 155);
+    --warn: oklch(0.82 0.11 80);
+    --warn-soft: oklch(0.32 0.05 75);
+    --danger: oklch(0.75 0.13 25);
+    --danger-soft: oklch(0.31 0.06 25);
+    --danger-hover: oklch(0.8 0.12 25);
+
+    --h-signin-bg: oklch(0.33 0.07 5);
+    --h-signin-ink: oklch(0.88 0.07 5);
+    --h-question-bg: oklch(0.34 0.06 80);
+    --h-question-ink: oklch(0.9 0.09 88);
+    --h-permission-bg: oklch(0.33 0.06 255);
+    --h-permission-ink: oklch(0.88 0.06 250);
+    --h-failure-bg: oklch(0.33 0.07 38);
+    --h-failure-ink: oklch(0.88 0.07 40);
+    --h-container-bg: oklch(0.33 0.06 305);
+    --h-container-ink: oklch(0.88 0.06 305);
+    --h-done-bg: oklch(0.32 0.06 155);
+    --h-done-ink: oklch(0.88 0.08 155);
+    --h-neutral-bg: oklch(0.3 0.015 262);
+    --h-neutral-ink: oklch(0.85 0.015 252);
+
+    --diff-add-bg: oklch(0.29 0.05 152);
+    --diff-add-ink: oklch(0.86 0.09 150);
+    --diff-del-bg: oklch(0.29 0.05 25);
+    --diff-del-ink: oklch(0.86 0.07 25);
+    --diff-hunk-ink: oklch(0.78 0.08 252);
+  }
+}

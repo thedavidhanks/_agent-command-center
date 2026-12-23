@@ -1,0 +1,369 @@
+// The task page's chat, pending prompts, and helper and usage panels (spec
+// sections 3 goal 3, 6.6, 6.7, and 6.16 item 3). They read the session
+// manager's API through sessions/api.ts.
+import { useEffect, useRef, useState } from 'react';
+import { formatCost, formatDuration, formatTokens, localTime } from '../lib/format';
+import { splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
+import type { TaskSessions } from '../sessions/useTaskSessions';
+import type { Conversation } from '../sessions/types';
+import { ChevronIcon } from './icons';
+import { PromptAnswer } from './PromptAnswer';
+
+const STATE_LABEL: Record<Conversation['state'], string> = {
+  running: 'Running',
+  waiting: 'Waiting for an answer',
+  idle: 'Idle',
+  needs_signin: 'Needs sign-in',
+  error: 'Stopped by an error',
+  interrupted: 'Interrupted',
+  in_vscode: 'In VS Code',
+};
+
+function Unavailable({ what }: { what: string }) {
+  return (
+    <div className="unavailable" data-testid="sessions-unavailable">
+      <p className="unavailable-title">Sessions are not available yet.</p>
+      <p className="hint">
+        This ACC build has no session manager, so {what} stays empty. It connects once milestone M3 is part of the app.
+      </p>
+    </div>
+  );
+}
+
+function Prose({ text }: { text: string }) {
+  return (
+    <>
+      {splitFences(text).map((part, i) =>
+        part.code ? (
+          <pre key={i} className="code-block">
+            {part.text}
+          </pre>
+        ) : (
+          <p key={i} className="chat-text">
+            {part.text.trim()}
+          </p>
+        ),
+      )}
+    </>
+  );
+}
+
+function Entry({ entry }: { entry: ChatEntry }) {
+  switch (entry.kind) {
+    case 'dave':
+      return (
+        <li className="chat-entry chat-entry--dave">
+          <span className="chat-who">Dave</span>
+          <div className="chat-body">
+            <Prose text={entry.text} />
+          </div>
+        </li>
+      );
+    case 'text':
+      return (
+        <li className={`chat-entry chat-entry--agent${entry.helper ? ' is-helper' : ''}`}>
+          <span className="chat-who">{entry.helper ? 'Helper' : 'Agent'}</span>
+          <div className="chat-body">
+            <Prose text={entry.text} />
+          </div>
+        </li>
+      );
+    case 'tool':
+      return (
+        <li className={`chat-entry chat-entry--tool${entry.helper ? ' is-helper' : ''}${entry.isError ? ' is-error' : ''}`}>
+          <span className="chat-who">{entry.helper ? 'Helper' : ''}</span>
+          <details className="chat-tool">
+            <summary>
+              <ChevronIcon />
+              <span className="chat-tool-name">{entry.name}</span>
+              <span className="chat-tool-summary">{entry.summary}</span>
+              {entry.result === null && <span className="tag">running</span>}
+              {entry.isError && <span className="tag tag--danger">error</span>}
+            </summary>
+            <pre className="code-block">{JSON.stringify(entry.input, null, 2)}</pre>
+            {entry.result !== null && <pre className="code-block chat-tool-result">{entry.result.slice(0, 20000)}</pre>}
+          </details>
+        </li>
+      );
+    case 'result':
+      return (
+        <li className={`chat-entry chat-entry--result${entry.ok ? '' : ' is-error'}`}>
+          <span className="chat-who" />
+          <p className="chat-meta">{entry.text}</p>
+        </li>
+      );
+    case 'system':
+      return (
+        <li className="chat-entry chat-entry--system">
+          <span className="chat-who" />
+          <p className="chat-meta">{entry.text}</p>
+        </li>
+      );
+    case 'note':
+      return (
+        <li className={`chat-entry chat-entry--note${entry.tone === 'warn' ? ' is-warn' : ''}`}>
+          <span className="chat-who">ACC</span>
+          <p className="chat-meta">{entry.text}</p>
+        </li>
+      );
+  }
+}
+
+export function ChatPanel({ s }: { s: TaskSessions }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const log = useRef<HTMLOListElement>(null);
+  const entries = toEntries(s.messages);
+
+  // Keep the newest entry in view while Dave is at the bottom.
+  useEffect(() => {
+    const el = log.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) el.scrollTop = el.scrollHeight;
+  }, [entries.length]);
+
+  const run = (p: Promise<unknown>, clear = false) => {
+    setBusy(true);
+    setError(null);
+    p.then(
+      () => clear && setText(''),
+      (e: Error) => setError(e.message),
+    ).finally(() => setBusy(false));
+  };
+
+  const c = s.selected;
+  const send = () => {
+    if (text.trim()) run(s.send(text.trim()), true);
+  };
+
+  return (
+    <section className="panel chat" aria-labelledby="chat-title" data-testid="chat-panel">
+      <div className="panel-head">
+        <h2 id="chat-title">Lead agent</h2>
+        {c && <span className={`tag tag--conv-${c.state}`}>{STATE_LABEL[c.state]}</span>}
+        {s.state === 'ready' && (
+          <div className="panel-tools">
+            {s.conversations.length > 0 && (
+              <label className="inline-select">
+                <span className="visually-hidden">Conversation</span>
+                <select value={c?.id ?? ''} onChange={(e) => (e.target.value ? s.select(Number(e.target.value)) : s.startNew())}>
+                  {!c && <option value="">New conversation</option>}
+                  {s.conversations.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.title ?? `Conversation ${x.id}`} · {localTime(x.lastActivityAt ?? x.createdAt)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {c && (
+              <button type="button" className="btn btn-sm btn-quiet" onClick={s.startNew}>
+                New conversation
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {s.state === 'loading' && <p className="muted">Loading conversations…</p>}
+      {s.state === 'unavailable' && <Unavailable what="the chat" />}
+      {s.state === 'error' && <p className="error">{s.error}</p>}
+      {s.state === 'ready' && (
+        <>
+          <ol className="chat-log" ref={log} aria-label="Conversation" aria-live="polite" aria-relevant="additions">
+            {entries.length === 0 && (
+              <li className="chat-empty">
+                {c
+                  ? 'This conversation has no messages yet.'
+                  : 'Send the first message to start the lead agent in this task. It works in the task’s folder and checks its work against “What does done look like?”.'}
+              </li>
+            )}
+            {entries.map((e) => (
+              <Entry key={e.key} entry={e} />
+            ))}
+          </ol>
+          {c?.lastError && <p className="error">{c.lastError}</p>}
+          {c?.state === 'in_vscode' ? (
+            <p className="notice">This conversation is open in VS Code. Bring it back to ACC before you send a message.</p>
+          ) : (
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send();
+              }}
+            >
+              <label htmlFor="composer-text" className="visually-hidden">
+                Message to the lead agent
+              </label>
+              <textarea
+                id="composer-text"
+                rows={3}
+                value={text}
+                placeholder={c ? 'Message the lead agent. Enter sends, Shift+Enter adds a line.' : 'Describe what the agent should do first.'}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+              />
+              <div className="actions">
+                <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
+                  {c ? 'Send' : 'Start the conversation'}
+                </button>
+                {c?.state === 'running' && (
+                  <button type="button" className="btn" disabled={busy} onClick={() => run(s.stop())}>
+                    Stop the reply
+                  </button>
+                )}
+                {c?.canResume && (c.state === 'interrupted' || c.state === 'error' || c.state === 'idle') && (
+                  <button type="button" className="btn" disabled={busy} onClick={() => run(s.resume())}>
+                    Resume
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function PromptsPanel({ s }: { s: TaskSessions }) {
+  return (
+    <section className="panel" aria-labelledby="prompts-title" data-testid="prompts-panel">
+      <div className="panel-head">
+        <h2 id="prompts-title">Pending prompts</h2>
+        {s.state === 'ready' && <span className="panel-sub">{s.prompts.length}</span>}
+      </div>
+      {s.state === 'unavailable' && <Unavailable what="this list" />}
+      {s.state === 'loading' && <p className="muted">Loading prompts…</p>}
+      {s.state === 'ready' &&
+        (s.prompts.length === 0 ? (
+          <p className="hint">No agent in this task waits on you. A new question or permission prompt appears here and in the needs-you list.</p>
+        ) : (
+          <ul className="prompt-list">
+            {s.prompts.map((p) => (
+              <li key={p.id} className={`strip strip--${p.kind === 'question' ? 'question' : 'permission'} is-open`}>
+                <span className="strip-kind">{p.kind === 'question' ? 'Question' : 'Permission'}</span>
+                <div className="strip-main strip-main--static">
+                  <span className="strip-title">{p.kind === 'question' ? 'The agent asks you a question' : `Permission to use ${p.toolName ?? 'a tool'}`}</span>
+                  <span className="strip-meta">
+                    {p.source === 'outside' && <span className="tag">started in VS Code</span>}
+                    {p.helpersActive && <span className="tag">helpers still working</span>}
+                  </span>
+                </div>
+                <span className="strip-time">{localTime(p.createdAt)}</span>
+                <div className="strip-body">
+                  <PromptAnswer prompt={p} onAnswered={s.reloadPrompts} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ))}
+    </section>
+  );
+}
+
+export function UsagePanel({ s }: { s: TaskSessions }) {
+  const c = s.selected;
+  const t = c?.totals;
+  return (
+    <section className="panel" aria-labelledby="usage-title" data-testid="usage-panel">
+      <div className="panel-head">
+        <h2 id="usage-title">Helpers and usage</h2>
+      </div>
+      {s.state === 'unavailable' && <Unavailable what="this panel" />}
+      {s.state === 'ready' && !c && <p className="hint">Usage appears once a conversation starts.</p>}
+      {s.state === 'ready' && c && t && (
+        <>
+          <dl className="meters">
+            <div className="meter">
+              <dt>Helpers working</dt>
+              <dd className={c.activeHelpers > 0 ? 'is-live' : ''}>{c.activeHelpers}</dd>
+            </div>
+            <div className="meter">
+              <dt>Tokens in / out</dt>
+              <dd>
+                {formatTokens(t.inputTokens)} / {formatTokens(t.outputTokens)}
+              </dd>
+            </div>
+            <div className="meter">
+              <dt>Cache read</dt>
+              <dd>{formatTokens(t.cacheReadTokens)}</dd>
+            </div>
+            <div className="meter">
+              <dt>Cost</dt>
+              <dd>{formatCost(t.costUsd)}</dd>
+            </div>
+            <div className="meter">
+              <dt>Run time</dt>
+              <dd>{formatDuration(t.durationMs)}</dd>
+            </div>
+            <div className="meter">
+              <dt>Turns</dt>
+              <dd>{t.numTurns}</dd>
+            </div>
+          </dl>
+          {Object.keys(c.modelUsage).length > 0 && (
+            <table className="table table--compact">
+              <caption className="visually-hidden">Usage by model</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Model</th>
+                  <th scope="col" className="num">Tokens</th>
+                  <th scope="col" className="num">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(c.modelUsage).map(([model, u]) => (
+                  <tr key={model}>
+                    <td className="mono">{model}</td>
+                    <td className="num">{formatTokens(u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheCreationTokens)}</td>
+                    <td className="num">{formatCost(u.costUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h3 className="subhead">Helper calls</h3>
+          {s.helpers.length === 0 ? (
+            <p className="hint">The lead has not started a helper in this conversation.</p>
+          ) : (
+            <table className="table table--compact">
+              <caption className="visually-hidden">Helper calls</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Helper</th>
+                  <th scope="col" className="num">Tokens</th>
+                  <th scope="col" className="num">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.helpers.map((h) => (
+                  <tr key={h.id}>
+                    <td>
+                      <span className="helper-name">{h.agentType ?? 'helper'}</span>
+                      {h.model && <span className="helper-model mono"> {h.model}</span>}
+                      {h.description && <span className="helper-desc">{h.description}</span>}
+                    </td>
+                    <td className="num">{formatTokens(h.totalTokens ?? h.inputTokens + h.outputTokens)}</td>
+                    <td className="num">{h.durationMs === null ? h.status ?? 'running' : formatDuration(h.durationMs)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

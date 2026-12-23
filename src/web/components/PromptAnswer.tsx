@@ -1,0 +1,412 @@
+// Answers one prompt (spec section 6.7, items 3 and 4). The task page and the
+// "needs you" list share these components.
+//
+// 1. A permission prompt offers allow once, allow always, and deny with a reason.
+// 2. A question prompt shows each question and its options, marks the
+//    recommended option, and offers an "Other" answer in Dave's own words.
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import {
+  buildAnswer,
+  chooseOther,
+  emptyDraft,
+  isQuestion,
+  parseQuestions,
+  permissionView,
+  suggestedRule,
+  toggleOption,
+  type ParsedQuestion,
+  type QuestionDraft,
+} from '../lib/prompt-logic';
+import { SessionsUnavailableError, sessionsApi } from '../sessions/api';
+import type { Prompt, PromptAnswer as Answer } from '../sessions/types';
+
+/** Lets the keyboard shortcuts drive an open prompt. */
+export interface PromptHandle {
+  allowOnce(): void;
+  allowAlways(): void;
+  startDeny(): void;
+  pick(index: number): void;
+}
+
+interface Props {
+  prompt: Prompt;
+  onAnswered: (p: Prompt) => void;
+  handle?: Ref<PromptHandle | null>;
+}
+
+function useSubmit(prompt: Prompt, onAnswered: (p: Prompt) => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = (answer: Answer) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    sessionsApi.answer(prompt.id, answer).then(
+      (p) => {
+        setBusy(false);
+        onAnswered(p);
+      },
+      (e: Error) => {
+        setBusy(false);
+        setError(e instanceof SessionsUnavailableError ? 'Sessions are not available yet, so ACC cannot send the answer.' : e.message);
+      },
+    );
+  };
+  return { busy, error, submit };
+}
+
+export function PermissionAnswer({ prompt, onAnswered, handle }: Props) {
+  const view = permissionView(prompt);
+  const suggestion = suggestedRule(prompt);
+  const [mode, setMode] = useState<'choose' | 'deny' | 'always'>('choose');
+  const [reason, setReason] = useState('');
+  const [rule, setRule] = useState(suggestion ?? '');
+  const { busy, error, submit } = useSubmit(prompt, onAnswered);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const ruleRef = useRef<HTMLInputElement>(null);
+  const ids = useId();
+
+  useEffect(() => {
+    if (mode === 'deny') reasonRef.current?.focus();
+    if (mode === 'always') ruleRef.current?.focus();
+  }, [mode]);
+
+  const allowAlways = () => submit(rule.trim() ? { decision: 'allow_always', rule: rule.trim() } : { decision: 'allow_always' });
+
+  useImperativeHandle(handle, () => ({
+    allowOnce: () => submit({ decision: 'allow_once' }),
+    allowAlways: () => (mode === 'always' ? allowAlways() : setMode('always')),
+    startDeny: () => setMode('deny'),
+    pick: () => {},
+  }));
+
+  return (
+    <div className="prompt prompt--permission">
+      <p className="prompt-lead">
+        The agent asks to use <strong>{view.tool}</strong>.
+        {prompt.agentId && ' A helper agent asked.'}
+      </p>
+      {view.primary && (
+        <div className="prompt-primary">
+          <span className="prompt-label">{view.primaryLabel}</span>
+          <pre className="code-block">{view.primary}</pre>
+        </div>
+      )}
+      {view.details.length > 0 && (
+        <details className="prompt-details">
+          <summary>Other input ({view.details.length})</summary>
+          <dl className="facts">
+            {view.details.map(([k, v]) => (
+              <div key={k} className="facts-row">
+                <dt>{k}</dt>
+                <dd>
+                  <pre className="code-inline">{v}</pre>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+      {prompt.decisionReason && <p className="muted">Claude Code says: {prompt.decisionReason}</p>}
+
+      {mode === 'deny' && (
+        <form
+          className="prompt-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (reason.trim()) submit({ decision: 'deny', message: reason.trim() });
+          }}
+        >
+          <label htmlFor={`${ids}-reason`}>Why deny it? The agent reads this reason.</label>
+          <textarea
+            id={`${ids}-reason`}
+            ref={reasonRef}
+            rows={2}
+            value={reason}
+            required
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (reason.trim()) submit({ decision: 'deny', message: reason.trim() });
+              }
+              if (e.key === 'Escape') setMode('choose');
+            }}
+          />
+          <div className="actions">
+            <button type="submit" className="btn btn-danger" disabled={busy || !reason.trim()}>
+              Deny with this reason
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => setMode('choose')}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {mode === 'always' && (
+        <form
+          className="prompt-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            allowAlways();
+          }}
+        >
+          <label htmlFor={`${ids}-rule`}>Rule to store for this project</label>
+          <input
+            id={`${ids}-rule`}
+            ref={ruleRef}
+            className="mono"
+            value={rule}
+            placeholder="Claude Code's suggested rule"
+            onChange={(e) => setRule(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setMode('choose')}
+          />
+          <p className="hint">
+            ACC stores the rule as a project permission rule. It applies to this session at once and to every later ACC session
+            in the project. It changes none of the project's files.
+          </p>
+          <div className="actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              Allow always
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => setMode('choose')}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {mode === 'choose' && (
+        <div className="actions">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => submit({ decision: 'allow_once' })}>
+            Allow once <kbd>y</kbd>
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setMode('always')}>
+            Allow always… <kbd>a</kbd>
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setMode('deny')}>
+            Deny… <kbd>n</kbd>
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function QuestionBlock(props: {
+  q: ParsedQuestion;
+  index: number;
+  draft: QuestionDraft;
+  onChange: (d: QuestionDraft) => void;
+  numbered: boolean;
+}) {
+  const { q, index, draft, onChange } = props;
+  const name = useId();
+  const otherRef = useRef<HTMLInputElement>(null);
+  const type = q.multiSelect ? 'checkbox' : 'radio';
+  useEffect(() => {
+    if (draft.useOther) otherRef.current?.focus();
+  }, [draft.useOther]);
+  return (
+    <fieldset className="question">
+      <legend>
+        {q.header && <span className="tag">{q.header}</span>} <span className="question-text">{q.question}</span>
+      </legend>
+      <p className="hint">{q.multiSelect ? 'Pick one or more.' : 'Pick one.'}</p>
+      <ul className="options">
+        {q.options.map((o, i) => {
+          const checked = draft.selected.includes(o.label);
+          return (
+            <li key={o.label} className={`option${checked ? ' is-checked' : ''}${o.recommended ? ' is-recommended' : ''}`}>
+              <label>
+                <input
+                  type={type}
+                  name={`${name}-q${index}`}
+                  checked={checked}
+                  onChange={() => onChange(toggleOption(q, draft, o.label))}
+                />
+                <span className="option-text">
+                  <span className="option-label">
+                    {props.numbered && i < 9 && (
+                      <kbd className="option-key" aria-hidden="true">
+                        {i + 1}
+                      </kbd>
+                    )}
+                    {o.display}
+                    {o.recommended && <span className="tag tag--accent">Recommended</span>}
+                  </span>
+                  {o.description && <span className="option-desc">{o.description}</span>}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+        <li className={`option option--other${draft.useOther ? ' is-checked' : ''}`}>
+          <label>
+            <input
+              type={type}
+              name={`${name}-q${index}`}
+              checked={draft.useOther}
+              onChange={() => onChange(chooseOther(q, draft, q.multiSelect ? !draft.useOther : true))}
+            />
+            <span className="option-text">
+              <span className="option-label">Other</span>
+              <span className="option-desc">Answer in your own words.</span>
+            </span>
+          </label>
+          {draft.useOther && (
+            <input
+              ref={otherRef}
+              className="option-other-input"
+              aria-label={`Your own answer to: ${q.question}`}
+              value={draft.other}
+              onChange={(e) => onChange({ ...draft, other: e.target.value })}
+            />
+          )}
+        </li>
+      </ul>
+    </fieldset>
+  );
+}
+
+export function QuestionAnswer({ prompt, onAnswered, handle }: Props) {
+  const questions = parseQuestions(prompt.input);
+  const [drafts, setDrafts] = useState<QuestionDraft[]>(() => questions.map(emptyDraft));
+  const [denying, setDenying] = useState(false);
+  const [reason, setReason] = useState('');
+  const { busy, error, submit } = useSubmit(prompt, onAnswered);
+  const { answer, missing } = buildAnswer(questions, drafts);
+
+  const setDraft = (i: number, d: QuestionDraft) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)));
+
+  useImperativeHandle(handle, () => ({
+    allowOnce: () => {},
+    allowAlways: () => {},
+    startDeny: () => setDenying(true),
+    // Number keys pick an option in the first question that has no answer yet.
+    pick: (n: number) => {
+      const qi = Math.max(
+        0,
+        questions.findIndex((q) => missing.includes(q.question)),
+      );
+      const q = questions[qi];
+      const opt = q?.options[n];
+      if (q && opt) setDraft(qi, toggleOption(q, drafts[qi] ?? emptyDraft(), opt.label));
+    },
+  }));
+
+  if (questions.length === 0) {
+    return (
+      <div className="prompt">
+        <p className="error">ACC could not read the questions in this prompt.</p>
+        <pre className="code-block">{JSON.stringify(prompt.input, null, 2)}</pre>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="prompt prompt--question"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (missing.length === 0) submit(answer);
+      }}
+    >
+      {questions.map((q, i) => (
+        <QuestionBlock key={q.question} q={q} index={i} draft={drafts[i] ?? emptyDraft()} onChange={(d) => setDraft(i, d)} numbered={i === 0 || questions.length === 1} />
+      ))}
+      {denying ? (
+        <div className="prompt-form">
+          <label htmlFor={`deny-${prompt.id}`}>Why not answer? The agent reads this reason.</label>
+          <textarea id={`deny-${prompt.id}`} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy || !reason.trim()}
+              onClick={() => submit({ decision: 'deny', message: reason.trim() })}
+            >
+              Decline with this reason
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => setDenying(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="actions">
+          <button type="submit" className="btn btn-primary" disabled={busy || missing.length > 0}>
+            {questions.length === 1 ? 'Send answer' : 'Send answers'}
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => setDenying(true)}>
+            Decline…
+          </button>
+          {missing.length > 0 && (
+            <span className="hint">
+              {missing.length === 1 ? 'One question still needs an answer.' : `${missing.length} questions still need an answer.`}
+            </span>
+          )}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+export function PromptAnswer(props: Props) {
+  if (props.prompt.status !== 'open') {
+    return <p className="muted">This prompt is closed. Its status is {props.prompt.status.replace(/_/g, ' ')}.</p>;
+  }
+  return isQuestion(props.prompt) ? <QuestionAnswer {...props} /> : <PermissionAnswer {...props} />;
+}
+
+/** Loads a prompt by ID and shows the right answer form, or an honest state when sessions are missing. */
+export function PromptById({ promptId, onAnswered, handle }: { promptId: number; onAnswered: (p: Prompt) => void; handle?: Ref<PromptHandle | null> }) {
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setState('loading');
+    sessionsApi.prompt(promptId).then(
+      (p) => {
+        if (!live) return;
+        setPrompt(p);
+        setState('ready');
+      },
+      (e: Error) => {
+        if (!live) return;
+        if (e instanceof SessionsUnavailableError) setState('unavailable');
+        else {
+          setError(e.message);
+          setState('error');
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [promptId]);
+
+  if (state === 'loading') return <p className="muted">Loading the prompt…</p>;
+  if (state === 'unavailable') {
+    return (
+      <p className="notice">
+        Sessions are not available yet, so ACC cannot show or answer this prompt here. Answer it where the agent runs.
+      </p>
+    );
+  }
+  if (state === 'error' || !prompt) return <p className="error">{error ?? 'ACC could not load the prompt.'}</p>;
+  return <PromptAnswer prompt={prompt} onAnswered={onAnswered} handle={handle} />;
+}
