@@ -94,3 +94,58 @@ export interface RuntimeStatus {
   startedAt: string | null;
   lastActivityAt: string | null;
 }
+
+/** One mount in the preview of an ACC container (milestone M17). */
+export interface AccPreviewMount {
+  type: 'bind' | 'volume' | 'tmpfs';
+  /** The host path of a bind, the name of a named volume, or null for an anonymous volume. */
+  source: string | null;
+  target: string;
+  readonly: boolean;
+  /** Why the mount exists, in plain words. */
+  purpose: string;
+}
+
+/**
+ * What "Use an ACC container instead" means for a project (spec section 6.4,
+ * item 7). ACC builds it from the same plan that `docker run` would use. It
+ * starts and writes nothing.
+ */
+export interface AccSwitchPreview {
+  projectId: number;
+  containerName: string;
+  image: string;
+  workspaceFolder: string;
+  template: AccTemplate | null;
+  addons: AccAddon[];
+  mounts: AccPreviewMount[];
+  /** The names of the environment variables. Values stay on the server. */
+  envNames: string[];
+  /** What the switch does, as numbered full sentences. */
+  sentences: string[];
+  /** Notes from the plan, such as a skipped bind. */
+  notes: string[];
+}
+
+/** One file in a definition preview (milestone M17). */
+export interface DefinitionFilePlan {
+  /** The path inside the app container. */
+  path: string;
+  /** The path relative to ACC's repo, such as containers/<slug>/Dockerfile. */
+  relPath: string;
+  content: string;
+  existed: boolean;
+  before: string | null;
+  changed: boolean;
+}
+
+/** The preview of a template and add-on choice (spec section 6.4, item 4). */
+export interface DefinitionPlan {
+  folder: string;
+  relFolder: string;
+  files: DefinitionFilePlan[];
+  /** True when any file would change. */
+  changed: boolean;
+  /** The confirm call must send this key. A key from an older preview gets a 409. */
+  planKey: string;
+}

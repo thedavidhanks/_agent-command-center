@@ -190,10 +190,14 @@ export class ProjectsStore {
           this.syncFts(id);
         } else {
           // A project that gains its own dev container while it uses an ACC
-          // container needs Dave's choice (spec section 6.4).
+          // container needs Dave's choice (spec section 6.4). A project that
+          // loses its dev container again has nothing left to choose, so the
+          // flag clears (milestone M17).
           const gainedDevcontainer = existing.has_devcontainer === 0 && d.hasDevcontainer;
           const pending =
-            existing.container_choice_pending === 1 || (gainedDevcontainer && existing.runtime === 'acc' && d.kind !== 'created');
+            d.hasDevcontainer &&
+            d.kind !== 'created' &&
+            (existing.container_choice_pending === 1 || (gainedDevcontainer && existing.runtime === 'acc'));
           update.run({ ...base, id: existing.id, containerChoicePending: pending ? 1 : 0 });
           result.idsByRelPath.set(d.relPath, existing.id);
           if (existing.name !== d.name || existing.missing === 1) this.syncFts(existing.id);

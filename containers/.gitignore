@@ -1,0 +1,8 @@
+# ACC writes one definition folder here for each project that runs in an ACC
+# container (spec section 6.4). Each folder is named after its project, and
+# this repo is public. Git therefore tracks only the folders that belong to
+# ACC itself, and every project folder stays out of the repo.
+*
+!.gitignore
+!acc-runner/
+!acc-runner/**
