@@ -167,5 +167,5 @@ export function countdownLabel(secondsLeft: number): string {
 
 /** The sentence a polite live region announces once, when the countdown starts. */
 export function countdownAnnouncement(seconds: number): string {
-  return `This terminal will close itself in ${seconds} seconds. Select Keep it open to stay open.`;
+  return `This terminal will close itself in ${seconds} seconds. Select Keep it open to stay open, or Close now to close it right away.`;
 }

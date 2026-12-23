@@ -153,6 +153,15 @@ test('The host install shows both platforms, and Check reports the test request'
   await host.getByTestId('host-check').click();
   await expect(host.getByTestId('host-seen')).toContainText('from example-laptop on Node 22.24.0');
   await expect(host.locator('.subsection-head .tag')).toHaveText('test request seen');
+  // axe's target-size check below reads whatever position the page is
+  // scrolled to, and the clicks above leave that position wherever Playwright's
+  // own auto-scroll last put it. That leftover spot has nothing to do with
+  // this section, so pin the scroll to the host section itself before axe
+  // runs. scrollIntoView respects html's scroll-padding-top (base.css), which
+  // clears the sticky rail, so this settles on the same rail-safe position
+  // every run, regardless of how tall some unrelated section elsewhere on the
+  // page happens to be.
+  await host.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await bothSchemes(page, 'The host install steps');
 
   // The section works from the keyboard.

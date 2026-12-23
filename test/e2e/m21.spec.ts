@@ -254,7 +254,7 @@ test('axe passes while the auto-close countdown shows, in light and dark mode', 
   await noOpenTerminals(request);
 });
 
-test('the auto-close countdown fits a 390px screen, with Keep it open at least 24x24', async ({ page, request }) => {
+test('the auto-close countdown fits a 390px screen, with Keep it open and Close now at least 24x24', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await openAndFinishSignIn(page, request);
   await expect(panel.getByTestId('terminal-countdown')).toHaveText(COUNTDOWN_LABEL);
@@ -262,9 +262,14 @@ test('the auto-close countdown fits a 390px screen, with Keep it open at least 2
   expect(wide, `the page scrolls sideways by ${wide}px`).toBeLessThanOrEqual(1);
   const keepOpen = panel.getByTestId('terminal-keep-open');
   await expect(keepOpen).toBeInViewport();
-  const box = await keepOpen.boundingBox();
-  expect(box!.width, 'Keep it open is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
-  expect(box!.height, 'Keep it open is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  const keepOpenBox = await keepOpen.boundingBox();
+  expect(keepOpenBox!.width, 'Keep it open is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  expect(keepOpenBox!.height, 'Keep it open is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  const closeNow = panel.getByTestId('terminal-close-now');
+  await expect(closeNow).toBeInViewport();
+  const closeNowBox = await closeNow.boundingBox();
+  expect(closeNowBox!.width, 'Close now is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  expect(closeNowBox!.height, 'Close now is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
   await bothSchemes(page, 'The auto-close countdown at 390px');
   await keepOpen.click();
   await panel.getByRole('button', { name: 'Close the terminal' }).click();
@@ -285,6 +290,8 @@ test('Escape leaves the terminal, and the keyboard can reach the rest of the pag
   await page.keyboard.press('Escape');
   const close = panel.getByRole('button', { name: 'Close the terminal' });
   await expect(close).toBeFocused();
+  // Escape only moved focus. The command's own session is still open.
+  await expect(panel).toHaveCount(1);
   // Shift+Tab leaves the panel for the page.
   await page.keyboard.press('Shift+Tab');
   const outside = await page.evaluate(() => !document.querySelector('[data-testid="terminal-panel"]')!.contains(document.activeElement));
@@ -296,6 +303,66 @@ test('Escape leaves the terminal, and the keyboard can reach the rest of the pag
   await page.keyboard.press('Enter');
   await expect(panel).toHaveCount(0);
   await noOpenTerminals(request);
+});
+
+// Milestone M29: Dave can dismiss the sign-in terminal early, during the
+// auto-close countdown, with a "Close now" button or with Escape.
+test('Close now ends the countdown at once, and focus lands where Close puts it', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  await open.click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await page.clock.install();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('ok');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 0');
+  await expect(panel.getByTestId('terminal-countdown')).toHaveText(COUNTDOWN_LABEL);
+  await panel.getByTestId('terminal-close-now').click();
+  // Close now ends the session exactly as the Close button does.
+  await expect(panel).toHaveCount(0);
+  await expect(open).toBeFocused();
+  // Jumping the clock past the countdown's length should fire nothing: the
+  // panel, and its timer, are already gone.
+  await advancePastCountdown(page);
+  await noOpenTerminals(request);
+});
+
+test('Escape during the countdown closes the panel at once, even with focus on Keep it open', async ({ page, request }) => {
+  const panel = await openAndFinishSignIn(page, request, { clock: true });
+  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  const keepOpen = panel.getByTestId('terminal-keep-open');
+  // Focus was inside the terminal when the countdown started, so it moved to Keep it open.
+  await expect(keepOpen).toBeFocused();
+  await page.keyboard.press('Escape');
+  // Escape closes at once, through the same onClose the Close button uses,
+  // instead of only moving focus the way it does while a command still runs.
+  await expect(panel).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await advancePastCountdown(page);
+  await noOpenTerminals(request);
+});
+
+test('Escape after a failed sign-in does not close the panel', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await page.keyboard.type('nope');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 1');
+  // A failed sign-in never starts the countdown, so Escape keeps today's
+  // behaviour: it moves focus to Close, and never closes the panel outright.
+  await expect(panel.getByTestId('terminal-autoclose')).toHaveCount(0);
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Escape');
+  const close = panel.getByRole('button', { name: 'Close the terminal' });
+  await expect(close).toBeFocused();
+  await expect(panel).toHaveCount(1);
+  await close.click();
 });
 
 test('a failed sign-in shows its exit code and records nothing', async ({ page, request }) => {

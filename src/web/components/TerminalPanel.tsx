@@ -7,7 +7,10 @@
 //
 // Keyboard: the terminal takes every key, including Tab, because shells use
 // it. Escape leaves the terminal and moves focus to the Close button, so the
-// keyboard is never trapped. Close ends the command.
+// keyboard is never trapped. Close ends the command. Milestone M29: while the
+// auto-close countdown runs, the command has already ended, so Escape anywhere
+// in the panel closes it at once instead of only moving focus, and "Close now"
+// sits beside "Keep it open" for the same early exit by mouse or touch.
 //
 // The panel keeps the output only in xterm's memory. It stores nothing.
 import { useEffect, useId, useRef, useState } from 'react';
@@ -166,6 +169,33 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
     return () => clearTimeout(t);
   }, [secondsLeft, onClose]);
 
+  const countingDown = secondsLeft !== null;
+
+  // While the countdown runs, the command has already ended and the terminal
+  // takes no input, so Escape anywhere in the panel closes it at once through
+  // the same onClose the Close button uses, rather than only moving focus.
+  // This covers Escape pressed on "Keep it open" or "Close now" themselves,
+  // not only inside the terminal screen. Outside the countdown, today's
+  // Escape behaviour (move focus to Close, do not close) is untouched below.
+  useEffect(() => {
+    if (!countingDown) return;
+    const el = dock.current;
+    if (!el) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        // Stops xterm's own Escape handling on its hidden textarea from also
+        // running and moving focus to Close right after onClose unmounts it.
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    // Capture phase, so this runs before xterm's own keydown handling on its
+    // hidden textarea gets a chance to stop the event from bubbling further.
+    el.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => el.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [countingDown, onClose]);
+
   // Keep it open removes the row that holds the button Dave just used, which
   // would otherwise drop focus to <body>. Move focus to Close first, the same
   // control Escape already sends focus to, so it never goes missing.
@@ -315,6 +345,9 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
             </p>
             <button type="button" ref={keepOpenButton} className="btn btn-sm" onClick={keepOpen} data-testid="terminal-keep-open">
               Keep it open
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onClose} data-testid="terminal-close-now">
+              Close now
             </button>
           </div>
         )}
