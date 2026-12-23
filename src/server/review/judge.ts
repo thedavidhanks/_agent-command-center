@@ -12,6 +12,8 @@ export interface JudgeInput {
   messageIds: number[];
   globalClaudeMd: string | null;
   globalStyleExamples: string | null;
+  /** Which copy of the global files the judge saw (spec section 6.19, item 9.2, milestone M18). */
+  globalFilesSource?: string;
   projectClaudeMd: string | null;
   projectSettings: string | null;
   projectRules: string[];
@@ -134,6 +136,7 @@ export function judgeUserMessage(input: JudgeInput): string {
   } else {
     section('task', 'The conversation has no task.');
   }
+  if (input.globalFilesSource) section('global_files_source', input.globalFilesSource);
   section('global_claude_md', input.globalClaudeMd);
   section('global_style_examples', input.globalStyleExamples);
   section('project_claude_md', input.projectClaudeMd);

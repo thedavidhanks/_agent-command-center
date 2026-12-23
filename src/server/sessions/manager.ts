@@ -36,6 +36,7 @@ import type { RuntimeHandle, RuntimeProvider } from './runtime-port.js';
 import { createDockerSpawner, type DockerSpawner } from './spawn.js';
 import { ConversationsStore, emptyTotals, type ProjectFacts, type TaskFacts } from './store.js';
 import { buildSystemPromptAppend, DEFAULT_MODEL_GUIDANCE } from './system-prompt.js';
+import { DockerSkillPluginWriter, type SessionSkill, type SkillPluginWriter } from './skills-plugin.js';
 
 /** The part of the SDK's Query that the manager uses. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -97,6 +98,14 @@ export interface SessionManagerOptions {
    * without them.
    */
   projectAgents?: (projectId: number) => Record<string, AgentDefinition>;
+  /**
+   * The project's ACC project skills (spec section 6.19, item 13.3). The
+   * context passes M12's projectSkillsForSession. ACC writes them as a local
+   * plugin in the container and passes it as `options.plugins` (milestone M18).
+   */
+  projectSkills?: (projectId: number) => SessionSkill[];
+  /** Writes and removes the skills plugin. Defaults to docker exec with the manager's docker client. */
+  skillPlugins?: SkillPluginWriter;
   /** Extra SDK options, such as `maxTurns` in live tests. */
   extraOptions?: Partial<Options>;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -121,6 +130,8 @@ interface Live {
   q: QueryLike;
   handle: RuntimeHandle;
   spawner: DockerSpawner | null;
+  /** The skills plugin folder inside the container, removed when the process ends (milestone M18). */
+  skillsDir: string | null;
   helpers: HelperTracker;
   /** Totals from before this Claude process. Result messages count from the process start. */
   base: { totals: ConversationTotals; modelUsage: Record<string, ModelUsageTotals> };
@@ -366,6 +377,29 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Writes the project's enabled skills as a local plugin inside the container
+   * (spec section 6.19, item 13.3). A failure adds a note, and the session
+   * starts without them.
+   */
+  private async deliverSkills(conversationId: number, projectId: number, handle: RuntimeHandle, processId: string): Promise<string | null> {
+    if (!this.o.projectSkills) return null;
+    try {
+      const skills = this.o.projectSkills(projectId);
+      if (skills.length === 0) return null;
+      const writer = this.o.skillPlugins ?? new DockerSkillPluginWriter(this.docker);
+      return await writer.write(handle, processId, skills);
+    } catch (err) {
+      this.note(conversationId, `ACC could not give the agent the project's skills: ${errorText(err)}. The agent runs without them.`);
+      return null;
+    }
+  }
+
+  private removeSkills(handle: RuntimeHandle, dir: string): void {
+    const writer = this.o.skillPlugins ?? new DockerSkillPluginWriter(this.docker);
+    writer.remove(handle, dir).catch((err: unknown) => this.log('the skills plugin could not be removed', { dir, error: errorText(err) }));
+  }
+
   private async startLive(id: number): Promise<Live> {
     const row = this.store.row(id)!;
     const project = this.store.project(row.project_id);
@@ -438,11 +472,13 @@ export class SessionManager {
       doneCriteria: task?.doneCriteria ?? null,
     });
 
+    const processId = `conv-${id}-${Date.now()}`;
+    const skillsDir = await this.deliverSkills(id, project.id, handle, processId);
     const spawner = createDockerSpawner({
       handle,
       binPath,
       allowedEnv: Object.keys(envResult.env),
-      processId: `conv-${id}-${Date.now()}`,
+      processId,
       docker: this.docker,
       onStderr: (text) => this.log('claude stderr', { conversationId: id, text: text.slice(0, 2000) }),
       // If the process dies and the SDK keeps waiting, ACC ends the query itself.
@@ -475,6 +511,8 @@ export class SessionManager {
       disallowedTools: [...rules.deny, ...baselineDenyRules({ baseBranch: task?.baseBranch ?? null, defaultBranch: repo.defaultBranch })],
       ...(resumeId ? { resume: resumeId } : {}),
       ...(agents ? { agents } : {}),
+      // ACC project skills arrive as one local plugin (spec section 11, item 17). It loads no MCP servers.
+      ...(skillsDir ? { plugins: [{ type: 'local' as const, path: skillsDir, skipMcpDiscovery: true }] } : {}),
       canUseTool: (toolName, input, opts) =>
         broker.request({
           conversationId,
@@ -527,6 +565,7 @@ export class SessionManager {
       q,
       handle,
       spawner,
+      skillsDir,
       helpers,
       base,
       stopRequested: false,
@@ -735,6 +774,7 @@ export class SessionManager {
     if (this.live.get(id) === live) this.live.delete(id);
     this.clearIdleTimer(live);
     live.queue.end();
+    if (live.skillsDir) this.removeSkills(live.handle, live.skillsDir);
     const before = live.helpers.activeCount;
     live.helpers.reset();
     if (before !== 0) this.helpersChanged(id, before, 0);

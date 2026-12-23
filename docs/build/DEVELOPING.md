@@ -1324,7 +1324,8 @@ The pair of conversation and dedupe key is unique, so running the script again f
 4. The judge receives the inputs of spec section 6.19, item 9.
    1. The transcript numbers each line with the message ID. Tool outputs keep their start and end. Messages that a sign or flag points at are never left out.
    2. The global files come from `ACC_GLOBAL_CLAUDE_MD` and `ACC_GLOBAL_STYLE_EXAMPLES`, which default to `/home/vscode/.claude/CLAUDE.md` and `/home/vscode/.claude/style-examples.md`.
-      ACC reads the host copies that its container mounts there. A repo dev container might hold other copies, which ACC can't see.
+      ACC reads the host copies that its container mounts there.
+      Since milestone M18, ACC first tries the copies in the conversation's runtime when that runtime still runs.
    3. The project's `CLAUDE.md` and `.claude/settings.json` come from the task's worktree when it still exists, else from the project folder.
    4. The judge also gets ACC's project rules, project permission rules, and project agents, the task's name, description, done criteria, and link, the signs, Dave's flags, and the project's last 30 dismissed findings.
 5. The judge answers by calling the `record_findings` tool. `parseJudgeFindings` drops message IDs and flag IDs that the conversation does not have.
@@ -1356,7 +1357,7 @@ ACC plans again and answers 409 with the new preview when anything changed or th
    `projectAgentsForSession(db, projectId)` in `project-agents.ts` returns the agents as the SDK's `agents` option.
    `projectSkillsForSession(db, projectId)` returns the skills. The SDK takes no skill text, so a later change would deliver them as a local plugin (spec section 11, item 17).
    Since milestone M14, the session manager passes the agents as `options.agents` when it starts a Claude process.
-   It does not deliver skills yet.
+   Since milestone M18, it also delivers the skills as a local plugin in the container.
 4. **Permission bundle.** ACC adds the rule to the named bundle through the catalog's bundle store.
 5. **Global `CLAUDE.md` or `style-examples.md`.** ACC can't write these files.
    The confirm returns a `manualChange` with the file, the host path, the action (`append` or `replace`), the exact text, and numbered steps.
@@ -1507,7 +1508,8 @@ They were designed with the impeccable skill and extend the "strip bay" system i
 
 ### API gaps that the pages work around
 
-1. No route reports whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route fills them (spec section 6.10, item 1a). The GitHub section shows only the monitor's `gh` checks.
+1. No route reported whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route filled them (spec section 6.10, item 1a).
+   Milestone M18 added both, and the GitHub section now shows them.
 2. The project settings view does not read the running runtime's effective setup yet (spec section 6.12, item 4). The page says that it reads the project's files.
 3. The project settings view has no ACC project agents (spec section 6.19, item 13.3).
    The page reads them from M12's `GET /api/projects/:id/settings/agents`. Milestone M15 made the list editable through the same routes.
@@ -1785,7 +1787,7 @@ The session manager now passes the project's enabled ACC project agents as `opti
 The context wires `projectAgentsForSession`.
 A project without agents gets no `agents` option.
 A failure to read them is logged, and the session starts without them.
-Project skills are still not delivered.
+Milestone M18 delivers project skills too. The section "Settings and accounts gaps (milestone M18)" describes how.
 
 ### Trial settings
 
@@ -1851,3 +1853,135 @@ Project skills are still not delivered.
 3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding. It also checks the trial-safe bundle change and that Dave's own edits survive it.
 4. `test/helpers/trials-fixture.ts` holds the fakes and the helper call builder.
 5. `test/live-trials.test.ts` is the live test that the command list describes.
+
+## Settings and accounts gaps (milestone M18)
+
+Milestone M18 closed four gaps that an audit found against the spec.
+The server code lives in `src/server/accounts/`, `src/server/sessions/skills-plugin.ts`, and `src/server/review/runtime-globals.ts`.
+The shared types live in `src/shared/accounts.ts`.
+The page sections live in `src/web/pages/AccountSettings.tsx`, and their pure logic lives in `src/web/lib/accounts-logic.ts`.
+
+### Model settings (spec section 6.20, items 7, 8, and 10, and section 6.16, item 7)
+
+1. `GET /api/settings/models` returns `{ settings, defaults, defaultModelGuidance }`.
+   The settings are `opus`, `sonnet`, `haiku`, `subagentModel`, and `modelGuidance`.
+2. `PUT /api/settings/models` takes any of those fields and returns the same view plus `changes`.
+   Each change is `{ field, before, after }`, and a field that kept its value has no entry.
+3. A model ID must match `^[a-z0-9][a-z0-9._@-]{0,99}$` without regard to case. A bad ID gives a 400 response.
+4. A family alias such as `opus` is refused as a model ID, because the session environment needs the full Vertex ID.
+5. The helper model may be `opus`, `sonnet`, `haiku`, or a model ID. ACC stores an alias in lower case.
+6. The model guidance holds at most 4,000 characters. An empty guidance means ACC's default text.
+7. Fastify drops unknown fields, as on every other route.
+8. These settings change only ACC's database, so they save at once without a preview.
+9. The session manager reads them when it starts a Claude process. A change therefore applies to new sessions.
+10. ACC's own calls read `models.*` on every call, so the indexer, the classifier, and the judge use a new ID on their next call.
+11. The Models section on the Settings page says both facts in a scope note.
+
+### GitHub login volumes (spec section 6.10, items 1 and 1a)
+
+ACC containers mount `gh-config-personal` or `gh-config-work`.
+`GhVolumeService` in `accounts/gh-volumes.ts` reports what each volume holds and fills one volume from ACC's own shared `gh-config` login.
+The `accounts.identities` setting names each account's login, because the session manager reads the token with that login.
+
+1. `GET /api/settings/github/volumes` returns `{ report }`. ACC keeps the last report in memory, and `?refresh=1` checks again.
+2. `POST /api/settings/github/volumes/check` checks both volumes now.
+3. `POST /api/settings/github/volumes/image` starts building the image in the background and answers 202 with `{ image }`.
+4. `POST /api/settings/github/volumes/:account/preview` returns `{ preview }`. It reads the volume and writes nothing.
+5. `POST /api/settings/github/volumes/:account/fill` takes `{ planKey }`.
+   1. A stale key or a preview with problems gives 409 with `{ error, preview }`, and ACC writes nothing.
+   2. A failed sign-in gives 502 with `{ error, result, preview }`.
+   3. Success gives 200 with `{ result, preview }`.
+6. The report holds `checkedAt`, `image`, and one status per volume.
+   A status holds `volume`, `expectedLogin`, `exists`, `logins`, `activeLogin`, `tokenInFile`, `otherHosts`, `state`, and a full-sentence `message`.
+7. The state is one of seven values.
+   1. `ready` means that the volume holds only its account's login and stores a token.
+   2. `empty` means that the volume holds no login, or names the login without a token.
+   3. `missing` means that Docker has no volume with that name.
+   4. `wrong` means that the volume holds another login and not its own.
+   5. `mixed` means that the volume holds its own login and another one.
+   6. `unknown` means that the image is not built yet.
+   7. `error` means that the check failed.
+
+The status check follows these rules.
+
+1. ACC asks `docker volume inspect` first. It never mounts a missing volume, because a mount would create it.
+2. A throwaway container mounts that one volume read-only at `/gh` and nothing else.
+3. The container runs with `--network none`, `--cap-drop ALL`, and `no-new-privileges` as the `vscode` user.
+4. The container carries the labels `acc.kind=gh-volume-check` and `acc.instance=<instance>`. ACC removes it afterward with `docker rm -f`.
+5. The container's `sed` replaces every token value in `hosts.yml` before the text leaves the container. ACC also hides any token-shaped text that still arrives.
+6. `parseHostsYml` reads both layouts that gh writes. It needs no YAML library.
+7. The check never calls GitHub.
+
+The fill follows these rules.
+
+1. The account picks both the login and the volume, so no caller can pair a login with the other account's volume.
+2. The preview lists numbered sentences. They say which login goes into which volume and that no other login is copied.
+3. The preview refuses when the volume is `wrong`, `mixed`, `unknown`, or `error`. A volume therefore never ends up with both logins.
+4. The preview also refuses when both accounts name the same login.
+5. The confirm call checks the volume again and compares the plan key, so a stale key gives a 409 response.
+6. ACC reads only that login's token with `gh auth token --hostname github.com --user <login>` in its own container.
+   It removes `GH_TOKEN` and its relatives from the environment first, because gh would print them instead.
+7. A throwaway container mounts only the target volume at `/home/vscode/.config/gh` and carries the label `acc.kind=gh-volume-fill`.
+8. The container reads the token as one line from stdin and pipes it to `gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token`.
+   The pipe uses the shell's `printf` builtin, so the token never appears in a process's arguments.
+9. The runner writes the token with the new `holdStdin` option of `CommandOptions`.
+   Stdin stays open until the container exits, because the docker client drops output soon after its stdin closes.
+10. ACC removes the container, forgets the token, and checks the volume again. The result is `ok` only when the volume is `ready`.
+11. ACC never stores the token in SQLite, a file, or a log. Every error text passes through `scrubSecrets`.
+
+`gh auth login --with-token` contacts GitHub.
+gh 2.108.0 was tried on 2026-12-23 with a fake token and an unreachable proxy.
+It failed with `error validating token: Get "https://api.github.com/": proxyconnect tcp`, so it calls GitHub's API before it saves the token.
+gh also asks GitHub for the token's login, so the fill needs no login from Dave.
+The preview therefore says that confirming contacts GitHub, and the page shows a "contacts GitHub" tag.
+
+The throwaway containers run from the acc-runner image.
+The runtime manager now exposes `runnerImage` and `extraLabels` for this.
+When the image is missing, the section offers a button that calls `runtime.buildRunner()` in the background.
+The runtime manager also builds the image the first time it starts an ACC container.
+
+### Project skills in sessions (spec section 6.19, item 13.3, and section 11, item 17)
+
+The SDK takes no skill text, but it takes `plugins: [{ type: 'local', path }]`.
+Each entry becomes one `--plugin-dir` flag of the Claude process, which runs inside the project's container.
+
+1. The context passes `projectSkillsForSession` to the session manager as `projectSkills`.
+2. Before Claude starts, `DockerSkillPluginWriter` writes a plugin named `acc-project` under `/tmp/acc/skills/<process id>` in the container.
+   That folder belongs to the remote user, because the binary delivery creates `/tmp/acc` as that user.
+3. The plugin holds `.claude-plugin/plugin.json` and one `skills/<name>/SKILL.md` per enabled skill.
+   The description goes into the frontmatter as a JSON string, which YAML reads as a quoted string.
+4. Each file travels over `docker exec -i` stdin to `cat`. No content appears on a command line.
+5. A second exec compares each file's byte count with what ACC sent, because the docker proxy can cut a stream.
+6. The session gets `plugins: [{ type: 'local', path, skipMcpDiscovery: true }]`. Claude Code shows each skill as `acc-project:<name>`.
+7. The session manager removes the folder with `rm -rf` when the Claude process ends. The remove refuses any path outside `/tmp/acc/skills/`.
+8. ACC never writes into the project's repo or worktree.
+9. A skill name that Claude Code would refuse is left out. A failed write adds a note to the conversation, and the session starts without the skills.
+
+### The judge's global files (spec section 6.19, item 9.2)
+
+1. The conversation's `runtime_container` names the runtime where it ran.
+2. When that runtime still runs, `runtimeGlobalFilesReader` reads its copies over `docker exec` as the remote user.
+   The script prints at most 30,000 bytes of `CLAUDE.md` and `style-examples.md` from `CLAUDE_CONFIG_DIR`, or from `~/.claude` without it.
+3. The reader starts no container. It reads nothing when the running container is not the one that the conversation used.
+4. Otherwise the judge reads the host copies that ACC's own container mounts.
+5. The judge input gets `globalFilesSource`, a sentence that names the copy. The prompt shows it in a `global_files_source` section.
+6. `POST /api/review/conversations/:id/judge` also returns `globalFilesSource`. ACC does not store it, so no migration was needed.
+
+### Tests
+
+1. `test/settings-accounts.test.ts` covers the model routes and the volume status, preview, fill, stale key, refused token, image build, and `hosts.yml` parsing.
+   It uses the fake Docker CLI in `test/helpers/fake-gh-docker.ts`, whose gh adds a login beside any login already there.
+   Its test "never puts both logins into one volume" proves that ACC's own guard keeps the logins apart.
+2. `test/session-skills.test.ts` covers the skills plugin with the fake SDK and a fake docker client. It also covers the judge's global files.
+3. `test/web-accounts.test.ts` covers the page logic.
+4. `ACC_DOCKER_TESTS=1 npx vitest run test/gh-volume-docker.test.ts` runs the status check against real Docker.
+   It creates one volume with the labels `acc.test=true` and `acc.test.owner=m18-settings` and writes an invented `hosts.yml` into it.
+   It checks that the report holds the login without the token and that a missing volume stays missing.
+   It never mounts Dave's `gh-config` volumes and never runs a fill. At the end it removes only its own volume and containers.
+   It uses `mcr.microsoft.com/devcontainers/base:bookworm`. Set `ACC_M18_IMAGE` to use another image with `sh`, `sed`, and a `vscode` user.
+5. `test/e2e/m18.spec.ts` runs in the "core" project.
+   It covers the Models section from the keyboard, the fill with its preview and focus, a refused volume with two logins, a stale preview, the image notice, and the page at 390px.
+   It runs axe in light and dark mode and saves section screenshots to `/tmp/acc-screens`.
+6. `test/e2e/server.mjs` gives the volume service a fake Docker CLI with in-memory volumes and a fake token reader.
+   `POST /__e2e/gh-volumes` sets what the volumes hold and whether the image exists.
+   The launcher sets invented logins in `accounts.identities`.

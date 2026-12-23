@@ -306,7 +306,7 @@ test('Settings shows the NAS key, the failed test with setup steps, and the Asan
   await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Rice TSS sandbox.');
   await work.getByRole('button', { name: 'Test', exact: true }).click();
   await expect(work.getByRole('status')).toContainText('David Hanks');
-  await expect(page.getByTestId('github-section')).toContainText('A later milestone adds that status.');
+  await expect(page.getByTestId('github-section')).toContainText('Login volumes for ACC containers');
   await bothSchemes(page, 'Settings with the NAS test');
   // The test listed the workspaces again, so Dave can switch back here.
   await work.getByLabel('Workspace for the work account').selectOption({ label: 'Rice University' });

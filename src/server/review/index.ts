@@ -12,6 +12,7 @@ import { UnavailableJudge, VertexConversationJudge, type ConversationJudge } fro
 import type { GlobalFiles, TaskOfferPort } from './proposals.js';
 import { ReviewService } from './service.js';
 import { StructuredCaller } from './vertex-call.js';
+import type { RuntimeGlobalFilesReader } from './runtime-globals.js';
 
 export { ReviewService } from './service.js';
 export { projectAgentsForSession, projectSkillsForSession } from './project-agents.js';
@@ -23,6 +24,8 @@ export interface ReviewOptions {
   judge?: ConversationJudge;
   /** Where ACC reads Dave's global files. Tests point these at fixture files. */
   globalFiles?: Partial<GlobalFiles>;
+  /** Reads a running runtime's own global files (milestone M18). The context passes one that uses docker exec. */
+  runtimeGlobalFiles?: RuntimeGlobalFilesReader;
   tickMs?: number;
 }
 
@@ -77,6 +80,7 @@ export function createReview(deps: ReviewDeps, opts: ReviewOptions = {}): Review
     catalog: deps.catalog,
     tasks: deps.tasks,
     globalFiles: { ...globalFilesFromEnv(deps.config), ...opts.globalFiles },
+    runtimeGlobalFiles: opts.runtimeGlobalFiles,
     alertCounts: deps.alertCounts,
     tickMs: opts.tickMs,
     log: deps.log,

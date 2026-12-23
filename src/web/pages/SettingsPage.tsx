@@ -3,12 +3,14 @@
 // GitHub login checks, the NAS details and key (section 6.11, item 5), the
 // Asana tokens (section 6.10, items 8 to 10), the outside-session hook
 // installs (section 6.7, items 6 to 15), and the judge's daily limit (section
-// 6.19, item 12).
+// 6.19, item 12). Milestone M18 added the model IDs, the helper model, and
+// the model guidance (section 6.20, items 7, 8, and 10).
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
 import { HookSection, JudgeLimitSection } from './HookSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
+import { ModelsSection } from './AccountSettings';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
 const OUTCOME_LABEL: Record<string, string> = { pass: 'Signed in', fail: 'Failed', absent: 'Not installed', error: 'Could not check' };
@@ -204,6 +206,7 @@ export function SettingsPage() {
           <SigninSection />
           <HookSection />
           <GitHubSection />
+          <ModelsSection />
         </div>
         <div className="settings-side">
           <NasSection />

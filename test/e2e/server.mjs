@@ -26,6 +26,10 @@
 //      machine in a temp Claude folder, so no container starts. The review
 //      module gets a fake classifier, a fake judge, and fixture global files,
 //      so no test calls Vertex or reads Dave's CLAUDE.md.
+//   9. Milestone M18 gives the GitHub login volume service a fake Docker CLI
+//      with in-memory volumes and a fake token reader. No test runs docker,
+//      reads a real gh volume or token, or reaches GitHub. The accounts use
+//      invented logins.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -274,6 +278,57 @@ async function asanaFetch(url, init = {}) {
   return reply(404, { errors: [] });
 }
 
+// ---- A fake Docker CLI for the GitHub login volumes (milestone M18) --------------
+// It keeps the volumes in memory and acts like gh: a fill adds the token's
+// login beside any login already there. The logins and tokens are invented.
+// It never runs docker, never reads a real token, and never reaches GitHub.
+const GH_LOGINS = { personal: 'octo-home', work: 'octo-office' };
+const GH_TOKENS = { 'gho_E2EfakeHOMEtoken0000': GH_LOGINS.personal, 'gho_E2EfakeOFFICEtoken00': GH_LOGINS.work };
+const ghVolumeState = { 'gh-config-personal': null, 'gh-config-work': [GH_LOGINS.work, GH_LOGINS.personal] };
+const ghImage = { ready: true };
+function ghHostsYml(logins) {
+  const lines = ['github.com:', '    users:'];
+  for (const l of logins) lines.push(`        ${l}:`, '            oauth_token: "[present]"');
+  lines.push('    oauth_token: "[present]"', '    git_protocol: https', `    user: ${logins[logins.length - 1]}`);
+  return lines.join('\n') + '\n';
+}
+const ghDocker = {
+  run: async (_cmd, args, opts = {}) => {
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+    if (args[0] === 'volume' && args[1] === 'inspect') {
+      const name = args[args.length - 1];
+      return ghVolumeState[name] ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
+    }
+    if (args[0] === 'image' && args[1] === 'inspect') return ghImage.ready ? ok('sha256:e2e\n') : { code: 1, stdout: '', stderr: 'No such image' };
+    if (args[0] === 'rm') return ok();
+    if (args[0] === 'run') {
+      const mounts = args.flatMap((a, i) => (args[i - 1] === '--mount' ? [/source=([^,]+)/.exec(a)?.[1] ?? ''] : []));
+      const kind = args.find((a) => a.startsWith('acc.kind='));
+      const volume = mounts[0];
+      fakeCalls.push({ kind: 'gh-volume', containerKind: kind, mounts, stdin: opts.input === undefined ? null : String(opts.input).trim() });
+      if (kind === 'acc.kind=gh-volume-check') {
+        const logins = ghVolumeState[volume] ?? [];
+        return ok(logins.length ? ghHostsYml(logins) : '@@ACC-NO-HOSTS@@\n');
+      }
+      if (kind === 'acc.kind=gh-volume-fill') {
+        const login = GH_TOKENS[String(opts.input ?? '').trim()];
+        if (!login) return { code: 1, stdout: '', stderr: 'error validating token: HTTP 401: Bad credentials' };
+        const logins = ghVolumeState[volume] ?? [];
+        if (!logins.includes(login)) logins.push(login);
+        ghVolumeState[volume] = logins;
+        return ok('@@ACC-FILLED@@\n');
+      }
+    }
+    return { code: 1, stdout: '', stderr: 'unexpected docker call in the browser tests' };
+  },
+};
+const ghTokenReader = async (login) => {
+  fakeCalls.push({ kind: 'gh-token', login });
+  const token = Object.entries(GH_TOKENS).find(([, l]) => l === login)?.[0];
+  if (!token) throw new Error(`ACC could not read the token of ${login}.`);
+  return token;
+};
+
 // ---- The server ----------------------------------------------------------------
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
@@ -337,6 +392,7 @@ const ctx = createContext(config, {
   githubExecutor,
   pushExecutor,
   asanaFetch,
+  ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
   hook: { configDir: volume, hostSettingsPath: path.join(hostClaude, 'settings.json') },
@@ -364,6 +420,11 @@ const ctx = createContext(config, {
   },
 });
 const app = await buildApp({ ...ctx, logger: false });
+// Invented GitHub logins, so the login volume section shows no real account (milestone M18).
+ctx.settings.set('accounts.identities', {
+  personal: { login: GH_LOGINS.personal, name: 'Test Person', email: 'home@example.invalid' },
+  work: { login: GH_LOGINS.work, name: 'Test Person', email: 'office@example.invalid' },
+});
 
 // ---- Test-only seeding routes ---------------------------------------------------
 /** Waits for the first bus event that matches, or fails after `ms`. */
@@ -388,6 +449,13 @@ app.post('/__e2e/alerts', async (req) => ({ alert: ctx.alerts.raise(req.body) })
 
 /** The commands that the SSH, GitHub, push, and Asana fakes received. */
 app.get('/__e2e/calls', async () => ({ calls: fakeCalls }));
+/** Sets what the fake GitHub login volumes hold, such as { "volumes": { "gh-config-work": [] }, "imageReady": false }. */
+app.post('/__e2e/gh-volumes', async (req) => {
+  const b = req.body ?? {};
+  for (const [name, logins] of Object.entries(b.volumes ?? {})) ghVolumeState[name] = logins;
+  if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
+  return { volumes: ghVolumeState, image: ghImage };
+});
 /** Switches a fake's answer, such as { "sshTest": "ok" }. */
 app.post('/__e2e/fakes', async (req) => {
   Object.assign(fakeModes, req.body ?? {});

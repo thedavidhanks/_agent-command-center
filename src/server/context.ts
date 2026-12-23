@@ -48,8 +48,11 @@ import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
 import { createHookService, type HookService } from './hook/index.js';
 import type { HookServiceOptions } from './hook/service.js';
-import { createReview, projectAgentsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
+import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
 import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
+import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
+import { Docker } from './runtime/docker.js';
+import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
 
 export interface AppContext {
   config: Config;
@@ -91,6 +94,8 @@ export interface AppContext {
   review: ReviewService;
   /** Usage records, agent suggestions, agent trials, and adopted agents (milestone M14). */
   trials: TrialsModule;
+  /** The split GitHub login volumes on the Settings page (milestone M18). */
+  ghVolumes: GhVolumeService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -144,6 +149,12 @@ export interface ContextOptions {
   review?: ReviewOptions;
   /** Replaces the advisor, the grader, the trial executor, or the scratch root (milestone M14). Under Vitest the defaults refuse every call. */
   trials?: TrialsOptions;
+  /**
+   * Replaces the GitHub login volume parts, for tests (milestone M18). Under
+   * Vitest the default token reader refuses every call, and Docker is off
+   * unless a test opts in.
+   */
+  ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -300,6 +311,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     },
     // ACC project agents from milestone M12 reach every new session (spec 6.19, item 13.3).
     projectAgents: (projectId) => projectAgentsForSession(db, projectId),
+    // ACC project skills reach every new session as a local plugin in the container (milestone M18).
+    projectSkills: (projectId) => projectSkillsForSession(db, projectId),
     log: opts.log,
     ...opts.sessions,
   });
@@ -335,7 +348,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
 
   const review = createReview(
     { config, db, bus, settings, clock, catalog, tasks, alertCounts: () => alerts.counts(), log: opts.log },
-    opts.review,
+    // The judge reads a running runtime's own global files (spec section 6.19, item 9.2, milestone M18).
+    { ...(dockerEnabled ? { runtimeGlobalFiles: runtimeGlobalFilesReader(runtime) } : {}), ...opts.review },
   );
 
   const trials = createTrials(
@@ -361,6 +375,24 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     },
     opts.trials,
   );
+
+  // The split GitHub login volumes (spec section 6.10, item 1a). The account
+  // picks both the login and the volume.
+  const ghVolumes = new GhVolumeService({
+    docker: opts.ghVolumes?.runner ? new Docker(opts.ghVolumes.runner) : runtime.docker,
+    instance: config.instance,
+    volumes: () => ({ personal: runtime.volumes.ghPersonal, work: runtime.volumes.ghWork }),
+    logins: () => {
+      const ids = settings.get('accounts.identities');
+      return { personal: ids.personal?.login ?? '', work: ids.work?.login ?? '' };
+    },
+    image: opts.ghVolumes?.image ?? runtime.runnerImage,
+    extraLabels: runtime.extraLabels,
+    network: opts.runtime?.network ?? null,
+    tokenReader: opts.ghVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader),
+    buildImage: opts.ghVolumes?.buildImage ?? (() => runtime.buildRunner()),
+    log: opts.log,
+  });
 
   return {
     config,
@@ -388,6 +420,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     hook,
     review,
     trials,
+    ghVolumes,
     async close() {
       hook.stop();
       review.stop();

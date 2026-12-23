@@ -6,9 +6,10 @@
 //      the shape of the SDK's `agents` option. Since milestone M14 the session
 //      manager passes it as `options.agents` when it starts a Claude process.
 //   2. `projectSkillsForSession(db, projectId)` returns the enabled skills.
-//      The SDK has no option that takes a skill's text, so the session manager
-//      would write them as a local plugin in the container before it starts
-//      Claude. No milestone delivers skills yet.
+//      The SDK has no option that takes a skill's text. Since milestone M18
+//      the session manager writes them as a local plugin in the container
+//      before it starts Claude and passes it as `options.plugins`
+//      (sessions/skills-plugin.ts).
 import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 import type { Db } from '../db/index.js';
 
