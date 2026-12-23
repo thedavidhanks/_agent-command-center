@@ -11,7 +11,15 @@ import type {
   AddProjectStatus,
   RemoveProjectPreview,
 } from '../shared/add-project';
-import type { BitbucketSettingsInput, BitbucketStatus, BitbucketTestResult } from '../shared/bitbucket';
+import type {
+  BitbucketFillPreview,
+  BitbucketFillResult,
+  BitbucketImageStatus,
+  BitbucketSettingsInput,
+  BitbucketStatus,
+  BitbucketTestResult,
+  BitbucketVolumeReport,
+} from '../shared/bitbucket';
 import type { PushSettingsInput, PushStatus, PushTestResult } from '../shared/push';
 import { call } from './phase3-api';
 
@@ -33,6 +41,15 @@ export const bitbucketApi = {
   save: (input: BitbucketSettingsInput) => call<{ settings: BitbucketStatus }>('PUT', '/api/settings/bitbucket', input).then((r) => r.settings),
   remove: () => call<{ removed: boolean }>('DELETE', '/api/settings/bitbucket'),
   test: () => call<{ result: BitbucketTestResult }>('POST', '/api/settings/bitbucket/test').then((r) => r.result),
+};
+
+/** The shared bitbucket-config volume that the "Bitbucket login" add-on mounts (milestone M24). */
+export const bitbucketVolumeApi = {
+  report: () => call<{ report: BitbucketVolumeReport }>('GET', '/api/settings/bitbucket/volume').then((r) => r.report),
+  check: () => call<{ report: BitbucketVolumeReport }>('POST', '/api/settings/bitbucket/volume/check').then((r) => r.report),
+  buildImage: () => call<{ image: BitbucketImageStatus }>('POST', '/api/settings/bitbucket/volume/image').then((r) => r.image),
+  preview: () => call<{ preview: BitbucketFillPreview }>('POST', '/api/settings/bitbucket/volume/preview').then((r) => r.preview),
+  fill: (planKey: string) => call<{ result: BitbucketFillResult; preview: BitbucketFillPreview }>('POST', '/api/settings/bitbucket/volume/fill', { planKey }),
 };
 
 export const pushApi = {

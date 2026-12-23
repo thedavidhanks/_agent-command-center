@@ -256,6 +256,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 0 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'permission', title: 'Permission needed', projectId, dedupeKey: 'perm:1' });
     // A second raise with the same dedupe key updates the existing alert
     // instead of publishing a new alert.raised event.
@@ -269,6 +270,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 5 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     const a = e.alerts.raise({ kind: 'question', title: 'Q', projectId });
     await vi.advanceTimersByTimeAsync(60_000); // well within the 5-minute delay
     e.alerts.resolve(a.id);
@@ -281,6 +283,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 5 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     const a = e.alerts.raise({ kind: 'runtime_failed', title: 'R', projectId });
     await vi.advanceTimersByTimeAsync(10_000);
     e.alerts.postpone(a.id);
@@ -293,6 +296,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 5 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'permission', title: 'Permission needed', projectId });
     await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
     expect(e.fake.calls).toHaveLength(1);
@@ -307,6 +311,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 0 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'task_done', title: 'T', projectId });
     await vi.advanceTimersByTimeAsync(50); // just the batcher's small collect window
     expect(e.fake.calls).toHaveLength(1);
@@ -316,6 +321,7 @@ describe('push delay, dedupe, and Later rules', () => {
     const e = setupMini();
     vi.useFakeTimers();
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'question', title: 'Q', projectId });
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(e.fake.calls).toHaveLength(0);
@@ -331,6 +337,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     const onProject = insertProject(e.db, 'on-project');
     const offProject = insertProject(e.db, 'off-project');
+    e.store.setPhoneAlerts(onProject, true);
     e.store.setPhoneAlerts(offProject, false);
 
     // Global off, project on: nothing.
@@ -375,6 +382,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 5 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'permission', title: 'P', projectId });
     await vi.advanceTimersByTimeAsync(60_000);
     e.store.setPhoneAlerts(projectId, false);
@@ -400,6 +408,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 0, noProjectNames: true });
     const projectId = insertProject(e.db, 'secret-project-name');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'question', title: 'Q', projectId });
     await vi.advanceTimersByTimeAsync(50);
     expect(e.fake.calls).toHaveLength(1);
@@ -413,6 +422,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 0 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'permission', title: 'P1', projectId, dedupeKey: 'a' });
     e.alerts.raise({ kind: 'question', title: 'P2', projectId, dedupeKey: 'b' });
     e.alerts.raise({ kind: 'task_done', title: 'P3', projectId, dedupeKey: 'c' });
@@ -427,6 +437,7 @@ describe('push delay, dedupe, and Later rules', () => {
     vi.useFakeTimers();
     e.push.save({ ...SETTINGS, delayMinutes: 0 });
     const projectId = insertProject(e.db, 'widget-app');
+    e.store.setPhoneAlerts(projectId, true);
     e.alerts.raise({ kind: 'permission', title: 'P1', projectId, dedupeKey: 'a' });
     await vi.advanceTimersByTimeAsync(20);
     expect(e.fake.calls).toHaveLength(1);
@@ -507,6 +518,32 @@ describe('push sender: sanitizing, retry, and failing closed', () => {
   it('does nothing and never throws when push is unconfigured', async () => {
     const sender = new NtfySender({ config: () => null, fetch: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' }) });
     await expect(sender.send({ title: 'ACC alert: x', body: 'x' })).resolves.toBeUndefined();
+  });
+
+  it('aborts a fetch that never resolves once the timeout elapses, and send() still completes without throwing', async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const fetchFn: FetchLike = (_url, init = {}) =>
+      new Promise((_resolve, reject) => {
+        // A real fetch rejects once its AbortSignal fires. This fake never
+        // settles on its own, so the test proves the sender's own timer,
+        // not the fetch call, is what ends the attempt.
+        init.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('aborted'));
+        });
+      });
+    const sender = new NtfySender({
+      config: () => ({ serverUrl: 'https://ntfy.example.test', topic: TOPIC, token: null }),
+      fetch: fetchFn,
+      maxAttempts: 1,
+      timeoutMs: 1_000,
+      sleep: async () => {},
+    });
+    const result = sender.send({ title: 'ACC alert: x', body: 'x' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(result).resolves.toBeUndefined();
+    expect(aborted).toBe(true);
   });
 });
 

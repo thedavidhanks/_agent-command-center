@@ -50,6 +50,9 @@
 //      fake TTY prints scripted sign-in text and echoes what Dave types. It
 //      never runs a command, and it records only the container, the user,
 //      and the command, never the input.
+//  13. Milestone M24 gives the bitbucket-config volume service a fake Docker
+//      CLI with one in-memory volume. No test runs docker or reads a real
+//      credential file. The fake never echoes the fill's token back.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -379,6 +382,48 @@ const ghTokenReader = async (login) => {
   return token;
 };
 
+// ---- A fake Docker CLI for the bitbucket-config volume (milestone M24) -----------
+// It keeps the one shared volume in memory as its credentials-file line, or
+// no entry at all for "no such volume". The check never echoes the line
+// back, exactly like the real container's own script: it only derives a
+// user name and a host from it.
+const BB_VOLUME = 'bitbucket-config';
+const bitbucketVolumeState = { [BB_VOLUME]: null };
+const bitbucketImage = { ready: true };
+const bbDocker = {
+  run: async (_cmd, args, opts = {}) => {
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+    if (args[0] === 'volume' && args[1] === 'inspect') {
+      const name = args[args.length - 1];
+      return name in bitbucketVolumeState ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
+    }
+    if (args[0] === 'image' && args[1] === 'inspect') return bitbucketImage.ready ? ok('sha256:e2e\n') : { code: 1, stdout: '', stderr: 'No such image' };
+    if (args[0] === 'rm') return ok();
+    if (args[0] === 'run') {
+      const mounts = args.flatMap((a, i) => (args[i - 1] === '--mount' ? [/source=([^,]+)/.exec(a)?.[1] ?? ''] : []));
+      const kind = args.find((a) => a.startsWith('acc.kind='));
+      const volume = mounts[0];
+      fakeCalls.push({ kind: 'bitbucket-volume', containerKind: kind, mounts, stdin: opts.input === undefined ? null : String(opts.input).trim() });
+      if (kind === 'acc.kind=bitbucket-volume-check') {
+        const line = bitbucketVolumeState[volume];
+        if (!line) return ok('@@ACC-NO-CREDS@@\n');
+        if (line === 'bad-shape') return ok('@@ACC-BADSHAPE@@\n');
+        const rest = line.replace(/^https:\/\//, '');
+        const user = rest.split(':')[0];
+        const host = rest.split('@').slice(-1)[0];
+        return ok(`user=${user}\nhost=${host}\n`);
+      }
+      if (kind === 'acc.kind=bitbucket-volume-fill') {
+        const line = String(opts.input ?? '').trim();
+        if (!/^https:\/\/[^:]+:[^@]+@bitbucket\.org$/.test(line)) return { code: 4, stdout: '', stderr: 'ACC sent a credential line in the wrong shape.' };
+        bitbucketVolumeState[volume] = line;
+        return ok('@@ACC-FILLED@@\n');
+      }
+    }
+    return { code: 1, stdout: '', stderr: 'unexpected docker call in the browser tests' };
+  },
+};
+
 // ---- The browser terminal fakes (milestone M21) --------------------------------
 // The fake TTY stands in for the Docker Engine API. It prints a scripted
 // sign-in prompt, echoes each typed key, and ends when a line is entered:
@@ -671,6 +716,7 @@ const ctx = createContext(config, {
   pushFetch,
   projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
   ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
+  bitbucketVolume: { runner: bbDocker, image: 'acc-runner:e2e', buildImage: async () => { bitbucketImage.ready = true; } },
   // Milestone M21: the browser terminal never reaches Docker.
   terminals: { backend: fakeTty, runtimes: { list: async () => terminalRuntimes }, runner: terminalDocker, image: 'acc-runner:e2e' },
   // A fixed runtime git version, so a task preview never tries to start a container.
@@ -761,6 +807,16 @@ app.post('/__e2e/gh-volumes', async (req) => {
   for (const [name, logins] of Object.entries(b.volumes ?? {})) ghVolumeState[name] = logins;
   if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
   return { volumes: ghVolumeState, image: ghImage };
+});
+/** Sets what the fake bitbucket-config volume holds, such as { "line": null } or { "line": "https://x-bitbucket-api-token-auth:tok@bitbucket.org" }. */
+app.post('/__e2e/bitbucket-volume', async (req) => {
+  const b = req.body ?? {};
+  if ('line' in b) {
+    if (b.line === null) delete bitbucketVolumeState[BB_VOLUME];
+    else bitbucketVolumeState[BB_VOLUME] = b.line;
+  }
+  if (typeof b.imageReady === 'boolean') bitbucketImage.ready = b.imageReady;
+  return { line: bitbucketVolumeState[BB_VOLUME] ?? null, image: bitbucketImage };
 });
 /** Sets the Vertex project ID to a placeholder or back, to test the placeholder warning banner (milestone M23). */
 app.post('/__e2e/vertex-project', async (req) => {

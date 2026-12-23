@@ -236,22 +236,22 @@ describe('database-only settings', () => {
     res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: null } });
     expect(res.json().provider.kind).toBe('default');
 
-    // Phone alerts default to on (Phase 7, milestone M25, GitHub issue #1, Dave's decision of 2026-12-23).
+    // Phone alerts default to off (Phase 7, milestone M25, GitHub issue #1, Dave's decision of 2026-12-23 at 19:43 UTC).
     res = await e.app.inject({ method: 'GET', url: base });
-    expect(res.json().settings.phoneAlertsEnabled).toBe(true);
-    res = await e.app.inject({ method: 'PUT', url: `${base}/phone-alerts`, payload: { enabled: false } });
-    expect(res.json()).toEqual({ phoneAlertsEnabled: false, changes: [{ field: 'phoneAlertsEnabled', before: true, after: false }] });
-    expect(e.ctx.store.get(e.project.id)!.phoneAlertsEnabled).toBe(false);
-    res = await e.app.inject({ method: 'PUT', url: `${base}/phone-alerts`, payload: { enabled: false } });
-    expect(res.json().changes).toEqual([]);
+    expect(res.json().settings.phoneAlertsEnabled).toBe(false);
     res = await e.app.inject({ method: 'PUT', url: `${base}/phone-alerts`, payload: { enabled: true } });
-    expect(res.json().phoneAlertsEnabled).toBe(true);
+    expect(res.json()).toEqual({ phoneAlertsEnabled: true, changes: [{ field: 'phoneAlertsEnabled', before: false, after: true }] });
+    expect(e.ctx.store.get(e.project.id)!.phoneAlertsEnabled).toBe(true);
+    res = await e.app.inject({ method: 'PUT', url: `${base}/phone-alerts`, payload: { enabled: true } });
+    expect(res.json().changes).toEqual([]);
+    res = await e.app.inject({ method: 'PUT', url: `${base}/phone-alerts`, payload: { enabled: false } });
+    expect(res.json().phoneAlertsEnabled).toBe(false);
 
     const view = (await e.app.inject({ method: 'GET', url: base })).json().settings as ProjectSettingsView;
     expect(view.permissionRules.map((r) => r.rule)).toEqual(['Bash(npm run build:*)']);
     expect(view.productionTargets).toEqual([{ kind: 'salesforce-org', value: 'prod', note: null }]);
     expect(view.githubLogin).toBe('your-work-login');
-    expect(view.phoneAlertsEnabled).toBe(true);
+    expect(view.phoneAlertsEnabled).toBe(false);
 
     expect(['CLAUDE.md', '.claude/settings.json', '.mcp.json'].map((f) => fileText(e, f))).toEqual(files);
   });

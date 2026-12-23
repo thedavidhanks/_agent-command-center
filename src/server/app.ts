@@ -55,6 +55,7 @@ import { addProjectRoutes } from './add-project/routes.js';
 import type { AddProjectService } from './add-project/service.js';
 import { bitbucketRoutes } from './bitbucket/routes.js';
 import type { BitbucketService } from './bitbucket/service.js';
+import type { BitbucketVolumeService } from './bitbucket/volume.js';
 import { terminalRoutes, type TerminalService } from './terminal/index.js';
 import { pushRoutes } from './push/routes.js';
 import type { PushService } from './push/service.js';
@@ -94,6 +95,8 @@ export interface AppDeps {
   /** Milestone M19. Optional, so older callers still build an app. */
   addProject?: AddProjectService;
   bitbucket?: BitbucketService;
+  /** Milestone M24. Optional, so older callers still build an app. */
+  bitbucketVolume?: BitbucketVolumeService;
   /** Milestone M21. Optional, so older callers still build an app. */
   terminals?: TerminalService;
   /** Milestone M25. Optional, so older callers still build an app. */
@@ -139,7 +142,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.effectiveSetup) await app.register(effectiveSetupRoutes, { effectiveSetup: deps.effectiveSetup });
   await app.register(modelChoicesRoutes, { settings: deps.settings });
   if (deps.addProject) await app.register(addProjectRoutes, { add: deps.addProject });
-  if (deps.bitbucket) await app.register(bitbucketRoutes, { bitbucket: deps.bitbucket });
+  if (deps.bitbucket) await app.register(bitbucketRoutes, { bitbucket: deps.bitbucket, volume: deps.bitbucketVolume });
   if (deps.push) await app.register(pushRoutes, { push: deps.push });
   if (deps.terminals) {
     const terminals = deps.terminals;

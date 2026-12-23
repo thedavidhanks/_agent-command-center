@@ -40,7 +40,10 @@ const BODY_MAX = 300;
 export function sanitizeHeaderValue(v: string, maxLen: number): string {
   // eslint-disable-next-line no-control-regex
   const ascii = v.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
-  return ascii.length > maxLen ? `${ascii.slice(0, maxLen - 1)}…` : ascii;
+  // "..." is plain ASCII. ntfy headers must stay ASCII, so the ellipsis
+  // character (which is not ASCII) would break the very thing this function
+  // promises (Dave's fix of 2026-12-23).
+  return ascii.length > maxLen ? `${ascii.slice(0, Math.max(0, maxLen - 3))}...` : ascii;
 }
 
 /** Sanitizes a project name for a push message: ASCII only, no slashes, capped length. */

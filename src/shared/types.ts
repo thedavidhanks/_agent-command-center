@@ -49,15 +49,15 @@ export interface Project {
   /**
    * Phone push goes out for this project's alerts only when this is true and
    * the global push switch is also on (Phase 7, milestone M25, GitHub issue
-   * #1). Dave decided on 2026-12-23 that the default is
-   * DEFAULT_PROJECT_PHONE_ALERTS, because he is still choosing between on and
-   * off; the coordinator will say if that changes.
+   * #1). Dave decided on 2026-12-23 at 19:43 UTC that the default is
+   * DEFAULT_PROJECT_PHONE_ALERTS, which starts every project, including an
+   * existing one, with phone alerts off.
    */
   phoneAlertsEnabled: boolean;
 }
 
-/** The per-project default for phoneAlertsEnabled. A new project, and a project added before migration 012, both start here. */
-export const DEFAULT_PROJECT_PHONE_ALERTS = true;
+/** The per-project default for phoneAlertsEnabled. A new project, and a project added before migration 012, both start here. Dave decided on 2026-12-23 at 19:43 UTC that this default is off. */
+export const DEFAULT_PROJECT_PHONE_ALERTS = false;
 
 export interface SearchResult {
   project: Project;

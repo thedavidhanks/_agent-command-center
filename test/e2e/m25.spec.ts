@@ -2,7 +2,7 @@
 // GitHub issue #1). The launcher gives the push sender a recording fake
 // fetch (see server.mjs, "pushFetch"), so no test reaches the network.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { clearAlerts, expectAccessible } from './helpers.js';
+import { clearAlerts, expectAccessible, projectId } from './helpers.js';
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
@@ -62,4 +62,35 @@ test('The Settings page with the push section fits a 390px screen', async ({ pag
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(wide, 'The Settings page scrolls sideways').toBeLessThanOrEqual(1);
   await expectAccessible(page, 'The Settings page with the push section at 390px');
+});
+
+test("The per-project Phone alerts switch starts off, toggles from the keyboard, persists, and the page passes dark-mode axe and fits 390px", async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await page.goto(`/projects/${pid}/settings`);
+  const section = page.getByTestId('phone-alerts-section');
+  await expect(section.getByRole('heading', { name: 'Phone alerts' })).toBeVisible();
+  const checkbox = section.getByRole('checkbox', { name: "Push this project's alerts to my phone" });
+
+  // Dave decided on 2026-12-23 at 19:43 UTC that every project starts with phone alerts off.
+  await expect(checkbox).not.toBeChecked();
+
+  await checkbox.focus();
+  await expect(checkbox).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(checkbox).toBeChecked();
+  await expect(section.getByTestId('saved-note')).toBeVisible();
+
+  // The switch's new value survives a reload, so it really reached the server.
+  await page.reload();
+  await expect(page.getByTestId('phone-alerts-section').getByRole('checkbox', { name: "Push this project's alerts to my phone" })).toBeChecked();
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(400);
+  await expectAccessible(page, 'Project settings with the phone alerts switch in dark mode');
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide, 'Project settings scrolls sideways').toBeLessThanOrEqual(1);
+  await expectAccessible(page, 'Project settings with the phone alerts switch at 390px');
 });

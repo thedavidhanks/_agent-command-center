@@ -57,6 +57,7 @@ import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
 import { AddProjectService } from './add-project/service.js';
 import { ProjectVolumes } from './add-project/volumes.js';
 import { BitbucketService, refusingBitbucketFetch } from './bitbucket/service.js';
+import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 import { PushService } from './push/service.js';
 import { connectPushEvents } from './push/wiring.js';
@@ -111,6 +112,8 @@ export interface AppContext {
   projectVolumes: ProjectVolumes;
   /** The Bitbucket token file, the connection test, and repo creation (milestone M19). */
   bitbucket: BitbucketService;
+  /** The shared bitbucket-config volume that the Bitbucket login add-on mounts (milestone M24). */
+  bitbucketVolume: BitbucketVolumeService;
   /** The browser terminal for sign-in (milestone M21). */
   terminals: TerminalService;
   /** The phone push channel through ntfy (milestone M25, GitHub issue #1). */
@@ -184,6 +187,11 @@ export interface ContextOptions {
   ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
   /** Replaces fetch for the Bitbucket client, for tests (milestone M19). Under Vitest the default refuses every call. */
   bitbucketFetch?: FetchLike;
+  /**
+   * Replaces the bitbucket-config volume's Docker runner, image, or build
+   * step, for tests (milestone M24). Docker is off unless a test opts in.
+   */
+  bitbucketVolume?: { runner?: CommandRunner; image?: string; buildImage?: () => Promise<void> };
   /**
    * Replaces fetch for the ntfy push sender, for tests (milestone M25). Under
    * Vitest the default refuses every call unless ACC_LIVE_PUSH=1 is set, and
@@ -541,6 +549,20 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  // The shared bitbucket-config volume that the "Bitbucket login" add-on
+  // mounts (milestone M24, spec section 6.10, item 6, and 12, item 51).
+  const bitbucketVolume = new BitbucketVolumeService({
+    docker: opts.bitbucketVolume?.runner ? new Docker(opts.bitbucketVolume.runner) : runtime.docker,
+    instance: config.instance,
+    volume: () => runtime.volumes.bitbucket,
+    credentials: () => bitbucket.gitCredentials(),
+    workIdentityIsPlaceholder: () => settings.placeholderStatus().workIdentity,
+    image: opts.bitbucketVolume?.image ?? runtime.runnerImage,
+    extraLabels: runtime.extraLabels,
+    buildImage: opts.bitbucketVolume?.buildImage ?? (() => runtime.buildRunner()),
+    log: opts.log,
+  });
+
   // The browser terminal for sign-in (milestone M21). The browser names a
   // purpose and an ACC id, and the terminal module picks the container.
   const refusingBackend: TtyBackend = {
@@ -604,6 +626,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     addProject,
     projectVolumes,
     bitbucket,
+    bitbucketVolume,
     terminals,
     push,
     async close() {
