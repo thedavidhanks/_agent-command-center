@@ -102,8 +102,8 @@ export const catalogApi = {
 
 export const creationApi = {
   preview: (form: CreationForm) => call<{ preview: CreationPreview }>('POST', '/api/creation/preview', form).then((r) => r.preview),
-  create: (form: CreationForm, planKey: string, confirmGitHubRepo: string | null) =>
-    call<{ result: CreationResult; preview: CreationPreview }>('POST', '/api/creation', { ...form, planKey, confirmGitHubRepo }),
+  create: (form: CreationForm, planKey: string, confirmGitHubRepo: string | null, confirmBitbucketRepo: string | null = null) =>
+    call<{ result: CreationResult; preview: CreationPreview }>('POST', '/api/creation', { ...form, planKey, confirmGitHubRepo, confirmBitbucketRepo }),
 };
 
 export const nasApi = {

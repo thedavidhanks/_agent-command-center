@@ -115,6 +115,8 @@ export function creationChoices(items: CatalogItem[]): { plugins: CatalogItem[];
 export function remoteAllowed(account: CreationForm['account'], remote: CreationRemote): boolean {
   if (remote === 'github-personal') return account === 'personal';
   if (remote === 'github-work') return account === 'work';
+  // Bitbucket belongs to the work account only (Dave's decision of 2026-12-23).
+  if (remote === 'bitbucket') return account === 'work';
   return true;
 }
 
@@ -137,7 +139,11 @@ export function fitToAccount(form: CreationForm): { form: CreationForm; notes: s
   const next: CreationForm = { ...form, addons: [...(form.addons ?? [])] };
   if (!remoteAllowed(next.account, next.remote)) {
     const own: CreationRemote = next.account === 'work' ? 'github-work' : 'github-personal';
-    notes.push(`The remote changed to GitHub ${next.account}, because a ${next.account} project can use only its own GitHub account.`);
+    notes.push(
+      next.remote === 'bitbucket'
+        ? `The remote changed to GitHub ${next.account}, because only work projects can use Bitbucket.`
+        : `The remote changed to GitHub ${next.account}, because a ${next.account} project can use only its own GitHub account.`,
+    );
     next.remote = own;
   }
   const template = next.template ?? 'none';
@@ -156,14 +162,27 @@ export function fitToAccount(form: CreationForm): { form: CreationForm; notes: s
 /** The create button's label. It names the folder, the remote, and the single push (DESIGN.md, "name the change"). */
 export function createLabel(p: CreationPreview): string {
   const files = `write ${p.files.length} ${p.files.length === 1 ? 'file' : 'files'}`;
-  const remote = p.remote.kind === 'github' ? `create the private GitHub repo ${p.remote.githubRepo}` : `create the NAS repo ${p.remote.nasPath}`;
+  const remote =
+    p.remote.kind === 'github'
+      ? `create the private GitHub repo ${p.remote.githubRepo}`
+      : p.remote.kind === 'bitbucket'
+        ? `create the private Bitbucket repo ${p.remote.bitbucketRepo}`
+        : `create the NAS repo ${p.remote.nasPath}`;
   return `Create ${p.folder}: ${files}, commit, ${remote}, and push once`;
 }
 
-/** True when the typed text names the preview's GitHub repo exactly. A NAS remote needs no confirmation. */
+/** The repo name that Dave must type before ACC creates a hosted repo, or null for a NAS remote. */
+export function repoToConfirm(p: CreationPreview): string | null {
+  if (p.remote.kind === 'github') return p.remote.githubRepo ?? null;
+  if (p.remote.kind === 'bitbucket') return p.remote.bitbucketRepo ?? null;
+  return null;
+}
+
+/** True when the typed text names the preview's GitHub or Bitbucket repo exactly. A NAS remote needs no confirmation. */
 export function githubConfirmed(p: CreationPreview, typed: string): boolean {
-  if (p.remote.kind !== 'github') return true;
-  return typed.trim() === p.remote.githubRepo;
+  const repo = repoToConfirm(p);
+  if (repo === null) return true;
+  return typed.trim() === repo;
 }
 
 // ---- Project settings: the file change draft (spec section 6.12, item 5) ----

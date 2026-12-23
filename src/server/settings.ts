@@ -22,8 +22,9 @@ export const DEFAULT_SETTINGS = {
   /** How many recent conversations give their first prompt to the indexer. */
   'indexer.recentConversations': 8,
   /**
-   * GitHub and Bitbucket owners that imply a project's account on first
-   * discovery (spec section 6.10, item 2). Dave can change the account later.
+   * GitHub and Bitbucket owners that imply a project's account when Dave adds
+   * it (spec section 6.10, item 2, and milestone M19). The add preview
+   * suggests that account, and Dave can change the account later.
    */
   'accounts.ownerMap': {
     thedavidhanks: 'personal',

@@ -4,6 +4,7 @@
 // .claude/worktrees/<branch>. The preview tells Dave exactly what the start
 // button will do, and create() refuses to act unless Dave saw that same plan.
 // Pressing start is Dave's approval under anti-goal 2 (spec section 6.13, item 4).
+import { isVolumeProject, volumeUnavailable, volumeWhere } from '../volume-project.js';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, realpath } from 'node:fs/promises';
@@ -310,6 +311,17 @@ export class TaskService {
       };
     };
 
+    // A volume project's files live in its own Docker volume, which ACC's
+    // git can't reach (milestone M19). Its tasks work in the project folder
+    // inside its container, where the agent can still run git.
+    if (isVolumeProject(project)) {
+      actions.push(
+        `The task works in the project folder inside its ACC container. ${volumeWhere(project)} ACC creates no branch and no worktree for a volume project yet.`,
+      );
+      actions.push('ACC changes no files.');
+      return finish('project_folder', {});
+    }
+
     if (!existsSync(dir)) {
       problems.push('The project folder is missing.');
       return finish('project_folder', {});
@@ -605,6 +617,7 @@ export class TaskService {
   /** Picks the folder, head, and base for the task's git views. */
   private async gitTarget(task: Task): Promise<{ dir: string; head: string; base: string; workingTree: boolean; branchRef: string }> {
     const project = this.project(task.projectId);
+    if (isVolumeProject(project)) throw volumeUnavailable(project, 'The branch file views');
     if (task.mode === 'project_folder') throw new ConflictError('This task has no git repo.');
     const git = this.deps.git;
     const base = task.baseBranch ?? (await git.defaultBranch(project.containerPath));
@@ -648,6 +661,7 @@ export class TaskService {
 
   private async gitProjectDir(projectId: number): Promise<string> {
     const project = this.project(projectId);
+    if (isVolumeProject(project)) throw volumeUnavailable(project, 'The branch and worktree lists');
     if (!(await this.deps.git.isRepoRoot(project.containerPath))) {
       throw new ConflictError('This project is not the top folder of a git repo.');
     }

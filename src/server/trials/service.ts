@@ -464,8 +464,8 @@ export class TrialService {
   // -------------------------------------------------------------------------
   // Cases (spec section 6.20, items 22 and 23b)
 
-  private projectRow(id: number): { id: number; name: string; container_path: string; has_git: number; provider_json: string | null } | undefined {
-    return this.o.db.prepare('SELECT id, name, container_path, has_git, provider_json FROM projects WHERE id = ?').get(id) as never;
+  private projectRow(id: number): { id: number; name: string; container_path: string; has_git: number; provider_json: string | null; storage?: string } | undefined {
+    return this.o.db.prepare('SELECT id, name, container_path, has_git, provider_json, storage FROM projects WHERE id = ?').get(id) as never;
   }
 
   /** Past helper calls that could become cases, with the reason when one can't. */
@@ -495,8 +495,9 @@ export class TrialService {
     });
   }
 
-  private exclusion(project: { has_git: number } | undefined, r: { prompt: string | null; commitSha: string | null; repoDirty: boolean | null }): string | null {
+  private exclusion(project: { has_git: number; storage?: string } | undefined, r: { prompt: string | null; commitSha: string | null; repoDirty: boolean | null }): string | null {
     if (!project) return 'The call belongs to no project that ACC knows.';
+    if (project.storage === 'volume') return "The project lives in an ACC volume, which ACC's own git can't reach yet, so a trial can't check out its commit (milestone M19).";
     if (project.has_git !== 1) return 'The project is not a git repo, so ACC has no commit to check out (spec section 6.20, item 23b).';
     if (!r.prompt?.trim()) return 'ACC has no prompt for this call.';
     if (!r.commitSha) return 'ACC recorded no commit for this call. ACC records the commit only for calls from milestone M14 on.';

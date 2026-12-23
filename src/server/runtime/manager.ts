@@ -22,7 +22,7 @@ import type { Project } from '../../shared/types.js';
 import type { Instance } from '../config.js';
 import type { Db } from '../db/index.js';
 import type { ProjectsStore } from '../projects-store.js';
-import { accImageTag, planAccContainer, type AccContainerPlan } from './acc-container.js';
+import { accContainerName, accImageTag, planAccContainer, type AccContainerPlan } from './acc-container.js';
 import { evaluateCapability, findExposedProjects } from './capability.js';
 import type { CommandResult, CommandRunner } from './command.js';
 import {
@@ -163,6 +163,8 @@ export class RuntimeManager {
 
   /** The kind that ACC uses for a project: Dave's choice, else the repo's dev container when it has one. */
   choiceFor(project: Project): RuntimeKind {
+    // A volume project can't use the devcontainer CLI, which needs a host folder (milestone M19).
+    if (project.storage === 'volume') return 'acc';
     const settings = this.store.projectSettings(project.id);
     const stored = settings?.runtime ?? project.runtime;
     if (stored === 'devcontainer' && project.hasDevcontainer && project.kind !== 'created') return 'devcontainer';
@@ -236,6 +238,32 @@ export class RuntimeManager {
     return { stopped: true, reason: 'ACC stopped the container.' };
   }
 
+  /**
+   * Removes the project's ACC container, for example before ACC deletes the
+   * project's volume (milestone M19). It touches only a container that this
+   * instance created for this project, and it refuses while a conversation is
+   * active.
+   */
+  async removeAccContainer(projectId: number): Promise<{ removed: boolean; name: string }> {
+    const project = this.project(projectId);
+    const name = accContainerName(this.opts.instance, project.slug);
+    if (this.activeCount(projectId) > 0) throw new RuntimeError('A conversation is still active in this container. Stop it first.', null, 409);
+    const info = await this.docker.inspect(name);
+    if (!info) return { removed: false, name };
+    this.assertOwnAccContainer(info);
+    if (info.labels[LABELS.projectId] !== String(projectId)) {
+      throw new RuntimeError(`The container ${name} belongs to another project, so ACC leaves it alone.`, null, 409);
+    }
+    await this.docker.remove(info.id);
+    this.setState(projectId, 'acc', 'missing', name);
+    return { removed: true, name };
+  }
+
+  /** The name of the project's ACC container. */
+  accContainerName(projectId: number): string {
+    return accContainerName(this.opts.instance, this.project(projectId).slug);
+  }
+
   /** What the project page shows. It refreshes the running state from Docker. */
   async status(projectId: number): Promise<RuntimeStatus> {
     const project = this.project(projectId);
@@ -303,6 +331,13 @@ export class RuntimeManager {
     }
     if (kind === 'devcontainer' && project.kind === 'created') {
       throw new RuntimeError('Projects that ACC created run in ACC containers (spec section 12, item 49).', null, 400);
+    }
+    if (kind === 'devcontainer' && project.storage === 'volume') {
+      throw new RuntimeError(
+        "This project lives in an ACC volume, so it runs in an ACC container. The devcontainer CLI needs a folder on the host (milestone M19).",
+        null,
+        400,
+      );
     }
     this.store.setChoice(projectId, kind);
     this.opts.bus.publish('runtime.settings', { projectId });
@@ -487,7 +522,7 @@ export class RuntimeManager {
   private async ensureRunningNow(projectId: number): Promise<RuntimeHandle> {
     const project = this.project(projectId);
     const kind = this.choiceFor(project);
-    if (!project.hostPath) {
+    if (!project.hostPath && project.storage !== 'volume') {
       const err = new RuntimeError(
         'ACC does not know the host path of this project.',
         'Set HOST_WORKSPACE_DIR to the host path of the workspace and restart ACC (spec section 6.5).',
@@ -656,12 +691,12 @@ export class RuntimeManager {
   /** Builds the `docker run` plan without running it. The project page and the tests use it. */
   async planFor(projectId: number, imageId?: string): Promise<AccContainerPlan> {
     const project = this.project(projectId);
-    if (!project.hostPath) throw new RuntimeError('ACC does not know the host path of this project.');
+    if (!project.hostPath && !project.volumeName) throw new RuntimeError('ACC does not know the host path of this project.');
     const def = this.definitionFor(project);
     const image = usesBaseImageOnly(def) ? this.opts.baseImage : accImageTag(this.opts.instance, project.slug);
     return planAccContainer({
       instance: this.opts.instance,
-      project: { id: project.id, slug: project.slug, hostPath: project.hostPath, account: project.account },
+      project: { id: project.id, slug: project.slug, hostPath: project.hostPath, volumeName: project.volumeName, account: project.account },
       nestedRelPaths: this.nestedRelPaths(project),
       hostUserProfile: this.opts.hostUserProfile,
       hostFiles: {

@@ -7,17 +7,21 @@ import { mapLimit } from '../src/server/indexing/indexer.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import path from 'node:path';
+import { rmSync } from 'node:fs';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 describe('Indexer', () => {
   let f: Fixture;
   let ctx: AppContext;
   let fake: FakeDescriber;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     f = makeFixture();
     buildStandardWorkspace(f);
     fake = new FakeDescriber();
     ctx = createContext(f.config, { describer: fake });
+    // ACC never scans the workspace (milestone M19), so the test adds each folder.
+    await addProjects(ctx, STANDARD_PROJECTS, { index: false });
   });
   afterEach(async () => {
     await ctx.close();
@@ -28,8 +32,9 @@ describe('Indexer', () => {
     const events: ServerEvent[] = [];
     ctx.bus.subscribe((e) => events.push(e));
     const stats = await ctx.indexer.run('test');
-    expect(stats.discovered).toBe(7);
-    expect(stats.added).toBe(7);
+    expect(stats.checked).toBe(7);
+    expect(stats.restored).toBe(0);
+    expect(stats.missing).toBe(0);
     expect(stats.described).toBe(7);
     expect(fake.calls).toHaveLength(7);
     const types = events.map((e) => e.type);
@@ -119,7 +124,63 @@ describe('Indexer', () => {
     expect(ctx.indexer.status().running).toBe(true);
     await a;
     expect(ctx.indexer.status().running).toBe(false);
-    expect(ctx.indexer.status().lastStats?.discovered).toBe(7);
+    expect(ctx.indexer.status().lastStats?.checked).toBe(7);
+  });
+  it('never lists the workspace, so a folder that nobody added never appears', async () => {
+    f.write('stray/CLAUDE.md', '# A folder that Dave never added');
+    f.write('stray/README.md', 'Stray notes.');
+    const stats = await ctx.indexer.run('test');
+    expect(stats.checked).toBe(7);
+    expect(ctx.store.getByRelPath('stray')).toBeNull();
+    expect(ctx.store.list({ includeMissing: true }).map((p) => p.relPath)).not.toContain('stray');
+    expect(fake.calls.some((c) => c.relPath === 'stray')).toBe(false);
+  });
+
+  it('marks a deleted folder missing and restores it when the folder returns', async () => {
+    await ctx.indexer.run('test');
+    const alpha = ctx.store.getByRelPath('alpha')!;
+    rmSync(path.join(f.workspace, 'alpha'), { recursive: true, force: true });
+
+    const events: ServerEvent[] = [];
+    ctx.bus.subscribe((e) => events.push(e));
+    const gone = await ctx.indexer.run('test');
+    expect(gone.missing).toBe(1);
+    expect(gone.restored).toBe(0);
+    expect(ctx.store.list().map((p) => p.relPath)).not.toContain('alpha');
+    expect(ctx.store.list({ includeMissing: true }).map((p) => p.relPath)).toContain('alpha');
+    expect(ctx.store.search('alpha').map((r) => r.project.relPath)).not.toContain('alpha');
+    expect(events.some((e) => e.type === 'project.updated')).toBe(true);
+
+    // A second run does not count the same missing folder again.
+    const again = await ctx.indexer.run('test');
+    expect(again.missing).toBe(0);
+
+    f.write('alpha/README.md', 'Alpha is back.');
+    const back = await ctx.indexer.run('test');
+    expect(back.restored).toBe(1);
+    expect(back.missing).toBe(0);
+    const restored = ctx.store.getByRelPath('alpha')!;
+    expect(restored.id).toBe(alpha.id);
+    expect(ctx.store.list().map((p) => p.relPath)).toContain('alpha');
+  });
+
+  it('touches only the named projects when a run has projectIds', async () => {
+    const alpha = ctx.store.getByRelPath('alpha')!;
+    const stats = await ctx.indexer.run('test', { projectIds: [alpha.id] });
+    expect(stats.checked).toBe(1);
+    expect(stats.described).toBe(1);
+    expect(fake.calls.map((c) => c.relPath)).toEqual(['alpha']);
+    expect(ctx.store.get(alpha.id)!.indexedAt).not.toBeNull();
+    expect(ctx.store.getByRelPath('claude-convos/meal-planner')!.indexedAt).toBeNull();
+  });
+
+  it('starts a run for named projects after the run in progress', async () => {
+    const alpha = ctx.store.getByRelPath('alpha')!;
+    const full = ctx.indexer.run('full');
+    const named = ctx.indexer.run('named', { projectIds: [alpha.id] });
+    expect(named).not.toBe(full);
+    expect((await full).checked).toBe(7);
+    expect((await named).checked).toBe(1);
   });
 });
 

@@ -1,0 +1,105 @@
+// Routes for adding a project by its folder or by its git origin, and for
+// removing one (milestone M19). Every change has a preview and a confirm
+// call with the preview's plan key.
+import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
+import type { AddCloneInput, AddFolderInput, RemoveProjectInput } from '../../shared/add-project.js';
+import { ConflictError, InvalidInputError, NotFoundError, UnavailableError } from '../git/errors.js';
+import { RuntimeError } from '../runtime/index.js';
+import type { AddProjectService } from './service.js';
+
+export interface AddProjectRoutesOptions {
+  add: AddProjectService;
+}
+
+function sendError(err: FastifyError | Error, reply: FastifyReply) {
+  if (err instanceof InvalidInputError || err instanceof NotFoundError || err instanceof ConflictError || err instanceof UnavailableError) {
+    const details = err instanceof ConflictError ? err.details : undefined;
+    return reply.code(err.status).send({ error: err.message, ...(details && typeof details === 'object' ? details : {}) });
+  }
+  if (err instanceof RuntimeError) return reply.code(err.statusCode).send({ error: err.message });
+  if ((err as FastifyError).validation) return reply.code(400).send({ error: err.message });
+  return reply.code(500).send({ error: err.message });
+}
+
+const ACCOUNT = { type: 'string', enum: ['personal', 'work', 'none'] } as const;
+const folderProps = { path: { type: 'string', maxLength: 1000 }, account: ACCOUNT } as const;
+const cloneProps = { url: { type: 'string', maxLength: 500 }, account: ACCOUNT, slug: { type: ['string', 'null'], maxLength: 63 } } as const;
+const removeProps = { deleteVolume: { type: 'boolean' } } as const;
+
+function idOf(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id < 1) throw new NotFoundError('Project not found.');
+  return id;
+}
+
+export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = async (app, { add }) => {
+  app.setErrorHandler((err, _req, reply) => sendError(err as FastifyError, reply));
+
+  app.get('/api/projects/add/status', async () => ({ status: add.status() }));
+
+  app.post<{ Body: AddFolderInput }>(
+    '/api/projects/add/folder/preview',
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'account'], properties: folderProps } } },
+    async (req) => ({ preview: add.previewFolder(req.body) }),
+  );
+
+  app.post<{ Body: AddFolderInput & { planKey: string } }>(
+    '/api/projects/add/folder',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['path', 'account', 'planKey'],
+          properties: { ...folderProps, planKey: { type: 'string', maxLength: 64 } },
+        },
+      },
+    },
+    async (req, reply) => reply.code(201).send({ result: await add.addFolder(req.body) }),
+  );
+
+  app.post<{ Body: AddCloneInput }>(
+    '/api/projects/add/clone/preview',
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['url', 'account'], properties: cloneProps } } },
+    async (req) => ({ preview: await add.previewClone(req.body) }),
+  );
+
+  app.post<{ Body: AddCloneInput & { planKey: string } }>(
+    '/api/projects/add/clone',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['url', 'account', 'planKey'],
+          properties: { ...cloneProps, planKey: { type: 'string', maxLength: 64 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await add.clone(req.body);
+      return reply.code(result.ok ? 201 : 502).send({ result });
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: RemoveProjectInput | undefined }>(
+    '/api/projects/:id/remove/preview',
+    { schema: { body: { type: ['object', 'null'], additionalProperties: false, properties: removeProps } } },
+    async (req) => ({ preview: add.previewRemove(idOf(req.params.id), req.body ?? {}) }),
+  );
+
+  app.post<{ Params: { id: string }; Body: RemoveProjectInput & { planKey: string; confirmVolume?: string | null } }>(
+    '/api/projects/:id/remove',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['planKey'],
+          properties: { ...removeProps, planKey: { type: 'string', maxLength: 64 }, confirmVolume: { type: ['string', 'null'], maxLength: 200 } },
+        },
+      },
+    },
+    async (req) => add.remove(idOf(req.params.id), req.body),
+  );
+};

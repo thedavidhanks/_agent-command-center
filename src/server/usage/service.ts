@@ -177,13 +177,14 @@ export class UsageService {
   conversationFolder(conversationId: number): string | null {
     const c = this.o.db
       .prepare(
-        `SELECT p.container_path, p.has_git, t.work_mode, t.worktree_rel_path, t.worktree_removed_at
+        `SELECT p.container_path, p.has_git, p.storage, t.work_mode, t.worktree_rel_path, t.worktree_removed_at
          FROM conversations c JOIN projects p ON p.id = c.project_id LEFT JOIN tasks t ON t.id = c.task_id WHERE c.id = ?`,
       )
       .get(conversationId) as
-      | { container_path: string; has_git: number; work_mode: string | null; worktree_rel_path: string | null; worktree_removed_at: string | null }
+      | { container_path: string; has_git: number; storage: string; work_mode: string | null; worktree_rel_path: string | null; worktree_removed_at: string | null }
       | undefined;
-    if (!c || c.has_git !== 1) return null;
+    // ACC's own container can't reach a volume project's files (milestone M19).
+    if (!c || c.has_git !== 1 || c.storage === 'volume') return null;
     if (c.work_mode === 'worktree' && c.worktree_rel_path && !c.worktree_removed_at) {
       const rel = c.worktree_rel_path.replace(/^\/+/, '');
       if (!rel.split('/').includes('..')) return path.posix.join(c.container_path, rel);

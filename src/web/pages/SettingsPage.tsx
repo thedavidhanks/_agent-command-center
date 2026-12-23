@@ -11,6 +11,7 @@ import { localTime } from '../lib/format';
 import { HookSection, JudgeLimitSection } from './HookSettings';
 import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
+import { BitbucketSection } from './BitbucketSettings';
 import { ModelsSection } from './AccountSettings';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
@@ -211,6 +212,7 @@ export function SettingsPage() {
         </div>
         <div className="settings-side">
           <NasSection />
+          <BitbucketSection />
           <AsanaSection />
           <JudgeLimitSection />
           <TrialSettingsSection />

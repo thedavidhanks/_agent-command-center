@@ -71,13 +71,14 @@ export function makeFixture(): Fixture {
 }
 
 /**
- * A small workspace that covers every discovery rule:
+ * A small workspace that covers the folder rules. Since milestone M19 a test
+ * adds the folders that it needs with addProjects() in add-projects.ts.
  *   1. alpha is a repo project with CLAUDE.md and a dev container.
  *   2. claude-convos is a repo project with a nested repo project and a topic project.
- *   3. claude-convos/no-records has no Claude files and no records, so it is skipped.
- *   4. node_modules, .venv, _DEL_ folders, and .claude/worktrees are skipped.
+ *   3. claude-convos/no-records has no Claude files and no records, so STANDARD_PROJECTS leaves it out.
+ *   4. node_modules, .venv, _DEL_ folders, and .claude/worktrees are folders that no test adds.
  *   5. _agent-command-center/projects/made holds a created project.
- *   6. deep/a/b/c sits beyond depth three.
+ *   6. deep/a/b/c sits deeper than any added project.
  */
 export function buildStandardWorkspace(f: Fixture): void {
   f.write('alpha/CLAUDE.md', '# Alpha\nA tool that tracks climbing routes.');

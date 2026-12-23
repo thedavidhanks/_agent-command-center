@@ -14,6 +14,7 @@ import type { ServerEvent } from '../../src/shared/events.js';
 import { FakeDescriber } from './fake-describer.js';
 import { fakeSdk, msg, type FakeSdk } from './fake-sdk.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './add-projects.js';
 
 export const HANDLE: RuntimeHandle = { container: 'acc-test-alpha', remoteUser: 'vscode', workdir: '/workspaces/alpha', arch: 'x64', libc: 'glibc' };
 
@@ -91,7 +92,7 @@ export async function reviewFixture(extra: { runtimeGlobalFiles?: RuntimeGlobalF
     out.ctx.bus.subscribe((e) => out.events.push(e));
   };
   await open();
-  await out.ctx.indexer.run('test');
+  await addProjects(out.ctx, STANDARD_PROJECTS);
   out.alphaId = out.ctx.store.getByRelPath('alpha')!.id;
   out.reopen = async () => {
     await out.app.close();

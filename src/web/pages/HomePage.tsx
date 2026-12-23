@@ -5,17 +5,26 @@ import type { Task } from '../../shared/tasks';
 import type { IndexStatus, Project } from '../../shared/types';
 import { api, subscribeEvents } from '../api';
 import { NeedsYou } from '../components/NeedsYou';
-import { RefreshIcon } from '../components/icons';
 import { localTime, plural } from '../lib/format';
+import { projectLabel, VOLUME_GROUP } from '../lib/project-place';
 import { Link, useNavigationCount, useSearch } from '../router';
 import { tasksApi } from '../tasks-api';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'active', waiting: 'waiting on Dave', done: 'done' };
 
-/** Groups projects by their top folder. Single top-level projects share the "Workspace" group. */
+/**
+ * Groups projects by their top folder. Single top-level projects share the
+ * "Workspace" group. Projects that ACC keeps in its own volumes share the
+ * "ACC volumes" group at the end.
+ */
 export function groupProjects(projects: Project[]): [string, Project[]][] {
   const byTop = new Map<string, Project[]>();
+  const volumes: Project[] = [];
   for (const p of projects) {
+    if (p.storage === 'volume') {
+      volumes.push(p);
+      continue;
+    }
     const top = p.relPath.split('/')[0]!;
     byTop.set(top, [...(byTop.get(top) ?? []), p]);
   }
@@ -27,6 +36,7 @@ export function groupProjects(projects: Project[]): [string, Project[]][] {
   }
   groups.sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
   if (loose.length) groups.unshift(['Workspace', loose.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { sensitivity: 'base' }))]);
+  if (volumes.length) groups.push([VOLUME_GROUP, volumes.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))]);
   return groups;
 }
 
@@ -47,6 +57,7 @@ function ProjectRow({ project, tasks, label }: { project: Project; tasks: Task[]
           {label}
         </Link>
         {project.kind !== 'repo' && <span className="tag">{project.kind}</span>}
+        {project.storage === 'volume' && <span className="tag">ACC volume</span>}
         {project.hasDevcontainer && <span className="tag">dev container</span>}
         {project.account !== 'none' && <span className="tag">{project.account}</span>}
         {project.containerChoicePending && <span className="tag tag--warn">container choice</span>}
@@ -118,8 +129,8 @@ export function HomePage() {
       timer = setTimeout(load, 400);
     };
     const stop = subscribeEvents((e) => {
-      if (e.type === 'index.progress') setProgress(`Indexing ${e.data.done} of ${e.data.total}`);
-      if (e.type === 'index.started') setProgress('Indexing started');
+      if (e.type === 'index.progress') setProgress(`Checking ${e.data.done} of ${e.data.total} projects`);
+      if (e.type === 'index.started') setProgress('Checking descriptions now');
       if (e.type === 'index.finished' || e.type === 'index.failed') setProgress('');
       if (e.type === 'project.updated' || e.type === 'index.finished' || e.type === 'index.failed') reloadSoon();
       if (e.type === 'task.created' || e.type === 'task.updated' || e.type === 'task.done' || e.type === 'task.worktree_removed') {
@@ -175,7 +186,7 @@ export function HomePage() {
 
   const indexLine =
     progress ||
-    (status?.running ? 'Indexing now' : status?.lastRunAt ? `Indexed ${localTime(status.lastRunAt)}` : 'Not indexed yet');
+    (status?.running ? 'Checking descriptions now' : status?.lastRunAt ? `Descriptions checked ${localTime(status.lastRunAt)}` : 'Descriptions not checked yet');
 
   return (
     <div className="page page-home">
@@ -201,16 +212,12 @@ export function HomePage() {
             <span className="hint" aria-live="polite">
               {indexLine}
             </span>
+            <Link to="/projects/add" className="btn btn-sm" data-testid="home-add-project">
+              Add project
+            </Link>
             <Link to="/projects/new" className="btn btn-sm">
               New project
             </Link>
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet"
-              onClick={() => api.reindex().then(load, (e: Error) => setError(e.message))}
-            >
-              <RefreshIcon /> Re-index
-            </button>
           </div>
         </div>
         {error && (
@@ -218,7 +225,7 @@ export function HomePage() {
             {error}
           </p>
         )}
-        {status?.lastError && !progress && <p className="notice">The last index run failed: {status.lastError}</p>}
+        {status?.lastError && !progress && <p className="notice">The last description check failed: {status.lastError}</p>}
 
         {projects === null ? (
           <ul className="proj-list" aria-busy="true">
@@ -235,7 +242,7 @@ export function HomePage() {
           ) : (
             <ul className="proj-list" data-testid="search-results">
               {results.map((p) => (
-                <ProjectRow key={p.id} project={p} tasks={tasks.get(p.id) ?? []} label={p.relPath} />
+                <ProjectRow key={p.id} project={p} tasks={tasks.get(p.id) ?? []} label={projectLabel(p)} />
               ))}
             </ul>
           )
@@ -245,8 +252,19 @@ export function HomePage() {
               <p>No project has an open task. Start one from a project's page.</p>
             ) : (
               <>
-                <p>ACC found no projects yet.</p>
-                <p className="hint">A folder in the workspace becomes a project when it has a CLAUDE.md file, a .claude folder, or Claude conversations.</p>
+                <p>You haven't added a project yet.</p>
+                <p className="hint">
+                  ACC works only with the projects that you add. Use Add project to point ACC at a folder or a git origin. Use New project to start a
+                  new one.
+                </p>
+                <div className="actions">
+                  <Link to="/projects/add" className="btn btn-primary">
+                    Add project
+                  </Link>
+                  <Link to="/projects/new" className="btn">
+                    New project
+                  </Link>
+                </div>
               </>
             )}
           </div>
@@ -262,7 +280,9 @@ export function HomePage() {
                     key={p.id}
                     project={p}
                     tasks={tasks.get(p.id) ?? []}
-                    label={group === 'Workspace' || p.relPath === group ? p.relPath : p.relPath.slice(group.length + 1)}
+                    label={
+                      group === VOLUME_GROUP ? projectLabel(p) : group === 'Workspace' || p.relPath === group ? p.relPath : p.relPath.slice(group.length + 1)
+                    }
                   />
                 ))}
               </ul>

@@ -22,6 +22,7 @@ import { PathTranslator, hostFlavorOf } from '../src/server/paths.js';
 import type { VolumeNames } from '../src/server/runtime/constants.js';
 import { desktopHostPath } from '../src/server/runtime/docker.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
+import { addProjects } from './helpers/add-projects.js';
 
 const ENABLED = process.env.ACC_DOCKER_TESTS === '1';
 const PLAYWRIGHT = process.env.ACC_DOCKER_PLAYWRIGHT === '1';
@@ -136,7 +137,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
         definitionsDir: path.join(tmp, 'containers'),
       },
     });
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['m2t-work', 'm2t-work/inner', 'm2t-sibling', 'm2t-repo']);
     ctx.store.patch(id('m2t-work'), { account: 'work' });
     ctx.store.patch(id('m2t-repo'), { account: 'personal' });
 

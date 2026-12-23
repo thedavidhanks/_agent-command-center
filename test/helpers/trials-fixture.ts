@@ -18,6 +18,7 @@ import { fakeSdk, type FakeSdk } from './fake-sdk.js';
 import { makeFixture, type Fixture } from './fixture.js';
 import { makeGitFixture, type GitFixture } from './git-fixture.js';
 import { FakeClassifier, FakeJudge, HANDLE, messages } from './review-fixture.js';
+import { addProjects } from './add-projects.js';
 
 export class FakeAdvisor implements AgentAdvisor {
   inputs: AdvisorInput[] = [];
@@ -158,7 +159,7 @@ export async function trialsFixture(): Promise<TrialsFixture> {
     out.m = messages(out.ctx);
   };
   await open();
-  await out.ctx.indexer.run('test');
+  await addProjects(out.ctx, ['alpha']);
   out.alphaId = out.ctx.store.getByRelPath('alpha')!.id;
   out.reopen = async () => {
     await out.app.close();

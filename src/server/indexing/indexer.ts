@@ -1,14 +1,20 @@
-// The project indexer (spec sections 6.2 and 6.3).
+// The project indexer (spec section 6.3).
 //
-// One run discovers projects, writes them to SQLite, and asks Claude to
-// describe each new or changed project. It runs at startup, on demand, and
-// every 10 minutes by default.
+// Dave decided on 2026-12-23 that ACC never scans the workspace for projects
+// (milestone M19). One run therefore reads only the folders of projects that
+// Dave added or that ACC created. It refreshes each folder's facts, such as
+// its git remote and its dev container, and marks a project missing when its
+// folder is gone. Then it asks Claude to describe each new or changed
+// project. A run covers every added project at startup and every 10 minutes,
+// and it covers one project right after Dave adds it.
 import type { EventBus } from '../../shared/events.js';
 import type { IndexRunStats, IndexStatus } from '../../shared/types.js';
 import { RecordFolderIndex } from '../claude-records.js';
 import type { Db } from '../db/index.js';
-import { discoverProjects, type DiscoveredProject } from '../discovery.js';
 import type { PathTranslator } from '../paths.js';
+import { inspectProjectFolder, type ProjectFacts } from '../project-folder.js';
+import { statSync } from 'node:fs';
+import { volumeProjectFacts, volumeProjectText, type ProjectVolumes } from '../add-project/volumes.js';
 import type { ProjectsStore } from '../projects-store.js';
 import type { Settings } from '../settings.js';
 import { collectProjectText } from './collect.js';
@@ -21,8 +27,9 @@ export interface IndexerDeps {
   describer: ProjectDescriber;
   translator: PathTranslator;
   bus: EventBus;
-  workspaceDir: string;
   accRepoDir: string;
+  /** Reads volume projects through a throwaway container (milestone M19). Without it, the indexer leaves volume projects as they are. */
+  volumes?: ProjectVolumes | null;
   hostClaudeProjectsDir: string;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
@@ -30,6 +37,16 @@ export interface IndexerDeps {
 export interface RunOptions {
   /** Describe every unlocked project, even when nothing changed. */
   force?: boolean;
+  /** Only these added projects. The default is every added project. */
+  projectIds?: number[];
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Runs fn over items with at most `limit` calls at once. */
@@ -62,9 +79,16 @@ export class Indexer {
     };
   }
 
-  /** Starts a run. A call during a run returns the run in progress. */
+  /**
+   * Starts a run. A full run during a run returns the run in progress. A run
+   * for named projects waits for the run in progress and then starts, so a
+   * project that Dave just added is never skipped.
+   */
   run(reason: string, opts: RunOptions = {}): Promise<IndexRunStats> {
-    if (this.current) return this.current;
+    if (this.current) {
+      if (!opts.projectIds) return this.current;
+      return this.current.catch(() => undefined).then(() => this.run(reason, opts));
+    }
     this.current = this.runOnce(reason, opts)
       .then((stats) => {
         this.lastStats = stats;
@@ -85,7 +109,7 @@ export class Indexer {
     return this.current;
   }
 
-  /** Schedules a run every indexer.intervalMinutes. */
+  /** Schedules a run over the added projects every indexer.intervalMinutes. It never lists the workspace. */
   start(): void {
     this.stop();
     const minutes = this.deps.settings.get('indexer.intervalMinutes');
@@ -106,18 +130,13 @@ export class Indexer {
     deps.bus.publish('index.started', { reason });
 
     const records = new RecordFolderIndex(deps.hostClaudeProjectsDir);
-    const discovered = await discoverProjects({
-      workspaceDir: deps.workspaceDir,
-      accRepoDir: deps.accRepoDir,
-      translator: deps.translator,
-      records,
-    });
-    const sync = deps.store.syncDiscovered(discovered, deps.settings.get('accounts.ownerMap'));
+    const wanted = opts.projectIds ? new Set(opts.projectIds) : null;
+    const projects = deps.store.list({ includeMissing: true }).filter((p) => !wanted || wanted.has(p.id));
 
     const stats: IndexRunStats = {
-      discovered: discovered.length,
-      added: sync.added,
-      removed: sync.removed,
+      checked: 0,
+      restored: 0,
+      missing: 0,
       described: 0,
       skippedUnchanged: 0,
       skippedLocked: 0,
@@ -125,14 +144,64 @@ export class Indexer {
       durationMs: 0,
     };
 
+    // Read each added folder again. A folder that is gone marks its project missing.
     const maxChars = deps.settings.get('indexer.maxChars');
     const recentConversations = deps.settings.get('indexer.recentConversations');
-    const work: { id: number; d: DiscoveredProject; text: string }[] = [];
-    for (const d of discovered) {
-      const id = sync.idsByRelPath.get(d.relPath)!;
+    const present: { id: number; facts: ProjectFacts; volumeText: string | null }[] = [];
+    const listed = new Set(deps.store.list().map((p) => p.id));
+    const gone = (id: number, wasMissing: boolean) => {
+      if (wasMissing) return;
+      deps.store.markMissing(id);
+      stats.missing++;
+      deps.bus.publish('project.updated', { projectId: id });
+    };
+    for (const p of projects) {
+      const wasMissing = !listed.has(p.id);
+      stats.checked++;
+      let facts: ProjectFacts;
+      let volumeText: string | null = null;
+      try {
+        if (p.storage === 'volume') {
+          // A volume project is read through a throwaway container (milestone M19).
+          if (!deps.volumes || !p.volumeName) continue;
+          const v = await deps.volumes.read(p.volumeName, p.id, maxChars);
+          if (!v) {
+            gone(p.id, wasMissing);
+            continue;
+          }
+          facts = volumeProjectFacts(p, v);
+          volumeText = volumeProjectText(p, v, maxChars);
+        } else {
+          if (!isDirectory(p.containerPath)) {
+            gone(p.id, wasMissing);
+            continue;
+          }
+          facts = inspectProjectFolder(p.containerPath, { translator: deps.translator, records, accRepoDir: deps.accRepoDir });
+        }
+      } catch (err) {
+        deps.store.saveIndexError(p.id, err instanceof Error ? err.message : String(err));
+        stats.failed++;
+        continue;
+      }
+      deps.store.refreshFacts(p.id, facts);
+      if (wasMissing) stats.restored++;
+      present.push({ id: p.id, facts, volumeText });
+    }
+
+    const work: { id: number; d: ProjectFacts; text: string }[] = [];
+    for (const { id, facts: d, volumeText } of present) {
       const project = deps.store.get(id)!;
       if (project.descriptionLocked) {
         stats.skippedLocked++;
+        continue;
+      }
+      if (volumeText !== null) {
+        // ACC can't see file times inside a volume, so it describes a volume project once, on demand, or after an error.
+        if (!opts.force && project.indexedAt !== null && !project.indexError) {
+          stats.skippedUnchanged++;
+          continue;
+        }
+        work.push({ id, d, text: volumeText });
         continue;
       }
       const collected = collectProjectText(

@@ -2,13 +2,14 @@
 // the form, then sees a preview of every file with its contents, every git
 // command, the remote with its commands, the single push, and the container
 // definition. The create button names what it will do. A GitHub remote needs
-// a second confirmation: Dave types the exact owner/name of the repo.
+// a second confirmation: Dave types the exact owner/name of the repo. A
+// Bitbucket remote (work only, milestone M19) needs the exact workspace/name.
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import type { CatalogItem, PermissionBundle } from '../../shared/catalog';
 import type { CreationForm, CreationPreview, CreationRemote, CreationResult, PlannedCommand, PlannedFile } from '../../shared/creation';
 import type { AccAddon, AccTemplate } from '../../shared/runtime';
 import { plural } from '../lib/format';
-import { addonAllowed, commandLine, createLabel, creationChoices, fitToAccount, githubConfirmed, remoteAllowed, templateAllowed } from '../lib/phase3-logic';
+import { addonAllowed, commandLine, createLabel, creationChoices, fitToAccount, githubConfirmed, remoteAllowed, repoToConfirm, templateAllowed } from '../lib/phase3-logic';
 import { catalogApi, creationApi, HttpError } from '../phase3-api';
 import { Link } from '../router';
 
@@ -30,6 +31,7 @@ const REMOTES: { value: CreationRemote; label: string; hint: string }[] = [
   { value: 'nas', label: 'NAS', hint: 'A bare repo on the Synology NAS over SSH.' },
   { value: 'github-personal', label: 'GitHub personal', hint: 'A private repo under the personal GitHub account.' },
   { value: 'github-work', label: 'GitHub work', hint: 'A private repo under the work GitHub account.' },
+  { value: 'bitbucket', label: 'Bitbucket (work only)', hint: 'A private repo in the Bitbucket workspace from Settings.' },
 ];
 
 const TEMPLATES: { value: AccTemplate | 'none'; label: string }[] = [
@@ -48,6 +50,7 @@ const WHERE_LABEL: Record<PlannedCommand['where'], string> = {
   'local-git': 'git in the project folder',
   'nas-ssh': 'over SSH on the NAS',
   github: 'the GitHub CLI',
+  bitbucket: 'the Bitbucket Cloud API',
   push: 'git push',
 };
 
@@ -150,7 +153,13 @@ function PreviewView({ preview }: { preview: CreationPreview }) {
         <dl className="facts">
           <div className="facts-row">
             <dt>Kind</dt>
-            <dd>{preview.remote.kind === 'github' ? `GitHub, as ${preview.remote.githubLogin}` : 'NAS over SSH'}</dd>
+            <dd>
+              {preview.remote.kind === 'github'
+                ? `GitHub, as ${preview.remote.githubLogin}`
+                : preview.remote.kind === 'bitbucket'
+                  ? `Bitbucket, the repo ${preview.remote.bitbucketRepo}`
+                  : 'NAS over SSH'}
+            </dd>
           </div>
           <div className="facts-row">
             <dt>Origin</dt>
@@ -310,7 +319,12 @@ export function NewProjectPage() {
     setBusy(true);
     setError(null);
     try {
-      const r = await creationApi.create(body(), preview.planKey, preview.remote.kind === 'github' ? confirmRepo.trim() : null);
+      const r = await creationApi.create(
+        body(),
+        preview.planKey,
+        preview.remote.kind === 'github' ? confirmRepo.trim() : null,
+        preview.remote.kind === 'bitbucket' ? confirmRepo.trim() : null,
+      );
       setResult(r.result);
       setStep('done');
       window.scrollTo(0, 0);
@@ -324,7 +338,7 @@ export function NewProjectPage() {
         // The plan changed since Dave saw it, or it has problems now. Show the new preview (CLAUDE.md rule 2).
         setPreview(fresh);
         setStale(true);
-        if (fresh.remote.githubRepo !== preview.remote.githubRepo) setConfirmRepo('');
+        if (repoToConfirm(fresh) !== repoToConfirm(preview)) setConfirmRepo('');
       }
       setError((err as Error).message);
     } finally {
@@ -457,7 +471,13 @@ export function NewProjectPage() {
                         <input type="radio" name={`${id}-remote`} checked={form.remote === r.value} disabled={!allowed} onChange={() => set({ remote: r.value })} />
                         <span className="option-text">
                           <span className="option-label">{r.label}</span>
-                          <span className="option-desc">{allowed ? r.hint : `A ${form.account} project can't use this account's GitHub.`}</span>
+                          <span className="option-desc">
+                            {allowed
+                              ? r.hint
+                              : r.value === 'bitbucket'
+                                ? 'Only work projects can use Bitbucket.'
+                                : `A ${form.account} project can't use this account's GitHub.`}
+                          </span>
                         </span>
                       </label>
                     </li>
@@ -465,7 +485,7 @@ export function NewProjectPage() {
                 })}
               </ul>
               <p className="hint" id={`${id}-remote-hint`}>
-                A project uses only its own account's GitHub login. ACC pushes once, to send the first commit, and never pushes on a schedule.
+                A project uses only its own account's GitHub login. Bitbucket is for work projects only. ACC pushes once, to send the first commit, and never pushes on a schedule.
               </p>
             </fieldset>
           </section>
@@ -639,6 +659,25 @@ export function NewProjectPage() {
                 <p className="hint" id={`${id}-repo-hint`}>
                   ACC creates a private repo under {preview.remote.githubLogin} with <code className="code-inline">gh repo create</code>. This needs its own
                   confirmation.
+                </p>
+              </div>
+            )}
+            {preview.remote.kind === 'bitbucket' && (
+              <div className="field github-confirm" data-testid="bitbucket-confirm">
+                <label htmlFor={`${id}-repo`}>
+                  Type <code className="code-inline">{preview.remote.bitbucketRepo}</code> to confirm the Bitbucket repo
+                </label>
+                <input
+                  id={`${id}-repo`}
+                  className="mono"
+                  value={confirmRepo}
+                  onChange={(e) => setConfirmRepo(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${id}-repo-hint`}
+                />
+                <p className="hint" id={`${id}-repo-hint`}>
+                  ACC creates a private repo in Bitbucket through its API, with the token from Settings. This needs its own confirmation.
                 </p>
               </div>
             )}

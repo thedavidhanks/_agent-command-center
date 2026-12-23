@@ -14,6 +14,7 @@
 //   5. No value of an environment variable, an MCP server's command, its
 //      arguments, its URL, or its headers leaves the server. The result holds
 //      names and counts only.
+import { isVolumeProject, volumeWhere } from '../volume-project.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -321,6 +322,8 @@ export function buildEffectiveSetup(input: {
   view: ProjectSettingsView;
   /** The project's files as ACC reads them, by relative path. Null means missing. */
   hostFiles: Record<string, string | null>;
+  /** False for a volume project, whose files ACC can't read from outside (milestone M19). */
+  compareFiles?: boolean;
 }): { setup: EffectiveSetup; differences: SetupDifference[] } {
   const { first, view } = input;
   const top = first.top;
@@ -415,7 +418,7 @@ export function buildEffectiveSetup(input: {
   const order: SetupItemKind[] = ['plugin', 'skill', 'agent', 'mcp'];
   finalRows.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.plugin ?? '').localeCompare(b.plugin ?? '') || a.name.localeCompare(b.name));
 
-  for (const f of COMPARED_FILES) {
+  for (const f of input.compareFiles === false ? [] : COMPARED_FILES) {
     const host = input.hostFiles[f.rel] ?? null;
     if (top.tooBig.has(f.label)) continue;
     const runtime = top.files.get(f.label);
@@ -514,9 +517,13 @@ export class EffectiveSetupService {
         pluginsRead,
         projectFolder: handle.projectFolder,
         view: this.deps.view(projectId),
-        hostFiles: this.hostFiles(project),
+        hostFiles: isVolumeProject(project) ? {} : this.hostFiles(project),
+        compareFiles: !isVolumeProject(project),
       });
-      return { ...base, running: true, container, setup, differences };
+      const message = isVolumeProject(project)
+        ? `This is what the runtime sees. ${volumeWhere(project)} ACC can't read its files from outside, so it compares nothing with them.`
+        : base.message;
+      return { ...base, running: true, container, setup, differences, message };
     } catch (err) {
       return { ...base, running: true, container, error: `ACC could not read the runtime ${handle.containerName}: ${(err as Error).message}` };
     }

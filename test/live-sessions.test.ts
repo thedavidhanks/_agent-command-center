@@ -23,6 +23,7 @@ import { StaticRuntimeProvider, type RuntimeHandle } from '../src/server/session
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 import { until } from './helpers/fake-sdk.js';
+import { addProjects } from './helpers/add-projects.js';
 
 const LIVE = process.env.ACC_DOCKER_TESTS === '1' && process.env.ACC_LIVE === '1';
 const MODEL = process.env.ACC_LIVE_MODEL ?? 'claude-sonnet-5-6';
@@ -97,7 +98,7 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
     });
     ctx.bus.subscribe((e) => events.push(e));
     app = await buildApp(ctx);
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['demo']);
     projectId = ctx.store.getByRelPath('demo')!.id;
     // A broad allow rule. The baseline must still deny gh pr merge.
     ctx.broker.addPermissionRule(projectId, 'allow', 'Bash(gh:*)', 'dave');

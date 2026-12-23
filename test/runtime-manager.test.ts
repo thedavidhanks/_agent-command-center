@@ -9,6 +9,7 @@ import type { RuntimeStatus } from '../src/shared/runtime.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { HOST_ROOT, buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 const MINUTE = 60_000;
 
@@ -44,7 +45,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
     });
     events = [];
     ctx.bus.subscribe((e) => events.push(e));
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
   });
   afterEach(() => {
     ctx.close();

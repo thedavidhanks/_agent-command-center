@@ -32,7 +32,8 @@ describe('migration 010', () => {
       "INSERT INTO project_agents (project_id, kind, name, description, prompt, source, finding_id, created_at, updated_at) VALUES (1, 'agent', 'n', 'd', 'p', 'finding', 2, ?, ?)",
     ).run(now, now);
 
-    expect(migrate(db)).toEqual([10]);
+    // Later migrations, such as 011, apply in the same call.
+    expect(migrate(db)[0]).toBe(10);
 
     expect(db.prepare('SELECT id, answered_by, dedupe_key FROM findings ORDER BY id').all()).toEqual([
       { id: 1, answered_by: null, dedupe_key: null },

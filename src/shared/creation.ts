@@ -2,8 +2,8 @@
 // browser share (spec sections 6.11 and 6.12, items 4 and 5).
 import type { AccAddon, AccTemplate } from './runtime.js';
 
-/** The remote choices in spec section 6.11, item 1. */
-export type CreationRemote = 'nas' | 'github-personal' | 'github-work';
+/** The remote choices in spec section 6.11, item 1. Milestone M19 added Bitbucket, which only work projects may use. */
+export type CreationRemote = 'nas' | 'github-personal' | 'github-work' | 'bitbucket';
 
 /** The creation form (spec section 6.11, item 1). */
 export interface CreationForm {
@@ -32,8 +32,8 @@ export interface PlannedFile {
 }
 
 export interface PlannedCommand {
-  /** Where the command runs: ACC's own git, the NAS over SSH, GitHub through gh, or a push. */
-  where: 'local-git' | 'nas-ssh' | 'github' | 'push';
+  /** Where the command runs: ACC's own git, the NAS over SSH, GitHub through gh, Bitbucket's REST API, or a push. */
+  where: 'local-git' | 'nas-ssh' | 'github' | 'bitbucket' | 'push';
   /** The command as a list of words. A NAS command is one shell string in argv[0]. */
   argv: string[];
   /** One plain-English sentence. */
@@ -41,12 +41,14 @@ export interface PlannedCommand {
 }
 
 export interface CreationRemotePlan {
-  kind: 'nas' | 'github';
+  kind: 'nas' | 'github' | 'bitbucket';
   /** The origin URL. */
   url: string;
   /** For GitHub: "owner/name". Dave must send this exact value as confirmGitHubRepo (spec 6.11, item 5). */
   githubRepo: string | null;
   githubLogin: string | null;
+  /** For Bitbucket: "workspace/name". Dave must send this exact value as confirmBitbucketRepo (milestone M19). */
+  bitbucketRepo?: string | null;
   /** For the NAS: the bare repo path on the NAS. */
   nasPath: string | null;
   commands: PlannedCommand[];
@@ -177,6 +179,8 @@ export interface ProviderSetting {
 export interface ProjectSettingsView {
   projectId: number;
   folder: string;
+  /** Set for a project in an ACC volume, whose files ACC can't read from outside yet (milestone M19). */
+  filesUnavailable?: string | null;
   files: {
     settings: SettingsFileView;
     /** Shown read-only. ACC never changes it. */
@@ -199,7 +203,7 @@ export interface ProjectSettingsView {
   permissionRules: ProjectPermissionRule[];
   productionTargets: ProductionTarget[];
   /** The creation record for a project that ACC created. */
-  creation: { remoteKind: 'nas' | 'github'; remoteUrl: string | null; status: string; createdAt: string } | null;
+  creation: { remoteKind: 'nas' | 'github' | 'bitbucket'; remoteUrl: string | null; status: string; createdAt: string } | null;
 }
 
 /** A change to a project's files. Every field is optional. */

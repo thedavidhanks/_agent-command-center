@@ -9,6 +9,7 @@ import type { ServerEvent } from '../src/shared/events.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -33,7 +34,7 @@ describe('runtime adapters for M4 and M5', () => {
     });
     events = [];
     ctx.bus.subscribe((e) => events.push(e));
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
   });
   afterEach(() => {
     ctx.close();
@@ -146,7 +147,7 @@ describe('the default context in tests', () => {
     buildStandardWorkspace(f);
     const ctx = createContext(f.config, { describer: new FakeDescriber() });
     try {
-      await ctx.indexer.run('test');
+      await addProjects(ctx, STANDARD_PROJECTS);
       await expect(ctx.runtime.ensureRunning(ctx.store.getByRelPath('claude-convos')!.id)).rejects.toThrow(/disabled in tests/);
     } finally {
       ctx.close();

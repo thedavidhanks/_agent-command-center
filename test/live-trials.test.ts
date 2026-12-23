@@ -34,6 +34,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture } from './helpers/git-fixture.js';
 import { messages } from './helpers/review-fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 const LIVE = process.env.ACC_DOCKER_TESTS === '1' && process.env.ACC_LIVE === '1';
 const IMAGE = 'mcr.microsoft.com/devcontainers/base:bookworm';
@@ -99,7 +100,7 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
       extraLabels: { 'acc.test': 'true', 'acc.test.owner': OWNER },
       log: (m, extra) => log.push(`${m} ${JSON.stringify(extra ?? {}).slice(0, 500)}`),
     });
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['demo']);
   }, 180_000);
 
   afterAll(async () => {

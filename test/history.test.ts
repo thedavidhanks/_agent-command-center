@@ -21,6 +21,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { fakeSdk, msg, until, type FakeSdk } from './helpers/fake-sdk.js';
 import { appendTurns, localShell, recordLines, setMtime, writeRecord } from './helpers/history-fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 const HOST_ID = 'a1a1a1a1-1111-4111-8111-111111111111';
 const HOST_OLD_ID = 'a2a2a2a2-2222-4222-8222-222222222222';
@@ -168,7 +169,7 @@ describe('history service', () => {
     });
     app = await buildApp(ctx);
     ctx.bus.subscribe((e) => events.push(e));
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['demo', 'demo/sub']);
     demoId = ctx.store.getByRelPath('demo')!.id;
   });
 

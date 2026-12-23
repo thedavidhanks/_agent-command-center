@@ -46,7 +46,8 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
 5. `npm test` runs the Vitest suite once.
 6. `npm run typecheck` checks the server, the tests, and the front end with `tsc`.
 7. `ACC_LIVE=1 npx vitest run test/live-index.test.ts` runs the live indexing test.
-   This test calls Claude Haiku on Vertex once for each discovered project.
+   This test calls Claude Haiku on Vertex once for each project that it adds.
+   It adds the folders in `ACC_LIVE_PROJECTS`, a comma-separated list of workspace-relative paths, or a small default list.
    It reads the real workspace and writes only to a temp database.
 8. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-history.test.ts` runs the live history test.
    It starts a throwaway container with the labels `acc.test=true` and `acc.test.owner=m11-history`.
@@ -111,7 +112,8 @@ Each test builds its own temp folder under the system temp folder.
    4. `config.ts` reads the environment.
    5. `paths.ts` translates paths between the container and the host (spec sections 6.5 and 7.4).
    6. `claude-records.ts` reads the host's conversation records (spec section 6.2, item 4).
-   7. `discovery.ts` walks the workspace (spec section 6.2).
+   7. `project-folder.ts` reads the facts of one added folder and resolves a typed path inside the workspace (milestone M19).
+      ACC never walks the workspace. `add-project/` adds a project by its folder or clones one into its own volume.
    8. `indexing/` collects project text, calls Haiku, and runs the indexer (spec section 6.3).
    9. `projects-store.ts` reads and writes projects and the FTS5 index.
    10. `settings.ts` holds settings with defaults, including the model IDs.
@@ -569,7 +571,7 @@ The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `mo
 ## API
 
 1. `GET /api/health` returns the instance and version.
-2. `GET /api/projects` lists projects that discovery still finds.
+2. `GET /api/projects` lists the projects that Dave added and has not removed.
 3. `GET /api/projects/:id` returns one project.
 4. `PATCH /api/projects/:id` edits `description`, `keywords`, `descriptionLocked`, or `account`.
    An edit to the description or keywords locks them against the indexer (spec section 6.3, item 5).
@@ -577,7 +579,8 @@ The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `mo
    Every word must match first. If nothing matches every word, any word may match.
    Each word also matches as a prefix.
 6. `GET /api/index` returns the indexer's status.
-7. `POST /api/index` starts an index run. Add `?force=1` to describe every unlocked project again.
+7. Milestone M19 removed `POST /api/index`. The indexer refreshes only the added projects, at startup and every 10 minutes.
+   The section "Projects are added, never scanned (milestone M19)" lists the routes that add and remove projects.
 8. `GET /ws` is a WebSocket. It sends every event from the event bus as JSON.
 
 ## Runtime manager (milestone M2)
@@ -1005,7 +1008,7 @@ It checks these things.
 4. git is 2.48 or later. Node 22, gh, gcloud, the devcontainer CLI, buildx, and compose run.
 5. `TZ` reaches the container.
 6. All four Claude binaries match the manifest, and the native binary runs.
-7. The app discovers the fixture project through the workspace bind mount.
+7. The app adds the fixture project by its folder through the preview and confirm routes, which proves that the workspace bind mount works.
 8. The host's `CLAUDE.md` is mounted read-only.
 9. A saved setting survives a container restart and a new container.
 10. The server refuses to start when its port is published on `127.0.0.2`, and it refuses `0.0.0.0` without the flag.
@@ -1938,7 +1941,8 @@ The server changes are small. Most of the work is in the pages.
    2. The preview lists what the switch does in numbered sentences, the container's mounts, and the names of its environment variables. No value of a variable leaves the server.
 5. The switch button calls the existing `PUT /api/projects/:id/runtime/choice`. The choice lives in ACC's database, so it needs no plan key.
 6. The pending choice panel now also names each failed item in full sentences.
-7. One server rule was wrong. A project that lost its dev container again kept `container_choice_pending` set forever. Discovery now clears the flag when the project has no dev container or ACC created it.
+7. One server rule was wrong. A project that lost its dev container again kept `container_choice_pending` set forever. The project refresh now clears the flag when the project has no dev container or ACC created it.
+   Since milestone M19 that refresh runs for added projects only.
 
 ### The runtime choice on project settings (spec section 6.4, "both kinds", item 5)
 
@@ -2139,3 +2143,112 @@ Each entry becomes one `--plugin-dir` flag of the Claude process, which runs ins
 6. `test/e2e/server.mjs` gives the volume service a fake Docker CLI with in-memory volumes and a fake token reader.
    `POST /__e2e/gh-volumes` sets what the volumes hold and whether the image exists.
    The launcher sets invented logins in `accounts.identities`.
+
+## Projects are added, never scanned (milestone M19)
+
+Dave decided on 2026-12-23 that ACC never scans `~/workspace` for projects.
+He adds each project himself, either by its folder or by its git origin.
+He also decided that a cloned project lives in its own Docker volume, which ACC manages.
+No project's container mounts `~/workspace` or another project's volume.
+
+### What changed on the server
+
+1. ACC never walks the workspace. It does not walk it at startup, on a timer, or on a route.
+2. `discovery.ts` became `project-folder.ts`. It reads the facts of one folder and resolves a typed path.
+3. `ProjectsStore.syncDiscovered` is gone. `addProject`, `addVolumeProject`, `markRemoved`, and `markMissing` replace it.
+4. The indexer still runs at startup and every 10 minutes. It re-reads only the added projects and describes the ones that changed.
+5. `POST /api/index` is gone. `GET /api/index` still reports the indexer's status.
+6. Migration `011_added_projects.sql` adds `projects.storage`, `projects.volume_name`, and `projects.removed_at`.
+   It also lets `project_creations.remote_kind` hold `bitbucket`.
+7. Existing project rows stay as they are. ACC treats them as added projects.
+8. The host conversation listing (spec section 6.15) never depended on discovery. It works per project from `hostPath` and the runtime folders.
+
+### Add a project by folder
+
+1. `POST /api/projects/add/folder/preview` takes `{ path, account }` and returns `{ preview }`.
+2. `POST /api/projects/add/folder` takes the same body plus `planKey` and answers 201 with `{ result }`.
+   A stale plan key gets 409 with the new preview.
+3. The path may be a host path under `HOST_WORKSPACE_DIR`, a path under `/workspace`, or a path relative to the workspace.
+   `PathTranslator` maps it to the container path.
+4. ACC refuses any `..` segment, a symlink that leads out of the workspace, the workspace root, a `.git` folder, and `.claude/worktrees`.
+5. The preview shows the name, the slug, git and its remote, the dev container, the runtime, and the account.
+6. The preview suggests an account from the remote's owner. A GitHub owner of the other account is a problem. A Bitbucket remote on a project that is not work is a problem.
+7. Adding writes nothing into the folder. It only creates ACC's database record.
+8. `GET /api/projects/add/status` tells the page whether the workspace mount exists. The Folder tab says so when it does not.
+
+### Add a project by git origin
+
+1. `POST /api/projects/add/clone/preview` takes `{ url, account, slug? }` and returns `{ preview }`.
+2. `POST /api/projects/add/clone` takes the same body plus `planKey`. It answers 201 when the clone worked and 502 with `{ result }` when it failed.
+3. ACC accepts only https URLs, `ssh://` URLs, and `user@host:path` URLs.
+   It refuses a leading `-`, `ext::` and every other transport, passwords in the URL, and path parts that start with `-` or `.`.
+4. The clone never lands in `~/workspace`. ACC creates the volume `acc-project-<slug>`, or `acc-dev-project-<slug>` for the development instance.
+   The volume carries the labels `acc.kind=project-volume`, `acc.instance`, and `acc.project-id`.
+5. A throwaway container (label `acc.kind=project-clone`) mounts only that volume at `/project` and runs `git clone --no-recurse-submodules -- <url> /project`.
+   The script sets `GIT_ALLOW_PROTOCOL=https:ssh` and `core.hooksPath=/dev/null`.
+6. The clone uses only the chosen account's credentials, and they always reach the container on stdin.
+   1. A GitHub https URL uses the token of the account's login. ACC fetches the token for this one call.
+   2. A Bitbucket https URL uses the Bitbucket token from Settings.
+   3. An ssh URL to the NAS uses ACC's NAS SSH key.
+   4. Any other https host gets no credentials, so the clone works only for a public repo.
+7. A second throwaway container (label `acc.kind=project-read`) has no network and mounts the volume read-only.
+   It reports whether the repo has Claude files, a git remote, and a dev container.
+8. The project's runtime is always an ACC container that mounts only its own volume at `/workspaces/<slug>`.
+   A repo with its own `.devcontainer` still runs in an ACC container. ACC records the dev container as present but not used.
+9. The pages say "Stored in ACC volume acc-project-<slug>" instead of a folder path.
+   The project page tells Dave how to open the files in VS Code by attaching to the project's running container.
+
+### What a volume project can't do yet
+
+1. Tasks work in the project folder inside the container. ACC creates no branch and no worktree for them.
+2. The branch, worktree, and file views answer 409 with a sentence that says where the files are stored.
+3. Project settings can't change the project's files. The page shows a notice instead of the file sections.
+4. The effective setup skips the comparison with the repo's files.
+5. Trials exclude volume projects. Usage records don't capture commits for them.
+6. No host conversation can belong to a volume project, because it has no host folder.
+
+### Remove a project
+
+1. `POST /api/projects/:id/remove/preview` takes `{ deleteVolume }` and returns `{ preview }`.
+2. `POST /api/projects/:id/remove` takes `{ deleteVolume, planKey, confirmVolume }`.
+3. Removal refuses while a conversation is active in the project.
+4. A workspace project keeps its folder. ACC only sets `removed_at`, so adding the folder again brings back its tasks and history.
+5. A volume project keeps its volume unless Dave ticks the box and types the volume's exact name in `confirmVolume`.
+   The preview says that every file in the volume is lost unless it was pushed.
+6. ACC deletes a volume only when its labels name this instance and this project.
+
+### Bitbucket
+
+1. Bitbucket is a work host only. The New project form offers it only to work projects, and the server refuses it for any other account.
+2. `GET`, `PUT`, and `DELETE /api/settings/bitbucket` read, save, and remove the settings. `POST /api/settings/bitbucket/test` checks the token.
+3. ACC keeps the token, the Atlassian email, the workspace, and the optional project key in `<dataDir>/bitbucket.json` with mode 600.
+   The token is never stored in SQLite, and no route returns it.
+4. The REST client signs in with Basic auth from the email and the API token.
+   Git over https uses the user name `x-bitbucket-api-token-auth` and the token, through an environment credential helper.
+5. A new Bitbucket project needs the exact `workspace/repo` typed in `confirmBitbucketRepo`. ACC then creates a private repo and pushes once.
+6. Under Vitest the Bitbucket client refuses every call unless a test injects `bitbucketFetch`.
+   A real call needs `ACC_BITBUCKET_LIVE=1`, and no test in this repo sets it.
+
+### Pages
+
+1. Home has "Add project" and "New project" actions. The empty state points to both. The "Re-index" button is gone.
+2. Home groups volume projects under "ACC volumes" and labels each row by the project's name.
+3. `/projects/add` has two tabs, "Folder" and "Git origin". The arrow keys, Home, and End move between them.
+   Each tab shows a preview first and a confirm button that names the change.
+4. The project page has a "Remove project" panel with its own preview.
+5. Settings has a Bitbucket section. The token field clears after every save.
+
+### Tests
+
+1. `test/add-project.test.ts`, `test/clone-url.test.ts`, `test/project-volumes.test.ts`, `test/bitbucket.test.ts`, and `test/migration-011.test.ts` cover the server.
+2. `test/project-folder.test.ts` covers the folder facts and path resolution, including `..` and symlink escapes.
+3. `test/helpers/add-projects.ts` adds fixture folders the way Dave does. Every test that needed discovery now names its projects.
+4. `test/helpers/fake-volume-docker.mjs` is a fake Docker CLI. Each volume is a temp folder. The clone runs a real `git clone` from a local bare repo, and the read runs ACC's real read script.
+   It records every call with its stdin, so a test can prove that a token reached stdin and no argument.
+5. `test/e2e/m19.spec.ts` runs in the "core" project.
+   It covers both Add project tabs, a stale plan, a refused path and refused URLs, removal with a typed volume name, the Bitbucket settings, and a Bitbucket creation.
+   It runs axe in light and dark mode, checks the tabs from the keyboard, and checks the page at 390px.
+   It saves screenshots to `/tmp/acc-screens`.
+6. `test/e2e/server.mjs` adds the fixture projects itself and leaves `garden-planner` unadded for the Folder tab.
+   It gives the project volumes the fake Docker CLI over a bare repo under `ACC_E2E_ROOT` and gives Bitbucket a recording fake.
+   `GET /__e2e/project-volumes` reports the fake volumes and the calls, with stdin reduced to flags.

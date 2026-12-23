@@ -12,6 +12,7 @@ import type { RepoState } from '../src/server/sessions/repo-state.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { fakeSdk, msg, until, type FakeQuery, type FakeSdk } from './helpers/fake-sdk.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 const HANDLE: RuntimeHandle = { container: 'acc-test-alpha', remoteUser: 'vscode', workdir: '/workspaces/alpha', arch: 'x64', libc: 'glibc' };
 const TOKEN = 'gho_FAKE_TOKEN_never_store_me';
@@ -54,7 +55,7 @@ describe('session manager', () => {
     repo = { currentBranch: 'issue-1', upstream: 'origin/issue-1', defaultBranch: 'main', salesforceDefaultTarget: null };
     runtime = new StaticRuntimeProvider(HANDLE);
     await open();
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
     alphaId = ctx.store.getByRelPath('alpha')!.id;
   });
 

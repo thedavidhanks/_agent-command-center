@@ -21,6 +21,7 @@ import {
   joinAnd,
   parseRules,
   remoteAllowed,
+  repoToConfirm,
   rulesText,
   shellWord,
   templateAllowed,
@@ -121,6 +122,14 @@ describe('the creation form account rules', () => {
     expect(notes[0]).toMatch(/^The remote changed to GitHub personal/);
   });
 
+  it('keeps Bitbucket for work projects and moves a personal Bitbucket remote to GitHub personal (M19)', () => {
+    expect(remoteAllowed('work', 'bitbucket')).toBe(true);
+    expect(remoteAllowed('personal', 'bitbucket')).toBe(false);
+    const personal = fitToAccount({ ...base, remote: 'bitbucket', account: 'personal', template: 'none', addons: [] });
+    expect(personal.form.remote).toBe('github-personal');
+    expect(personal.notes).toEqual(['The remote changed to GitHub personal, because only work projects can use Bitbucket.']);
+  });
+
   it('changes nothing when the form already fits', () => {
     expect(fitToAccount(base)).toEqual({ form: base, notes: [] });
     const nas = fitToAccount({ ...base, account: 'personal', remote: 'nas', template: 'node', addons: [] });
@@ -163,6 +172,15 @@ describe('labels that name the change', () => {
     expect(githubConfirmed(gh, 'thedavidhanks/Notes')).toBe(false);
     expect(githubConfirmed(gh, ' thedavidhanks/notes ')).toBe(true);
     expect(githubConfirmed(preview({}), '')).toBe(true);
+  });
+
+  it('names the Bitbucket repo on the create button and needs its exact workspace/name (M19)', () => {
+    const bb = preview({ kind: 'bitbucket', bitbucketRepo: 'example-team/notes', url: 'https://bitbucket.org/example-team/notes.git', nasPath: null });
+    expect(createLabel(bb)).toBe('Create projects/notes: write 2 files, commit, create the private Bitbucket repo example-team/notes, and push once');
+    expect(repoToConfirm(bb)).toBe('example-team/notes');
+    expect(repoToConfirm(preview({}))).toBeNull();
+    expect(githubConfirmed(bb, 'example-team/Notes')).toBe(false);
+    expect(githubConfirmed(bb, 'example-team/notes')).toBe(true);
   });
 
   it('names the files on the apply button', () => {
