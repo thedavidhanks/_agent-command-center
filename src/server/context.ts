@@ -18,6 +18,9 @@ import { RuntimeMonitorAdapter, RuntimeTaskAdapter, connectRuntimeEvents } from 
 import { disabledDockerRunner } from './runtime/command.js';
 import { Settings } from './settings.js';
 import path from 'node:path';
+import { PromptBroker } from './prompts/broker.js';
+import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
+import { adaptRuntimeManager } from './sessions/runtime-port.js';
 import { ExecGitRunner, type GitRunner } from './git/exec.js';
 import { GitService } from './git/service.js';
 import { GhIssueSource, type CommandExecutor } from './tasks/issues.js';
@@ -51,8 +54,12 @@ export interface AppContext {
   translator: PathTranslator;
   indexer: Indexer;
   runtime: RuntimeManager;
-  /** The runtime manager as the auth monitor sees it. M3 can call auth.monitor.beforeFirstConversation(await runtimeMonitor.forProject(id)). */
+  /** The runtime manager as the auth monitor sees it. */
   runtimeMonitor: RuntimeMonitorAdapter;
+  /** Open permission prompts and rules (milestone M3). */
+  broker: PromptBroker;
+  /** Agent conversations (milestone M3). */
+  sessions: SessionManager;
   git: GitService;
   tasks: TaskService;
   /** The "needs you" list (milestone M4). */
@@ -70,7 +77,8 @@ export interface AppContext {
   creation: CreationService;
   /** The project settings page (milestone M9). */
   projectSettings: ProjectSettingsService;
-  close(): void;
+  /** Ends live sessions, then closes the database. */
+  close(): Promise<void>;
 }
 
 export interface ContextOptions {
@@ -81,6 +89,11 @@ export interface ContextOptions {
   dockerRunner?: CommandRunner;
   /** Overrides runtime manager options, for tests (milestone M2). */
   runtime?: Partial<RuntimeManagerOptions>;
+  /**
+   * Replaces parts of the session manager, for tests (milestone M3). Its
+   * `runtime` replaces M2's runtime manager as the sessions' provider.
+   */
+  sessions?: Partial<Omit<SessionManagerOptions, 'db' | 'bus' | 'settings' | 'broker'>>;
   /** Replaces the git runner, for tests that need an isolated git config. */
   gitRunner?: GitRunner;
   /** Reports each runtime's git version. M2's runtime manager provides it (spec 6.13, item 8b). */
@@ -242,6 +255,25 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     startOnTaskCreated: dockerEnabled,
     log: opts.log,
   });
+  const broker = new PromptBroker(db, bus);
+  const sessions = new SessionManager({
+    db,
+    bus,
+    settings,
+    broker,
+    // M2's runtime manager starts each project's container (spec 6.4).
+    runtime: adaptRuntimeManager(runtime),
+    claudeBinariesDir: config.claudeBinDir,
+    tasks,
+    // The auth monitor checks a runtime once before its first conversation (spec 6.8, item 2).
+    beforeConversation: async (projectId) => {
+      const rt = await runtimeMonitor.forProject(projectId);
+      if (rt) await auth.monitor.beforeFirstConversation(rt);
+    },
+    log: opts.log,
+    ...opts.sessions,
+  });
+  sessions.init();
 
   return {
     config,
@@ -253,6 +285,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     indexer,
     runtime,
     runtimeMonitor,
+    broker,
+    sessions,
     git,
     tasks,
     alerts,
@@ -263,12 +297,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     creation,
     projectSettings,
-    close() {
+    async close() {
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();
       auth.stop();
       disconnectAlerts();
+      await sessions.shutdown();
       db.close();
     },
   };

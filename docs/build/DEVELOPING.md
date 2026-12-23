@@ -48,6 +48,13 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
 7. `ACC_LIVE=1 npx vitest run test/live-index.test.ts` runs the live indexing test.
    This test calls Claude Haiku on Vertex once for each discovered project.
    It reads the real workspace and writes only to a temp database.
+8. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-sessions.test.ts` runs the live session test.
+   It starts a throwaway container from `mcr.microsoft.com/devcontainers/base:bookworm`.
+   The container carries the label `acc.test=true`, and the test removes it at the end.
+   The container mounts the `gcloud-config` volume read-only and nothing else of Dave's.
+   The test runs one real conversation on `claude-sonnet-5-6` with at most six turns per message.
+   Set `ACC_LIVE_MODEL` to try another model.
+   The first run copies the Claude binary into the container, which takes about 20 seconds.
 
 The first start can take several seconds.
 The workspace sits on a bind mount from the host, so loading `node_modules` is slow.
@@ -95,12 +102,14 @@ Each test builds its own temp folder under the system temp folder.
    13. `git/` runs git against the mounted project folders (spec section 6.13).
    14. `tasks/` holds the task service, the task store, branch name proposals,
        the GitHub issue source, and the runtime git probe (spec section 6.13).
-   13. `alerts/` holds the alert service, its event wiring, its routes, and the injectable clock (spec sections 6.8 and 6.9).
-   14. `auth/` holds the sign-in settings, the auth monitor, the scheduled reminders, and their routes (spec section 6.8).
-   15. `catalog/` holds the catalog scanner, the catalog store, permission bundles, and rule validation (spec section 6.12).
-   16. `creation/` holds project creation, the NAS key and settings, and the SSH, GitHub, and push executors (spec section 6.11).
-   17. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
-   18. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
+   15. `alerts/` holds the alert service, its event wiring, its routes, and the injectable clock (spec sections 6.8 and 6.9).
+   16. `auth/` holds the sign-in settings, the auth monitor, the scheduled reminders, and their routes (spec section 6.8).
+   17. `sessions/` runs conversations (spec section 6.6). Its parts are listed below.
+   18. `prompts/` holds the prompt broker and the baseline deny check (spec section 6.7).
+   19. `catalog/` holds the catalog scanner, the catalog store, permission bundles, and rule validation (spec section 6.12).
+   20. `creation/` holds project creation, the NAS key and settings, and the SSH, GitHub, and push executors (spec section 6.11).
+   21. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
+   22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
@@ -114,6 +123,183 @@ Each test builds its own temp folder under the system temp folder.
 5. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
    `test/helpers/git-fixture.ts` builds git repos in the temp folder with a private git config.
 
+## Sessions and prompts
+
+Milestone M3 added these modules.
+
+1. `sessions/manager.ts` holds the session manager.
+   1. Each conversation is one SDK `query()` in streaming-input mode.
+   2. Dave's messages go into an async queue (`message-queue.ts`), so he can add to a reply in progress.
+   3. A conversation without a live Claude process starts one on the next message.
+      The process resumes the stored SDK session ID when there is one.
+   4. An idle process ends after `sessions.idleCloseMinutes` minutes. The default is 30.
+   5. At startup, conversations in the running or waiting state become interrupted.
+      Open ACC prompts from the earlier run become cancelled.
+2. `sessions/runtime-port.ts` defines `RuntimeHandle` and `RuntimeProvider`.
+   1. `createContext` wraps M2's runtime manager (`ctx.runtime`) with `adaptRuntimeManager()` and gives it to the session manager as the default provider.
+   2. `adaptRuntimeHandle()` converts M2's handle. The container is `containerName`, and the session folder is `projectFolder`.
+   3. The session manager calls `conversationActive` and `conversationIdle`, so M2's idle timer waits for working conversations.
+      Each message also calls M2's `touch()`.
+   4. After the runtime starts and before Claude starts, the session manager awaits the auth monitor's first-conversation checks (spec section 6.8, item 2).
+      The context runs `ctx.auth.monitor.beforeFirstConversation(await ctx.runtimeMonitor.forProject(projectId))` through the `beforeConversation` option.
+      A failed check raises its alert through the monitor. A check that throws is logged, and the conversation still starts.
+   5. Tests replace the provider with `createContext(config, { sessions: { runtime } })`.
+      The top-level `runtime` option belongs to M2 and overrides the runtime manager's own options.
+3. `sessions/spawn.ts` runs Claude through `docker exec -i -u <user> -w <dir>`.
+   1. Only the variables that ACC set, plus four that the SDK adds, cross into the container.
+   2. Each variable goes as `-e NAME` without a value. Docker reads the value from its own environment.
+   3. The process writes its PID to `/tmp/acc/pids/<id>`. A forced stop kills that PID inside the container.
+4. `sessions/binary.ts` copies the Claude binary to `/tmp/acc/claude-<version>` with `docker cp`.
+   1. It copies only when the file is missing.
+   2. It checks the copy against the SDK's `manifest.json` checksum when the container has `sha256sum`.
+   3. It looks for the binary in M8's `config.claudeBinDir` first and then in the SDK's platform package.
+      `config.claudeBinDir` comes from `ACC_CLAUDE_BIN_DIR`, which the daily image sets to `/opt/acc/claude-bin`.
+5. `sessions/environment.ts` builds the Claude process's environment from scratch.
+6. `sessions/helpers.ts` counts active helpers and collects their usage.
+7. `sessions/repo-state.ts` reads the branch, the upstream, and the default branch inside the container.
+8. `prompts/broker.ts` answers `canUseTool`.
+   1. "Allow always" stores a row in `project_permission_rules` and returns a rule with `destination: 'session'`.
+   2. Every new session loads the stored rules as allow or deny rules.
+9. `prompts/baseline.ts` decides whether a shell command breaks the baseline deny list.
+   The session's `PreToolUse` hook calls it for every tool call that has a `command`.
+
+### Docker exec through the socat proxy
+
+ACC's dev container reaches Docker through a socat proxy.
+The proxy closes a stream 0.5 seconds after the docker client closes its stdin.
+A `docker exec` without `-i` therefore returns early with exit code 0 and no output.
+The command keeps running in the container.
+
+1. `sessions/docker.ts` runs every exec with `-i` and keeps stdin open until the command ends.
+2. The Claude process keeps its stdin open for its whole life, because the SDK holds it.
+3. Closing a session first interrupts a reply in progress, so no output is lost.
+4. Short scripts that use `docker exec` without `-i` work only when the command ends within 0.5 seconds.
+
+### Settings that sessions read
+
+1. `models.opus`, `models.sonnet`, and `models.haiku` hold the Vertex model IDs.
+2. `sessions.defaultProvider` holds the default provider's variables and model.
+3. `sessions.subagentModel` sets `CLAUDE_CODE_SUBAGENT_MODEL`. The alias `sonnet` maps to `models.sonnet`.
+4. `sessions.modelGuidance` replaces ACC's default helper-model guidance when it is not empty.
+5. `accounts.identities` holds the GitHub login, commit name, and commit email for each account.
+
+### Conversation and prompt API
+
+1. `GET /api/conversations` lists conversations. It accepts `projectId`, `taskId`, `state`, and `limit`.
+2. `POST /api/projects/:id/conversations` creates a conversation.
+   The body may hold `taskId`, `title`, `model`, and a first `message`.
+3. `GET /api/conversations/:id` returns one conversation and its helper usage records.
+4. `GET /api/conversations/:id/messages?after=<seq>` returns stored messages in order.
+5. `POST /api/conversations/:id/messages` sends Dave's message. The body is `{ "text": "..." }`.
+6. `POST /api/conversations/:id/stop` interrupts the reply in progress.
+7. `POST /api/conversations/:id/resume` resumes an interrupted or ended conversation.
+   The body may hold `text`. Without it, ACC asks the agent to continue.
+8. `POST /api/conversations/:id/close` ends the conversation's Claude process.
+9. `GET /api/prompts` lists open prompts. Add `status=all` or another status to see others.
+10. `POST /api/prompts/:id/answer` answers a prompt. The body takes one of these forms:
+    1. `{ "decision": "allow_once" }`.
+    2. `{ "decision": "allow_always", "rule": "Bash(npm test:*)" }`. The rule is optional.
+    3. `{ "decision": "deny", "message": "reason" }`. The reason is required.
+    4. `{ "decision": "answer", "answers": { "<question text>": "Label" } }`.
+       A multi-select answer may be a list of labels.
+11. `GET /api/projects/:id/permission-rules` lists the project's stored permission rules.
+
+### Session events
+
+1. Sessions publish main's events from `src/shared/events.ts`, which the alerts module consumes.
+   1. `prompt.created` carries the prompt ID, the conversation, the project, the kind, `helpersActive`, and a one-line `summary`.
+   2. `prompt.updated` reports a change of `helpersActive` on an open prompt.
+   3. `prompt.answered` carries the outcome: allowed, denied, answered, or cancelled.
+   4. `conversation.state` carries the state, the error text for error and needs sign-in, `errorCode` for sign-in errors, `runtimeId`, and `activeHelpers`.
+      The `runtimeId` is the runtime's container name.
+   5. `conversation.helpers` reports a change of the active helper count.
+   6. `task.done` reports a finished task. The next section explains when it fires.
+2. Sessions also publish events that only the browser needs.
+   `src/shared/sessions.ts` defines `conversation.created`, `conversation.message`, `conversation.usage`, `conversation.baseline_blocked`, and `usage.helper`.
+3. ACC does not store `stream_event` messages.
+   ACC does not turn on partial messages, so Claude Code sends none.
+   If one arrives, the session manager skips it, because it repeats text that the full assistant message also holds.
+
+### When a task counts as finished
+
+Spec section 5, item 10.5, lists "a finished task" as an alert.
+ACC publishes `task.done` when the agent ends its work in a task.
+
+1. A reply in one of the task's conversations ended without an error.
+2. Dave did not stop the reply.
+3. No helper of that conversation still works.
+4. No conversation of the task runs or waits on a prompt.
+5. The task is not already done.
+
+The task's status then becomes "waiting on Dave".
+Dave's next message in the task makes it active again.
+Marking the task done by hand does not publish `task.done`, because Dave already knows.
+The alert repeats after each finished reply, but the alerts module keeps one open alert per task.
+
+### How the baseline check works
+
+`checkBaseline()` in `src/server/prompts/baseline.ts` runs in two layers.
+
+1. Raw text checks run on the whole command string. They also run on the string without quotes and backslashes, and on the string with `%XX` escapes decoded.
+   1. Any text with the words `gh`, `pr`, and `merge` in that order is denied.
+   2. Any text with a GitHub merge path is denied. The paths are `/pulls/<n>/merge`, `/merges`, and `/merge-upstream`.
+      The GraphQL mutations `mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch`, and `createCommitOnBranch` are denied too.
+      So is the REST path of a protected branch's ref, such as `/git/refs/heads/main`.
+   3. Text with the word `push` and a protected branch name as a ref-like token is denied.
+      The protected names are the base branch, the default branch, `main`, and `master`.
+      The parser can clear this check. It does so only when it found a `git push`, resolved every part of the command, and found that each push goes to another branch.
+2. The parser splits the command with `src/server/prompts/shell-words.ts` and judges each simple command.
+   1. The tokenizer knows the shell's reserved words, such as `if`, `then`, `do`, `for`, and `case`, so it finds the command after a keyword.
+   2. A brace pattern in a push refspec is expanded, so `git push origin {main,x}` is judged as two refspecs.
+      A brace pattern in a command name or a git or gh subcommand counts as unresolved.
+   3. A command whose name comes from a variable, a substitution, or a brace pattern is always denied.
+   4. Runners such as `xargs`, `timeout`, `setsid`, and `strace` are opened to find the command they run.
+   5. HTTP clients are judged by method, URL, and body. The clients are `curl`, `wget`, `http`, `xh`, `curlie`, `aria2c`, and `lwp-request`.
+      A read is always allowed.
+      A write to a GitHub path that merges or moves a branch is denied. Examples are `/contents/`, `/git/refs`, and `/branches/<b>/protection`.
+      A write whose URL or GraphQL body ACC can't see is denied when the command names GitHub or a GitHub token.
+   6. `gh api` writes get the same judgement. `gh repo sync` is always denied.
+   7. `gh alias set` is denied when the text mentions a push, a merge, or a deploy. `gh alias import` is always denied, because ACC can't read the file.
+   8. `git config` and `git -c` are denied when they set an alias that mentions a push, a merge, or a deploy.
+      They are also denied when they set a remote's push refspec, or when they set `push.default` to anything other than `current`, `simple`, or `nothing`.
+   9. Inline interpreter code is denied when it mentions a push, a merge, or a deploy, even when split by quotes and `+`.
+      It is also denied when it makes an HTTP request and names GitHub, a token, or the environment.
+      It is also denied when it runs another program and names git, gh, sf, a shell, curl, or wget.
+   10. Decoded text, such as the output of `base64 -d` or `rev`, is denied when it goes to a shell or an interpreter.
+   11. `git send-pack` and `git http-push` are judged as pushes, because they push the same way.
+       Either one without named refs, or with `--all` or `--mirror`, is denied, because it can push every branch.
+       The raw text check in layer 1, item 3, treats `send-pack` like the word `push`. The name `http-push` already contains it.
+   12. `git receive-pack` and `git upload-pack` are allowed. They are the server side of a push or a fetch, so running them changes only a local repo.
+   13. `git update-ref` is allowed, because it changes only local refs. A later push is checked on its own.
+   14. `git remote set-head` is denied. So is a write to `refs/remotes/<remote>/HEAD` with `git symbolic-ref` or `git update-ref`.
+       ACC reads the default branch from that ref, so changing it could unprotect the default branch.
+       For the same reason, `main` and `master` are protected in every repo, whatever the default branch is.
+
+### Baseline limits
+
+These limits remain.
+
+1. A git alias set in a config file, such as `git p` for `git push`, is not resolved.
+   An alias set by the agent with `git config`, `git -c`, or `gh alias set` is denied when it mentions a push or a merge.
+2. A gh alias that already exists in the runtime's gh config is not resolved.
+   For example, an existing alias `m` for `pr merge` would let `gh m 1` through.
+   ACC containers start with an empty gh config, so this applies to repo dev containers that share a gh login.
+3. `git -C <folder> push` is judged with the branch state of the command's working folder, not of `<folder>`.
+   A push to a protected branch name is still denied, because the branch names are checked in the command.
+   A plain `git push` in another repo uses the wrong upstream.
+4. A script file that an earlier command wrote is not read.
+   The command that writes the script is checked like any other, so a script that names a push and `main` in plain text is stopped at the write.
+   A script written in an obfuscated form and run later is not stopped.
+5. Programs that run code from their own config are not followed. Examples are `make`, `npm run`, and git hooks.
+6. An HTTP write with a hidden URL is allowed when the command names neither GitHub nor a token.
+   The program could still read `GH_TOKEN` from its environment.
+7. The raw text check for push and a protected branch has false positives. ACC accepts them, and the agent can reword the command or split it. Examples follow.
+   1. `echo git push origin main` is denied.
+   2. `git commit -m "do not git push origin main"` is denied.
+   3. A pull request command whose title mentions a push and whose base is `main` is denied unless it follows a resolved push in the same command.
+   4. `git log --grep=push main` is denied.
+8. Other denies may hit harmless commands, such as `$EDITOR notes && git push origin feature` or `gh alias import aliases.yml`.
+
 ## Database migrations
 
 1. Migrations live in `src/server/db/migrations/` and are named `NNN_name.sql`.
@@ -126,6 +312,7 @@ Each test builds its own temp folder under the system temp folder.
    `004_alerts.sql` adds the runtime, helper state, details, and opened time to the alerts table.
    Later milestones add catalog items, permission bundles, warning signs,
    findings, applied changes, agent suggestions, and trials.
+6. `003_sessions.sql` adds the columns that sessions and prompts need.
 
 ## Model IDs on Vertex
 
@@ -133,7 +320,7 @@ These IDs were tried against project `rice-tti-pocs` in region `global` on 2026-
 
 1. `claude-haiku-4-5` works. It is the indexer's default.
 2. `claude-haiku-5-5`, `claude-haiku-5`, `claude-haiku-5-0`, `claude-haiku-4-6`, and `claude-haiku-4-8` return 404.
-3. `claude-sonnet-5` works.
+3. `claude-sonnet-5` works. The Phase 2 spikes also confirmed `claude-sonnet-5-6`, which is the default.
 4. `claude-opus-5-5` works.
 
 The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `models.opus`.
@@ -214,8 +401,8 @@ A `RuntimeHandle` has these fields.
 4. The manager publishes `runtime.ready` when a container becomes ready and `runtime.failed` when a start fails.
    The alert wiring raises and resolves `runtime_failed` alerts from them.
    `runtime.ready` fires only when the container started or changed, because the alert wiring re-arms the sign-in checks on it.
-5. The session manager (M3) should await the sign-in checks before a conversation starts.
-   It can call `auth.monitor.beforeFirstConversation(await runtimeMonitor.forProject(projectId))`.
+5. The session manager (M3) awaits the sign-in checks before a conversation starts.
+   It calls `auth.monitor.beforeFirstConversation(await runtimeMonitor.forProject(projectId))`.
    The monitor runs the checks once per container start and returns the stored results after that.
 6. Under Vitest, `createContext` uses a Docker runner that refuses every command.
    It does so unless a test injects `dockerRunner` or sets `ACC_DOCKER_TESTS=1`.

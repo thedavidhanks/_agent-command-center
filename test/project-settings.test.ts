@@ -25,7 +25,7 @@ const envs: Env[] = [];
 afterEach(async () => {
   for (const e of envs.splice(0)) {
     await e.app.close();
-    e.ctx.close();
+    await e.ctx.close();
     e.f.cleanup();
   }
 });

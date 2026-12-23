@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     app.log.info(`received ${signal}, shutting down`);
     await app.close();
-    ctx.close();
+    await ctx.close();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

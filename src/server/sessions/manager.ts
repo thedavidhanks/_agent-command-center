@@ -1,0 +1,908 @@
+// The session manager (spec section 6.6).
+//
+// Each conversation is one Agent SDK `query()` in streaming-input mode. Dave's
+// messages go into an async queue, so he can add to a reply in progress. The
+// Claude process runs in the project's container through `docker exec`. Every
+// SDK message is stored, and state changes, prompts, and usage are published
+// on the event bus for the browser and the alerts module.
+import path from 'node:path';
+import {
+  query as sdkQuery,
+  type HookCallback,
+  type Options,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import type { EventBus } from '../../shared/events.js';
+import type {
+  Conversation,
+  ConversationMessage,
+  ConversationState,
+  ConversationTotals,
+  ModelUsageTotals,
+} from '../../shared/sessions.js';
+import type { Db } from '../db/index.js';
+import type { Settings } from '../settings.js';
+import { baselineDenyRules, checkBaseline } from '../prompts/baseline.js';
+import type { PromptBroker } from '../prompts/broker.js';
+import { BinaryDelivery } from './binary.js';
+import { CliDockerClient, type DockerClient } from './docker.js';
+import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type GitIdentity } from './environment.js';
+import { HelperTracker } from './helpers.js';
+import { AsyncQueue } from './message-queue.js';
+import { dockerRepoStateReader, EMPTY_REPO_STATE, type RepoState, type RepoStateReader } from './repo-state.js';
+import type { RuntimeHandle, RuntimeProvider } from './runtime-port.js';
+import { createDockerSpawner, type DockerSpawner } from './spawn.js';
+import { ConversationsStore, emptyTotals, type ProjectFacts, type TaskFacts } from './store.js';
+import { buildSystemPromptAppend, DEFAULT_MODEL_GUIDANCE } from './system-prompt.js';
+
+/** The part of the SDK's Query that the manager uses. */
+export interface QueryLike extends AsyncIterable<SDKMessage> {
+  interrupt(): Promise<unknown>;
+  close(): void;
+}
+
+export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => QueryLike;
+
+export interface BinaryProvider {
+  ensure(handle: RuntimeHandle): Promise<string>;
+}
+
+/** Fetches a GitHub token inside the runtime. Returns null with a reason when it can't. */
+export type GhTokenFetcher = (handle: RuntimeHandle, login: string) => Promise<{ token: string | null; problem?: string }>;
+
+/** The parts of M5's TaskService that sessions use. */
+export interface TaskLookup {
+  workingFolder(taskId: number): { relPath: string; mode: string; worktreeRelative: boolean; worktreeRemoved: boolean };
+  setStatus?(taskId: number, status: 'active' | 'waiting' | 'done'): unknown;
+}
+
+export class SessionError extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface SessionManagerOptions {
+  db: Db;
+  bus: EventBus;
+  settings: Settings;
+  broker: PromptBroker;
+  runtime: RuntimeProvider;
+  docker?: DockerClient;
+  binaries?: BinaryProvider;
+  /** Folder with Claude binaries as `<platform>/claude`. M8's `config.claudeBinDir` (ACC_CLAUDE_BIN_DIR). */
+  claudeBinariesDir?: string | null;
+  /**
+   * Runs after the runtime is up and before the Claude process starts. The
+   * context runs the auth monitor's first-conversation checks here (spec 6.8,
+   * item 2). A failure is logged and does not stop the conversation.
+   */
+  beforeConversation?: (projectId: number) => Promise<void>;
+  query?: QueryFn;
+  repoState?: RepoStateReader;
+  ghToken?: GhTokenFetcher;
+  /** M5's task service: the working folder and the task's status (spec section 6.13, item 7). */
+  tasks?: TaskLookup;
+  /** Runs `git worktree repair` in the runtime. Defaults to docker exec. */
+  worktreeRepair?: (handle: RuntimeHandle, worktreeDir: string) => Promise<void>;
+  /** Extra SDK options, such as `maxTurns` in live tests. */
+  extraOptions?: Partial<Options>;
+  log?: (msg: string, extra?: Record<string, unknown>) => void;
+}
+
+/** Assistant errors that mean a sign-in has expired (spec section 6.8, item 1). */
+export const SIGN_IN_ERRORS = new Set(['authentication_failed', 'cloud_credential_error', 'oauth_org_not_allowed']);
+
+export const DEFAULT_RESUME_TEXT = 'The app restarted while you were replying. Continue where you left off.';
+
+interface Live {
+  conversationId: number;
+  projectId: number;
+  taskId: number | null;
+  queue: AsyncQueue<SDKUserMessage>;
+  q: QueryLike;
+  handle: RuntimeHandle;
+  spawner: DockerSpawner | null;
+  helpers: HelperTracker;
+  /** Totals from before this Claude process. Result messages count from the process start. */
+  base: { totals: ConversationTotals; modelUsage: Record<string, ModelUsageTotals> };
+  stopRequested: boolean;
+  closing: boolean;
+  needsSignIn: boolean;
+  /** Set when the Claude process died and the SDK did not notice. */
+  exitFailure: string | null;
+  idleTimer: NodeJS.Timeout | null;
+  done: Promise<void>;
+}
+
+export class SessionManager {
+  readonly store: ConversationsStore;
+  private readonly live = new Map<number, Live>();
+  private readonly starting = new Map<number, Promise<Live>>();
+  private readonly deliveries = new Map<number, Promise<void>>();
+  private readonly docker: DockerClient;
+  private readonly binaries: BinaryProvider;
+  private readonly queryFn: QueryFn;
+  private readonly repoState: RepoStateReader;
+  private readonly ghToken: GhTokenFetcher;
+  private readonly worktreeRepair: (handle: RuntimeHandle, worktreeDir: string) => Promise<void>;
+  private readonly log: (msg: string, extra?: Record<string, unknown>) => void;
+  private shuttingDown = false;
+
+  constructor(private readonly o: SessionManagerOptions) {
+    this.store = new ConversationsStore(o.db);
+    this.docker = o.docker ?? new CliDockerClient();
+    this.binaries = o.binaries ?? new BinaryDelivery({ docker: this.docker, extraDir: o.claudeBinariesDir ?? null, log: o.log });
+    this.queryFn = o.query ?? (sdkQuery as unknown as QueryFn);
+    this.repoState = o.repoState ?? dockerRepoStateReader(this.docker);
+    this.ghToken = o.ghToken ?? defaultGhToken(this.docker);
+    this.worktreeRepair = o.worktreeRepair ?? defaultWorktreeRepair(this.docker);
+    this.log = o.log ?? (() => {});
+    o.broker.setOpenPromptsListener((id, open) => this.onOpenPrompts(id, open));
+  }
+
+  /**
+   * Runs once at startup. Conversations that were mid-reply become
+   * interrupted, and their prompts are cancelled (spec section 6.6, item 9).
+   */
+  init(): { interrupted: number[]; cancelledPrompts: number } {
+    const interrupted = this.store.markInterrupted();
+    const cancelledPrompts = this.o.broker.cancelStale();
+    return { interrupted, cancelledPrompts };
+  }
+
+  isLive(id: number): boolean {
+    return this.live.has(id);
+  }
+
+  get(id: number): Conversation | null {
+    return this.store.get(id, this.isLive(id));
+  }
+
+  list(filter: Parameters<ConversationsStore['list']>[0] = {}): Conversation[] {
+    return this.store.list(filter, (id) => this.isLive(id));
+  }
+
+  messages(id: number, afterSeq = 0, limit = 500): ConversationMessage[] {
+    return this.store.listMessages(id, afterSeq, limit);
+  }
+
+  /** Creates a conversation in a project, optionally inside a task. */
+  create(input: { projectId: number; taskId?: number | null; title?: string | null; model?: string | null }): Conversation {
+    const project = this.store.project(input.projectId);
+    if (!project) throw new SessionError(404, 'Project not found');
+    const taskId = input.taskId ?? null;
+    if (taskId !== null) {
+      const task = this.store.task(taskId);
+      if (!task || task.projectId !== project.id) throw new SessionError(404, 'Task not found in this project');
+    }
+    const id = this.store.create({
+      projectId: project.id,
+      taskId,
+      title: input.title?.trim() || null,
+      model: input.model?.trim() || null,
+    });
+    const conversation = this.get(id)!;
+    this.o.bus.publish('conversation.created', { conversation });
+    return conversation;
+  }
+
+  /**
+   * Stores Dave's message and delivers it. The Claude process starts, or
+   * resumes, when the conversation has none. Returns at once with the stored
+   * message. `settled(id)` waits for delivery.
+   */
+  send(id: number, text: string): ConversationMessage {
+    if (this.shuttingDown) throw new SessionError(503, 'ACC is shutting down');
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    if (row.origin !== 'acc') throw new SessionError(409, 'Only conversations that ACC runs can receive messages');
+    if (row.state === 'in_vscode') throw new SessionError(409, 'The conversation is open in VS Code. Bring it back first.');
+    const body = text.trim();
+    if (!body) throw new SessionError(400, 'The message is empty');
+
+    const userMessage: SDKUserMessage = {
+      type: 'user',
+      message: { role: 'user', content: body },
+      parent_tool_use_id: null,
+    };
+    const message = this.store.appendMessage({ conversationId: id, origin: 'dave', type: 'user', content: userMessage });
+    this.o.bus.publish('conversation.message', { conversationId: id, message });
+    if (!row.first_prompt) this.store.update(id, { firstPrompt: body.slice(0, 2000), ...(row.title ? {} : { title: titleFrom(body) }) });
+
+    const live = this.live.get(id);
+    if (live) {
+      this.clearIdleTimer(live);
+      live.needsSignIn = false;
+    }
+    this.setState(id, 'running', null);
+    if (row.task_id !== null && this.store.task(row.task_id)?.status === 'waiting') this.o.tasks?.setStatus?.(row.task_id, 'active');
+
+    const previous = this.deliveries.get(id) ?? Promise.resolve();
+    const delivery = previous
+      .then(async () => {
+        const l = await this.ensureLive(id);
+        l.queue.push(userMessage);
+        this.o.runtime.markActivity?.(l.projectId);
+      })
+      .catch((err: unknown) => {
+        const msg = errorText(err);
+        this.log('could not deliver a message', { conversationId: id, error: msg });
+        this.note(id, `ACC could not start the agent: ${msg}`);
+        this.setState(id, 'error', msg);
+      });
+    this.deliveries.set(id, delivery);
+    return message;
+  }
+
+  /** Resolves when every message sent so far has reached the Claude process, or failed to. */
+  async settled(id: number): Promise<void> {
+    await this.deliveries.get(id);
+  }
+
+  /** Resumes an interrupted or ended conversation with one message (spec section 6.6, items 6 and 9). */
+  resume(id: number, text?: string | null): ConversationMessage {
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    if (this.live.has(id)) throw new SessionError(409, 'The conversation is already running');
+    if (!row.sdk_session_id) throw new SessionError(409, 'The conversation has no Claude session to resume yet');
+    return this.send(id, text?.trim() || DEFAULT_RESUME_TEXT);
+  }
+
+  /**
+   * Stops the reply in progress. The Claude process stays for the next
+   * message. When the interrupt does not answer in time, ACC ends the process.
+   */
+  async stop(id: number): Promise<void> {
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    const live = this.live.get(id) ?? (await this.starting.get(id)?.catch(() => undefined));
+    if (!live) {
+      if (row.state === 'running' || row.state === 'waiting') this.setState(id, 'idle');
+      return;
+    }
+    live.stopRequested = true;
+    this.o.broker.cancelForConversation(id);
+    try {
+      await withTimeout(live.q.interrupt(), 10_000);
+      this.setState(id, 'idle');
+      this.armIdleTimer(live);
+    } catch (err) {
+      this.log('interrupt failed, ending the process', { conversationId: id, error: errorText(err) });
+      await this.forceClose(live);
+      this.setState(id, 'idle');
+    }
+  }
+
+  /** Ends the conversation's Claude process. The conversation can resume later. */
+  async close(id: number): Promise<void> {
+    const live = this.live.get(id);
+    if (!live) return;
+    // Ending stdin mid-reply would lose output: the docker proxy cuts the
+    // stream about 0.5 seconds after stdin closes. Stop the reply first.
+    const row = this.store.row(id);
+    if (row && (row.state === 'running' || row.state === 'waiting')) await this.stop(id);
+    if (this.live.get(id) !== live) return;
+    live.closing = true;
+    this.clearIdleTimer(live);
+    live.queue.end();
+    const ended = await Promise.race([live.done.then(() => true), sleep(10_000).then(() => false)]);
+    if (!ended) await this.forceClose(live);
+  }
+
+  /** Ends every Claude process. Running conversations become interrupted, so Dave can resume them. */
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    const all = [...this.live.values()];
+    for (const live of all) {
+      const row = this.store.row(live.conversationId);
+      if (row && (row.state === 'running' || row.state === 'waiting')) this.setState(live.conversationId, 'interrupted');
+    }
+    await Promise.all(all.map((l) => this.forceClose(l)));
+  }
+
+  // -------------------------------------------------------------------------
+  // Starting a session
+
+  private ensureLive(id: number): Promise<Live> {
+    const existing = this.live.get(id);
+    if (existing && !existing.closing) return Promise.resolve(existing);
+    let p = this.starting.get(id);
+    if (!p) {
+      p = this.startLive(id).finally(() => this.starting.delete(id));
+      this.starting.set(id, p);
+    }
+    return p;
+  }
+
+  private async startLive(id: number): Promise<Live> {
+    const row = this.store.row(id)!;
+    const project = this.store.project(row.project_id);
+    if (!project) throw new Error('The project no longer exists');
+    const task = row.task_id ? this.store.task(row.task_id) : null;
+    const { settings, broker } = this.o;
+
+    const handle = await this.o.runtime.ensureRunning(project.id);
+    if (this.o.beforeConversation) {
+      try {
+        await this.o.beforeConversation(project.id);
+      } catch (err) {
+        this.o.log?.('the checks before a conversation failed', { projectId: project.id, error: errorText(err) });
+      }
+    }
+    const binPath = await this.binaries.ensure(handle);
+
+    // M5 decides the folder. A removed worktree falls back to the project folder.
+    const folder = task ? this.taskFolder(task) : null;
+    const cwd = runtimeCwd(handle, folder?.relPath ?? '');
+    let resumeId = row.sdk_session_id;
+    if (row.cwd && row.cwd !== cwd && resumeId) {
+      // Claude Code finds a session by its folder, so a moved folder starts a new session.
+      this.note(id, `The task's folder changed from ${row.cwd} to ${cwd}. ACC starts a new Claude session there.`);
+      resumeId = null;
+    }
+    // A worktree with absolute links needs a repair in this runtime (spec 6.13, item 8c).
+    if (folder && folder.mode === 'worktree' && folder.relPath && !folder.worktreeRelative) {
+      try {
+        await this.worktreeRepair(handle, cwd);
+      } catch (err) {
+        this.note(id, `ACC could not run git worktree repair in ${cwd}: ${errorText(err)}`);
+      }
+    }
+
+    // GitHub token and commit identity (spec section 6.10, item 3).
+    let identity: GitIdentity | null = null;
+    let ghToken: string | null = null;
+    if (project.account !== 'none') {
+      identity = settings.get('accounts.identities')[project.account] ?? null;
+      if (identity) {
+        const t = await this.ghToken(handle, identity.login);
+        ghToken = t.token;
+        if (!t.token) this.note(id, `ACC could not get a GitHub token for ${identity.login}: ${t.problem ?? 'unknown reason'}. The agent runs without one.`);
+      }
+    }
+
+    const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+    const envResult = buildSessionEnv({
+      handle,
+      projectProvider: parseProvider(project.providerJson),
+      defaultProvider: settings.get('sessions.defaultProvider'),
+      models,
+      subagentModel: settings.get('sessions.subagentModel'),
+      account: project.account,
+      identity,
+      ghToken,
+    });
+
+    // A pin overrides the model rules (spec section 6.20, item 11).
+    const chosen =
+      row.model ?? task?.modelPin ?? project.modelPin ?? envResult.providerModel ?? (envResult.providerSource === 'container' ? null : models.opus);
+    const model = chosen ? resolveModelAlias(chosen, models) : undefined;
+
+    const repo = project.hasGit ? await this.repoState(handle, cwd) : EMPTY_REPO_STATE;
+    const rules = broker.permissionRules(project.id);
+    const append = buildSystemPromptAppend({
+      modelGuidance: settings.get('sessions.modelGuidance') || DEFAULT_MODEL_GUIDANCE,
+      projectRules: this.store.projectRules(project.id),
+      doneCriteria: task?.doneCriteria ?? null,
+    });
+
+    const spawner = createDockerSpawner({
+      handle,
+      binPath,
+      allowedEnv: Object.keys(envResult.env),
+      processId: `conv-${id}-${Date.now()}`,
+      docker: this.docker,
+      onStderr: (text) => this.log('claude stderr', { conversationId: id, text: text.slice(0, 2000) }),
+      // If the process dies and the SDK keeps waiting, ACC ends the query itself.
+      onExit: (code, signal) => {
+        const timer = setTimeout(() => {
+          const l = this.live.get(id);
+          if (!l || l.spawner !== spawner || l.closing) return;
+          l.exitFailure = `The Claude process exited with ${code !== null ? `code ${code}` : `signal ${signal}`}.`;
+          void this.forceClose(l);
+        }, 3000);
+        timer.unref?.();
+      },
+    });
+
+    const queue = new AsyncQueue<SDKUserMessage>();
+    const helpers = new HelperTracker();
+    const conversationId = id;
+
+    const options: Options = {
+      cwd,
+      ...(model ? { model } : {}),
+      env: envResult.env,
+      // Spec section 6.7, item 16, and section 6.6, item 4.
+      permissionMode: 'acceptEdits',
+      settingSources: ['user', 'project', 'local'],
+      settingsDelivery: 'initialize',
+      systemPrompt: { type: 'preset', preset: 'claude_code', append },
+      allowedTools: rules.allow,
+      disallowedTools: [...rules.deny, ...baselineDenyRules({ baseBranch: task?.baseBranch ?? null, defaultBranch: repo.defaultBranch })],
+      ...(resumeId ? { resume: resumeId } : {}),
+      canUseTool: (toolName, input, opts) =>
+        broker.request({
+          conversationId,
+          projectId: project.id,
+          toolName,
+          input,
+          toolUseId: opts.toolUseID ?? null,
+          agentId: (opts as { agentID?: string }).agentID ?? null,
+          suggestions: opts.suggestions,
+          decisionReason: opts.decisionReason ?? null,
+          helpersActive: helpers.activeCount > 0,
+          signal: opts.signal,
+        }),
+      hooks: { PreToolUse: [{ hooks: [this.baselineHook(conversationId, handle, project, task)] }] },
+      spawnClaudeCodeProcess: spawner.spawn,
+      stderr: (text) => this.log('claude stderr', { conversationId: id, text: text.slice(0, 2000) }),
+      ...this.o.extraOptions,
+    };
+
+    this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
+    this.log('starting a Claude process', {
+      conversationId: id,
+      container: handle.container,
+      cwd,
+      model: model ?? null,
+      resume: resumeId ?? null,
+      // Values such as GH_TOKEN never reach the log.
+      env: redactEnv(envResult.env),
+    });
+    const current = this.store.row(id)!;
+    const base = {
+      totals: {
+        inputTokens: current.input_tokens,
+        outputTokens: current.output_tokens,
+        cacheReadTokens: current.cache_read_tokens,
+        cacheCreationTokens: current.cache_creation_tokens,
+        costUsd: current.cost_usd,
+        numTurns: current.num_turns,
+        durationMs: current.duration_ms,
+      },
+      modelUsage: safeJson<Record<string, ModelUsageTotals>>(current.model_usage_json, {}),
+    };
+
+    const q = this.queryFn({ prompt: queue, options });
+    const live: Live = {
+      conversationId: id,
+      projectId: project.id,
+      taskId: task?.id ?? null,
+      queue,
+      q,
+      handle,
+      spawner,
+      helpers,
+      base,
+      stopRequested: false,
+      closing: false,
+      needsSignIn: false,
+      exitFailure: null,
+      idleTimer: null,
+      done: Promise.resolve(),
+    };
+    live.done = this.pump(live);
+    this.live.set(id, live);
+    return live;
+  }
+
+  private async pump(live: Live): Promise<void> {
+    let failure: unknown = null;
+    try {
+      for await (const msg of live.q) {
+        try {
+          this.onMessage(live, msg);
+        } catch (err) {
+          this.log('failed to handle an SDK message', { conversationId: live.conversationId, error: errorText(err) });
+        }
+      }
+    } catch (err) {
+      failure = err;
+    }
+    this.onEnd(live, failure);
+  }
+
+  // -------------------------------------------------------------------------
+  // Messages
+
+  private onMessage(live: Live, msg: SDKMessage): void {
+    const id = live.conversationId;
+    if (msg.type === 'stream_event') return;
+    const m = msg as SDKMessage & { subtype?: string; parent_tool_use_id?: string | null; uuid?: string; session_id?: string };
+
+    const stored = this.store.appendMessage({
+      conversationId: id,
+      origin: 'sdk',
+      type: m.type,
+      subtype: typeof m.subtype === 'string' ? m.subtype : null,
+      parentToolUseId: m.parent_tool_use_id ?? null,
+      sdkUuid: m.uuid ?? null,
+      content: msg,
+    });
+    this.o.bus.publish('conversation.message', { conversationId: id, message: stored });
+    this.o.runtime.markActivity?.(live.projectId);
+
+    const row = this.store.row(id);
+    if (!row) return;
+    if (m.session_id && row.sdk_session_id !== m.session_id) this.store.update(id, { sdkSessionId: m.session_id });
+
+    if (m.type === 'system' && m.subtype === 'init') {
+      const init = m as { model?: string };
+      if (init.model) this.store.update(id, { model: init.model });
+    }
+
+    if (m.type === 'assistant') {
+      const error = (m as { error?: string }).error;
+      if (error && SIGN_IN_ERRORS.has(error)) {
+        live.needsSignIn = true;
+        const text = `Claude Code reported "${error}". The runtime's sign-in has expired or is missing.`;
+        this.setState(id, 'needs_signin', text, error);
+      } else if (error) {
+        this.store.setState(id, row.state, `Claude Code reported "${error}"`);
+      }
+    }
+
+    // Any reply after a turn ended, as from a background helper, means work again.
+    if ((m.type === 'assistant' || m.type === 'user') && row.state === 'idle' && !live.needsSignIn) {
+      this.setState(id, 'running');
+    }
+
+    const before = live.helpers.activeCount;
+    for (const u of live.helpers.observe(msg)) {
+      const usage = this.store.upsertHelperUsage({ conversationId: id, projectId: live.projectId, taskId: live.taskId, ...u });
+      this.o.bus.publish('usage.helper', { usage });
+    }
+    if (live.helpers.activeCount !== before) this.helpersChanged(id, before, live.helpers.activeCount);
+
+    if (m.type === 'system' && m.subtype === 'session_state_changed') {
+      const state = (m as { state?: string }).state;
+      if (state === 'idle') this.turnOver(live);
+      else if (state === 'running' && !live.needsSignIn && this.o.broker.openCount(id) === 0) this.setState(id, 'running');
+    }
+
+    if (m.type === 'result') {
+      this.applyResult(live, m as unknown as ResultLike);
+      this.turnOver(live, m as unknown as ResultLike);
+    }
+  }
+
+  private applyResult(live: Live, r: ResultLike): void {
+    const id = live.conversationId;
+    const row = this.store.row(id)!;
+    // modelUsage and total_cost_usd are running totals for the session. A
+    // resumed process restores the session's earlier totals, as the live test
+    // showed on 2026-12-23. ACC therefore takes them as they are. If a process
+    // did not restore them, which shows as a model whose counts went down,
+    // ACC adds them to the totals from before the process instead.
+    const reported = r.modelUsage ?? {};
+    const restored = Object.entries(live.base.modelUsage).every(
+      ([model, prev]) => (reported[model]?.outputTokens ?? -1) >= prev.outputTokens,
+    );
+    const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
+    const modelUsage: Record<string, ModelUsageTotals> = restored ? {} : { ...live.base.modelUsage };
+    const sum = { ...zero };
+    for (const [model, u] of Object.entries(reported)) {
+      const prev = restored ? zero : (live.base.modelUsage[model] ?? zero);
+      modelUsage[model] = {
+        inputTokens: prev.inputTokens + (u.inputTokens ?? 0),
+        outputTokens: prev.outputTokens + (u.outputTokens ?? 0),
+        cacheReadTokens: prev.cacheReadTokens + (u.cacheReadInputTokens ?? 0),
+        cacheCreationTokens: prev.cacheCreationTokens + (u.cacheCreationInputTokens ?? 0),
+        costUsd: prev.costUsd + (u.costUSD ?? 0),
+      };
+      sum.inputTokens += u.inputTokens ?? 0;
+      sum.outputTokens += u.outputTokens ?? 0;
+      sum.cacheReadTokens += u.cacheReadInputTokens ?? 0;
+      sum.cacheCreationTokens += u.cacheCreationInputTokens ?? 0;
+      sum.costUsd += u.costUSD ?? 0;
+    }
+    const base = restored ? { ...zero } : live.base.totals;
+    const totals: ConversationTotals = {
+      inputTokens: base.inputTokens + sum.inputTokens,
+      outputTokens: base.outputTokens + sum.outputTokens,
+      cacheReadTokens: base.cacheReadTokens + sum.cacheReadTokens,
+      cacheCreationTokens: base.cacheCreationTokens + sum.cacheCreationTokens,
+      costUsd: base.costUsd + (typeof r.total_cost_usd === 'number' ? r.total_cost_usd : sum.costUsd),
+      // Turns and duration are counted per result.
+      numTurns: row.num_turns + (r.num_turns ?? 0),
+      durationMs: row.duration_ms + (r.duration_ms ?? 0),
+    };
+    this.store.setTotals(id, totals, modelUsage);
+    this.publishUsage(id);
+  }
+
+  /** A turn ended. The conversation goes idle unless a prompt, a sign-in, or an error holds it. */
+  private turnOver(live: Live, result?: ResultLike): void {
+    const id = live.conversationId;
+    if (live.needsSignIn) return;
+    if (live.stopRequested) {
+      // The interrupted turn's result may arrive after a state message.
+      if (result) live.stopRequested = false;
+      this.setState(id, 'idle');
+      this.armIdleTimer(live);
+      return;
+    }
+    if (this.o.broker.openCount(id) > 0) {
+      this.setState(id, 'waiting');
+      return;
+    }
+    if (result?.is_error) {
+      const detail = Array.isArray(result.errors) && result.errors.length ? `: ${result.errors.join('; ')}` : '';
+      this.setState(id, 'error', `The reply ended with ${result.subtype ?? 'an error'}${detail}`);
+      this.armIdleTimer(live);
+      return;
+    }
+    const row = this.store.row(id);
+    if (row && row.state === 'error' && !result) return;
+    this.setState(id, 'idle', result ? null : undefined);
+    this.armIdleTimer(live);
+    if (result && !result.is_error) this.maybeTaskDone(live);
+  }
+
+  /**
+   * Raises "finished task" (spec section 5, item 10.5) when the agent ends its
+   * work in a task: a reply ended without an error, no helper still works, and
+   * no conversation of the task runs or waits on a prompt. The task's status
+   * becomes "waiting on Dave". Dave's next message makes it active again.
+   * Dave marking the task done himself does not raise it.
+   */
+  private maybeTaskDone(live: Live): void {
+    if (live.taskId === null || live.helpers.activeCount > 0) return;
+    const task = this.store.task(live.taskId);
+    if (!task || task.status === 'done') return;
+    if (this.store.busyInTask(live.taskId) > 0) return;
+    this.o.bus.publish('task.done', { taskId: task.id, projectId: task.projectId, title: task.title });
+    if (task.status === 'active') this.o.tasks?.setStatus?.(task.id, 'waiting');
+  }
+
+  private helpersChanged(id: number, before: number, after: number): void {
+    this.store.setActiveHelpers(id, after);
+    this.o.bus.publish('conversation.helpers', { conversationId: id, activeHelpers: after });
+    if ((before > 0) !== (after > 0)) this.o.broker.setHelpersActive(id, after > 0);
+    this.publishUsage(id);
+  }
+
+  private taskFolder(task: TaskFacts): { relPath: string; mode: string; worktreeRelative: boolean } {
+    if (this.o.tasks) {
+      const wf = this.o.tasks.workingFolder(task.id);
+      return { relPath: wf.relPath, mode: wf.mode, worktreeRelative: wf.worktreeRelative };
+    }
+    const removed = task.worktreeRemovedAt !== null;
+    return {
+      relPath: task.mode === 'worktree' && !removed && task.worktreeRelPath ? task.worktreeRelPath : '',
+      mode: task.mode,
+      worktreeRelative: task.worktreeRelative,
+    };
+  }
+
+  private onEnd(live: Live, failure: unknown): void {
+    const id = live.conversationId;
+    if (this.live.get(id) === live) this.live.delete(id);
+    this.clearIdleTimer(live);
+    live.queue.end();
+    const before = live.helpers.activeCount;
+    live.helpers.reset();
+    if (before !== 0) this.helpersChanged(id, before, 0);
+    this.o.broker.cancelForConversation(id, 'The Claude process ended.');
+    const row = this.store.row(id);
+    if (!row) return;
+    if (live.exitFailure && !this.shuttingDown) {
+      this.note(id, `The agent stopped: ${live.exitFailure}`);
+      if (!live.needsSignIn) this.setState(id, 'error', live.exitFailure);
+      this.publishUsage(id);
+      return;
+    }
+    if (live.closing || this.shuttingDown) {
+      if (row.state === 'running' || row.state === 'waiting') this.setState(id, this.shuttingDown ? 'interrupted' : 'idle');
+      return;
+    }
+    if (failure || row.state === 'running' || row.state === 'waiting') {
+      const msg = failure ? errorText(failure) : 'The Claude process ended in the middle of a reply.';
+      this.note(id, `The agent stopped: ${msg}`);
+      if (!live.needsSignIn) this.setState(id, 'error', msg);
+    }
+    this.publishUsage(id);
+  }
+
+  // -------------------------------------------------------------------------
+  // Baseline hook (spec section 6.7, item 18)
+
+  private baselineHook(conversationId: number, handle: RuntimeHandle, project: ProjectFacts, task: TaskFacts | null): HookCallback {
+    return async (input) => {
+      const toolInput = (input as { tool_input?: unknown }).tool_input as { command?: unknown } | undefined;
+      const command = toolInput?.command;
+      if (typeof command !== 'string') return { continue: true };
+      const cwd = (input as { cwd?: string }).cwd ?? handle.workdir;
+      let repo: RepoState = EMPTY_REPO_STATE;
+      // Quotes can split the word, as in `pu''sh`, so the check ignores them.
+      if (/push|send-pack/i.test(command.replace(/['"\\]/g, '')) || (/\b(sf|sfdx)\b/.test(command) && project.productionTargets.length)) {
+        repo = await this.repoState(handle, cwd);
+      }
+      const decision = checkBaseline(command, {
+        currentBranch: repo.currentBranch,
+        upstream: repo.upstream,
+        baseBranch: task?.baseBranch ?? null,
+        defaultBranch: repo.defaultBranch,
+        productionTargets: project.productionTargets,
+        salesforceDefaultTarget: repo.salesforceDefaultTarget,
+      });
+      if (decision.allowed) return { continue: true };
+      const message = this.store.appendMessage({
+        conversationId,
+        origin: 'acc',
+        type: 'acc_baseline_block',
+        content: { command, reason: decision.reason },
+      });
+      this.o.bus.publish('conversation.message', { conversationId, message });
+      this.o.bus.publish('conversation.baseline_blocked', { conversationId, command, reason: decision.reason });
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: decision.reason,
+        },
+      };
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // State
+
+  private onOpenPrompts(id: number, open: number): void {
+    const row = this.store.row(id);
+    if (!row) return;
+    if (open > 0 && (row.state === 'running' || row.state === 'idle')) this.setState(id, 'waiting');
+    else if (open === 0 && row.state === 'waiting' && this.live.has(id)) this.setState(id, 'running');
+  }
+
+  private setState(id: number, state: ConversationState, error?: string | null, errorCode?: string): void {
+    const previous = this.store.setState(id, state, error);
+    if (previous === null) return;
+    const row = this.store.row(id)!;
+    // M2's idle timer must not stop a runtime while a conversation works in it.
+    const busy = (s: ConversationState) => s === 'running' || s === 'waiting';
+    if (busy(state) && !busy(previous)) this.o.runtime.conversationActive?.(row.project_id, id);
+    if (!busy(state) && busy(previous)) this.o.runtime.conversationIdle?.(row.project_id, id);
+    if (previous !== state || error !== undefined) {
+      const live = this.live.get(id);
+      const runtimeId = live?.handle.container ?? row.runtime_container ?? undefined;
+      this.o.bus.publish('conversation.state', {
+        conversationId: id,
+        projectId: row.project_id,
+        state,
+        ...((state === 'error' || state === 'needs_signin') && row.last_error ? { error: row.last_error } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(runtimeId ? { runtimeId } : {}),
+        activeHelpers: row.active_helpers,
+      });
+    }
+  }
+
+  private publishUsage(id: number): void {
+    const c = this.store.get(id);
+    if (!c) return;
+    this.o.bus.publish('conversation.usage', { conversationId: id, totals: c.totals, modelUsage: c.modelUsage, activeHelpers: c.activeHelpers });
+  }
+
+  private note(id: number, text: string): void {
+    const message = this.store.appendMessage({ conversationId: id, origin: 'acc', type: 'acc_note', content: { text } });
+    this.o.bus.publish('conversation.message', { conversationId: id, message });
+  }
+
+  private armIdleTimer(live: Live): void {
+    this.clearIdleTimer(live);
+    const minutes = this.o.settings.get('sessions.idleCloseMinutes');
+    if (!(minutes > 0)) return;
+    live.idleTimer = setTimeout(() => {
+      const row = this.store.row(live.conversationId);
+      if (row && row.state !== 'running' && row.state !== 'waiting') void this.close(live.conversationId);
+    }, minutes * 60_000);
+    live.idleTimer.unref?.();
+  }
+
+  private clearIdleTimer(live: Live): void {
+    if (live.idleTimer) clearTimeout(live.idleTimer);
+    live.idleTimer = null;
+  }
+
+  private async forceClose(live: Live): Promise<void> {
+    live.closing = true;
+    this.clearIdleTimer(live);
+    live.queue.end();
+    try {
+      live.q.close();
+    } catch {
+      // Already closed.
+    }
+    await live.spawner?.killInner('TERM');
+    const ended = await Promise.race([live.done.then(() => true), sleep(5_000).then(() => false)]);
+    if (!ended) await live.spawner?.killInner('KILL');
+  }
+}
+
+interface ResultLike {
+  subtype?: string;
+  is_error?: boolean;
+  errors?: string[];
+  num_turns?: number;
+  duration_ms?: number;
+  total_cost_usd?: number;
+  modelUsage?: Record<
+    string,
+    { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number; costUSD?: number }
+  >;
+}
+
+/** The working folder inside the runtime: the task's folder relative to the project, or the project folder. */
+export function runtimeCwd(handle: RuntimeHandle, relPath: string): string {
+  const rel = relPath.replace(/^\/+|\/+$/g, '');
+  if (!rel || rel.split('/').includes('..')) return handle.workdir;
+  return path.posix.join(handle.workdir, rel);
+}
+
+function defaultWorktreeRepair(docker: DockerClient): (handle: RuntimeHandle, worktreeDir: string) => Promise<void> {
+  return async (handle, worktreeDir) => {
+    const r = await docker.exec(
+      handle.container,
+      ['git', '-c', 'safe.directory=*', '-C', handle.workdir, 'worktree', 'repair', worktreeDir],
+      { user: handle.remoteUser, timeoutMs: 30_000 },
+    );
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `git exited with ${r.code}`);
+  };
+}
+
+function defaultGhToken(docker: DockerClient): GhTokenFetcher {
+  return async (handle, login) => {
+    try {
+      const r = await docker.exec(handle.container, ['gh', 'auth', 'token', '--user', login], { user: handle.remoteUser, timeoutMs: 20_000 });
+      const token = r.stdout.trim();
+      if (r.code === 0 && token) return { token };
+      return { token: null, problem: r.stderr.trim().split('\n')[0] || `gh exited with ${r.code}` };
+    } catch (err) {
+      return { token: null, problem: errorText(err) };
+    }
+  };
+}
+
+function titleFrom(text: string): string {
+  const line = text.split('\n')[0]!.trim();
+  return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function safeJson<T>(text: string, fallback: T): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms).unref?.());
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}

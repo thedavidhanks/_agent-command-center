@@ -5,12 +5,13 @@ import type { Db } from './db/index.js';
  * Default settings. The model IDs were confirmed on 2026-12-23 against Vertex
  * project rice-tti-pocs in region global (spec section 11, item 15):
  *   1. claude-haiku-4-5 works. claude-haiku-5-5 and claude-haiku-5 return 404.
- *   2. claude-sonnet-5 works.
+ *   2. claude-sonnet-5 works. The Phase 2 spikes also confirmed claude-sonnet-5-6,
+ *      which the spikes recommend as the default (spike section 5).
  *   3. claude-opus-5-5 works.
  */
 export const DEFAULT_SETTINGS = {
   'models.haiku': 'claude-haiku-4-5',
-  'models.sonnet': 'claude-sonnet-5',
+  'models.sonnet': 'claude-sonnet-5-6',
   'models.opus': 'claude-opus-5-5',
   /** Spec section 6.2, item 6, and section 12, item 4. */
   'indexer.intervalMinutes': 10,
@@ -37,6 +38,25 @@ export const DEFAULT_SETTINGS = {
   'nas.user': 'dphanks',
   'nas.port': 22,
   'nas.basePath': '/volume1/Backup/git-workspace',
+  /**
+   * The default model provider (spec section 6.14, item 2). A null model means
+   * the model rules choose it.
+   */
+  'sessions.defaultProvider': {
+    env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs', CLOUD_ML_REGION: 'global' },
+    model: null,
+  } as { env: Record<string, string>; model: string | null },
+  /** CLAUDE_CODE_SUBAGENT_MODEL. An alias maps to the models.* ID (spec section 6.20, item 7). */
+  'sessions.subagentModel': 'sonnet',
+  /** Appended to the lead's system prompt (spec section 6.20, item 8). Empty means ACC's default text. */
+  'sessions.modelGuidance': '',
+  /** An idle conversation's Claude process ends after this many minutes. The next message resumes it. */
+  'sessions.idleCloseMinutes': 30,
+  /** GitHub logins and commit identities for each account (spec section 2, item 5, and 6.10). */
+  'accounts.identities': {
+    personal: { login: 'thedavidhanks', name: 'David Hanks', email: 'dphanks@gmail.com' },
+    work: { login: 'rice-dh55', name: 'David Hanks', email: 'dh55@rice.edu' },
+  } as Record<'personal' | 'work', { login: string; name: string; email: string }>,
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;

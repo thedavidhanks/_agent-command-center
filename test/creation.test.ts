@@ -55,7 +55,7 @@ const envs: Env[] = [];
 afterEach(async () => {
   for (const e of envs.splice(0)) {
     await e.app.close();
-    e.ctx.close();
+    await e.ctx.close();
     e.f.cleanup();
   }
 });
@@ -370,7 +370,7 @@ describe('project creation', () => {
       await expect(ctx.creation['deps'].github.run('thedavidhanks', ['gh', 'repo', 'list'])).rejects.toThrow(/turned off in tests/);
       expect(ctx.nas.sshDir.startsWith(f.root)).toBe(true);
     } finally {
-      ctx.close();
+      await ctx.close();
       f.cleanup();
     }
   });
