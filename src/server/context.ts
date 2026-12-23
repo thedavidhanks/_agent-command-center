@@ -46,6 +46,7 @@ import {
 import { NasService } from './creation/nas.js';
 import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
+import { EffectiveSetupService, type EffectiveSetupDeps } from './project-settings/effective.js';
 import { createHookService, type HookService } from './hook/index.js';
 import type { HookServiceOptions } from './hook/service.js';
 import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
@@ -96,6 +97,8 @@ export interface AppContext {
   trials: TrialsModule;
   /** The split GitHub login volumes on the Settings page (milestone M18). */
   ghVolumes: GhVolumeService;
+  /** Reads a running runtime's effective Claude setup (milestone M17). */
+  effectiveSetup: EffectiveSetupService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -155,6 +158,8 @@ export interface ContextOptions {
    * unless a test opts in.
    */
   ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
+  /** Replaces how the effective setup read finds and runs in a runtime, for the browser tests (milestone M17). */
+  effectiveSetup?: Partial<Pick<EffectiveSetupDeps, 'getHandle' | 'exec'>>;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -271,6 +276,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
   const projectSettings = new ProjectSettingsService({ db, bus, store, catalog });
+  // Milestone M17. getHandle never starts a container (spec section 6.12, item 4).
+  const effectiveSetup = new EffectiveSetupService({
+    store,
+    view: (projectId) => projectSettings.view(projectId),
+    getHandle: opts.effectiveSetup?.getHandle ?? ((projectId) => runtime.getHandle(projectId)),
+    exec: opts.effectiveSetup?.exec ?? ((handle, argv, o) => runtime.exec(handle, argv, o)),
+  });
   const disconnectAlerts = connectAlertEvents({
     bus,
     alerts,
@@ -417,6 +429,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     creation,
     projectSettings,
+    effectiveSetup,
     hook,
     review,
     trials,

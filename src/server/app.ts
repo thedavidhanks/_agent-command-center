@@ -48,6 +48,9 @@ import { trialRoutes } from './trials/routes.js';
 import type { TrialsModule } from './trials/index.js';
 import { accountRoutes } from './accounts/routes.js';
 import type { GhVolumeService } from './accounts/gh-volumes.js';
+import { effectiveSetupRoutes } from './project-settings/effective-routes.js';
+import type { EffectiveSetupService } from './project-settings/effective.js';
+import { modelChoicesRoutes } from './routes/model-choices.js';
 
 export interface AppDeps {
   config: Config;
@@ -79,6 +82,8 @@ export interface AppDeps {
   trials?: TrialsModule;
   /** Milestone M18. Optional, so older callers still build an app. */
   ghVolumes?: GhVolumeService;
+  /** Milestone M17. Optional, so older callers still build an app. */
+  effectiveSetup?: EffectiveSetupService;
   logger?: boolean;
 }
 
@@ -113,6 +118,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.review) await app.register(reviewRoutes, { review: deps.review });
   if (deps.trials) await app.register(trialRoutes, { usage: deps.trials.usage, trials: deps.trials.trials, adoption: deps.trials.adoption });
   await app.register(accountRoutes, { settings: deps.settings, ghVolumes: deps.ghVolumes });
+  if (deps.effectiveSetup) await app.register(effectiveSetupRoutes, { effectiveSetup: deps.effectiveSetup });
+  await app.register(modelChoicesRoutes, { settings: deps.settings });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

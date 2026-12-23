@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/types.js';
-import { ACC_ADDONS, ACC_TEMPLATES, type AccAddon, type AccTemplate } from '../../shared/runtime.js';
+import { ACC_ADDONS, ACC_TEMPLATES, type AccAddon, type AccTemplate, type DefinitionPlan } from '../../shared/runtime.js';
 import { TARGETS, type VolumeNames } from './constants.js';
 
 export interface DefinitionMount {
@@ -161,6 +161,34 @@ export function previewDefinition(definitionsRoot: string, slug: string, def: De
       { path: path.join(folder, 'definition.json'), content: JSON.stringify(file, null, 2) + '\n' },
     ],
   };
+}
+
+/**
+ * Previews a definition with each file's current text and a plan key
+ * (milestone M17). The key covers the new files and the files on disk, so a
+ * confirm call fails when either changed after Dave saw the preview.
+ */
+export function planDefinition(definitionsRoot: string, slug: string, def: Definition): DefinitionPlan {
+  const preview = previewDefinition(definitionsRoot, slug, def);
+  const relFolder = path.posix.join(path.basename(definitionsRoot), slug);
+  const files = preview.files.map((f) => {
+    let before: string | null = null;
+    try {
+      before = existsSync(f.path) ? readFileSync(f.path, 'utf8') : null;
+    } catch {
+      before = null;
+    }
+    return {
+      path: f.path,
+      relPath: path.posix.join(relFolder, path.basename(f.path)),
+      content: f.content,
+      existed: before !== null,
+      before,
+      changed: before !== f.content,
+    };
+  });
+  const planKey = hashText('definition-plan', slug, ...files.flatMap((f) => [f.relPath, f.content, f.before ?? '\u0000none']));
+  return { folder: preview.folder, relFolder, files, changed: files.some((f) => f.changed), planKey };
 }
 
 /** Writes a definition. Call it only after Dave confirms the preview. */

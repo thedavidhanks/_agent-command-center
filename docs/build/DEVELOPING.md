@@ -332,7 +332,7 @@ They were designed with the impeccable skill.
 
 ### Layout of src/web
 
-1. `main.tsx` mounts the app and imports the four stylesheets in `styles/`.
+1. `main.tsx` mounts the app and imports the stylesheets in `styles/`. Milestone M17 added `runtime.css` for its parts.
    1. `tokens.css` holds every colour, size, and space token for light and dark mode.
    2. `base.css` styles plain elements and the header rail.
    3. `components.css` styles shared parts, such as buttons, tags, panels, strips, and prompts.
@@ -699,7 +699,7 @@ A `RuntimeHandle` has these fields.
    `POST` on the same path runs the check now.
 5. `PUT /api/projects/:id/runtime/choice` with `{ "choice": "devcontainer" | "acc" }` stores Dave's container choice.
 6. `PUT /api/projects/:id/runtime/definition` with `{ "template", "addons", "confirm" }` previews the definition.
-   With `"confirm": true` it writes the files.
+   With `"confirm": true` it writes the files. Milestone M17 made the confirm call carry the preview's `planKey`.
 
 ### Events
 
@@ -1122,7 +1122,7 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
    2. It holds the installed plugins with their skills and agents, the project's own skills and agents, and the MCP servers.
    3. It holds the permissions, the provider, the account, the GitHub login, the remote, and the runtime choice.
    4. It holds ACC's project rules, project permission rules, production targets, and the creation record.
-   5. The page does not read the running runtime's effective setup yet.
+   5. Milestone M17 added `GET /api/projects/:id/settings/effective`, which reads the running runtime's effective setup.
 2. `POST /api/projects/:id/settings/preview` takes a change and returns `{ preview }`. It writes nothing.
    1. The change may hold `enablePlugins`, `disablePlugins`, `addBundles`, `addAllow`, `addDeny`, `removeAllow`, `removeDeny`, `addMcpServers`, `removeMcpServers`, and `claudeMd` (the full new text).
    2. The preview holds `description` (one sentence per change), `files` (each with `path`, `existed`, `before`, `after`, and a unified `diff`), `warnings`, `problems`, and `planKey`.
@@ -1510,7 +1510,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
 
 1. No route reported whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route filled them (spec section 6.10, item 1a).
    Milestone M18 added both, and the GitHub section now shows them.
-2. The project settings view does not read the running runtime's effective setup yet (spec section 6.12, item 4). The page says that it reads the project's files.
+2. The project settings view does not read the running runtime's effective setup (spec section 6.12, item 4). Milestone M17 closed this gap with its own route.
 3. The project settings view has no ACC project agents (spec section 6.19, item 13.3).
    The page reads them from M12's `GET /api/projects/:id/settings/agents`. Milestone M15 made the list editable through the same routes.
 
@@ -1853,6 +1853,95 @@ Milestone M18 delivers project skills too. The section "Settings and accounts ga
 3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding. It also checks the trial-safe bundle change and that Dave's own edits survive it.
 4. `test/helpers/trials-fixture.ts` holds the fakes and the helper call builder.
 5. `test/live-trials.test.ts` is the live test that the command list describes.
+
+## Runtime and project gaps (milestone M17)
+
+Milestone M17 closed gaps that an audit of main found against spec sections 6.3, 6.4, 6.12, and 6.20.
+The server changes are small. Most of the work is in the pages.
+
+### The ACC container offer (spec section 6.4, items 5 and 7)
+
+1. The capability check already stored `recommended: "acc"` when a repo dev container failed an item.
+   The project page showed a choice only when `containerChoicePending` was set, and that flag is set only when a project that uses an ACC container gains a dev container.
+2. The project page now shows an offer when three things hold.
+   1. The project uses its repo dev container.
+   2. The last capability check failed at least one item.
+   3. No pending choice shows its own panel.
+3. The offer names each failed item with its title and its full-sentence reason. It says that ACC never edits the repo.
+4. "Use an ACC container instead…" opens a preview from `GET /api/projects/:id/runtime/acc-preview`.
+   1. The route builds the same plan that `docker run` would use. It starts, builds, and writes nothing.
+   2. The preview lists what the switch does in numbered sentences, the container's mounts, and the names of its environment variables. No value of a variable leaves the server.
+5. The switch button calls the existing `PUT /api/projects/:id/runtime/choice`. The choice lives in ACC's database, so it needs no plan key.
+6. The pending choice panel now also names each failed item in full sentences.
+7. One server rule was wrong. A project that lost its dev container again kept `container_choice_pending` set forever. Discovery now clears the flag when the project has no dev container or ACC created it.
+
+### The runtime choice on project settings (spec section 6.4, "both kinds", item 5)
+
+1. `components/RuntimeChoice.tsx` holds `RuntimeChoiceSection`, which replaced the read-only runtime panel on the project settings page.
+2. Dave picks the repo's dev container or an ACC container with two radio buttons. The recommended one carries a tag.
+3. Each switch shows what it does before its button. A switch to the repo's container repeats the failed items of the last check.
+4. The repo's container is off for a project without a dev container and for a project that ACC created.
+
+### The template and add-on picker (spec section 6.4, ACC container item 4)
+
+1. `DefinitionPicker` sits in the project page's runtime panel, as spec section 6.4 asks.
+2. The page applies the work-account rule as the server does. A personal or none project can't pick the Salesforce template or the Bitbucket login, and a sentence under each choice says why.
+3. "Preview the definition" calls `PUT /api/projects/:id/runtime/definition` without `confirm`.
+4. The preview now holds a `DefinitionPlan`. Each file has its path in ACC's repo, its new text, its current text, and whether it changes. The plan also has a `planKey`.
+5. The key covers the new files and the files on disk. A confirm call must send it.
+   1. A confirm call without a key gets 400.
+   2. A key that no longer matches gets 409 with the new preview. The page then shows a notice above the new preview and writes nothing.
+6. `RuntimeManager.setDefinition` takes the key as an optional fifth argument. Project creation still confirms through its own creation plan, so it passes no key.
+7. Any change to the template or add-ons drops the old preview, so Dave can't confirm a plan that he did not see.
+
+### The effective setup (spec section 6.12, item 4)
+
+1. `GET /api/projects/:id/settings/effective` returns `{ result }`. `project-settings/effective.ts` reads the runtime, and `effective-routes.ts` holds the route.
+2. The route never starts a runtime. It asks the runtime manager's `getHandle`, which only inspects a running container.
+   With no running runtime, the route answers 200 with `running: false` and a message.
+3. A read runs two fixed `sh -c` scripts through M2's Docker wrapper. The wrapper always runs `docker exec -i` and keeps stdin open.
+   1. The first script reads the user, project, and local settings files, `installed_plugins.json`, the user config with its MCP servers, and the user and project skill and agent folders.
+   2. The second script lists the skills and agents of each installed plugin and reads its MCP config.
+   3. The project folder, the plugin keys, the plugin folders, the size limit, and a marker pass as positional arguments. No value is spliced into the script text.
+   4. A random marker per read frames each file, so a file's own text can't fake another file's section.
+   5. A file over 4 MiB is skipped and reported.
+4. The server keeps names and counts only. No value of an environment variable, an MCP server's command, its arguments, its URL, or its headers reaches the browser.
+5. The result compares the runtime with ACC's view of the files.
+   1. Each plugin, skill, agent, and MCP server is a row that says whether the files have it and whether the runtime sees it.
+   2. A row that the files have and the runtime lacks is a difference. A plugin difference says whether the runtime has not installed the plugin or turns it off.
+   3. The project's `.claude/settings.json`, `.claude/settings.local.json`, and `.mcp.json` are compared byte for byte, apart from line endings.
+   4. Items that only the runtime sees, such as plugins from the user settings, are marked "Only in the runtime" but are not differences.
+6. Plugin skills match by folder name in the runtime and by catalog name in the files. The catalog uses a skill's frontmatter name, so a skill whose name differs from its folder shows as two rows.
+7. `components/EffectiveSetup.tsx` shows the result at the top of the project settings page's file column.
+8. `createContext` takes `effectiveSetup: { getHandle, exec }` so the browser tests can supply a fake runtime.
+
+### The description and keywords (spec section 6.3, item 5)
+
+1. `DescriptionSection` on the project settings page edits both fields through `PATCH /api/projects/:id`.
+2. A save locks the fields against the indexer, and a Locked tag says so.
+3. "Unlock for the indexer" sends `descriptionLocked: false`. The indexer may then replace the fields the next time it describes the project.
+
+### The task model pin (spec section 6.20, item 11)
+
+1. `GET /api/model-choices` lists Opus, Sonnet, and Haiku with the model IDs from the settings table.
+2. `ModelPinFact` on the task page edits the pin through `PATCH /api/tasks/:id`. It offers no pin, the three choices, and another model ID.
+3. A choice stores its alias, such as `sonnet`. The session manager maps an alias to the settings' model ID when a conversation starts, so the pin follows a change in Settings.
+4. A pin applies to conversations that start after the save, because each conversation keeps the model it started with.
+5. Milestone M17 built no project-level pin. Dave must first decide how a project pin relates to the project's provider model.
+
+### Browser test fakes
+
+1. `POST /__e2e/runtime-capability` stores a failed capability check for a project's repo dev container. It also resets the choice to that container.
+2. `POST /__e2e/runtime-running` makes a project's fake runtime run or stop. Only then does the effective setup read find a handle.
+3. The fake runtime's exec runs only the read scripts. It runs them with this machine's `sh` against a fixture home at `<ACC_E2E_ROOT>/setup-home`.
+4. The launcher points the runtime manager's `localClaudeDir` at the fixture host folder, so the ACC container preview never looks at the real `~/.claude`.
+5. `test/e2e/m17.spec.ts` covers every flow above, with axe in light and dark mode, keyboard checks, and 390px checks. It saves its screenshots with names that start with `m17-`.
+
+### Tests
+
+1. `test/runtime-m17.test.ts` covers the flag, the ACC container preview, the plan key, the marker parser, the effective setup read, and the model choices.
+   The read scripts run with this machine's `sh` against temp folders, and Docker is the fake in `test/helpers/fake-docker.ts`.
+2. `test/web-runtime.test.ts` covers the pure logic in `src/web/lib/runtime-logic.ts`.
 
 ## Settings and accounts gaps (milestone M18)
 

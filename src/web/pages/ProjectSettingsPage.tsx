@@ -32,6 +32,9 @@ import { reviewApi, type ProjectAgentFull } from '../review-api';
 import { Link } from '../router';
 import { tasksApi } from '../tasks-api';
 import { DiffView } from './TaskPage';
+import { EffectiveSetupPanel } from '../components/EffectiveSetup';
+import { DescriptionSection } from '../components/ProjectEdits';
+import { RuntimeChoiceSection } from '../components/RuntimeChoice';
 
 type Saved = { text: string[]; error: boolean } | null;
 
@@ -655,36 +658,6 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
   );
 }
 
-function RuntimeSection({ view, projectId }: { view: ProjectSettingsView; projectId: number }) {
-  const id = useId();
-  return (
-    <section className="panel" aria-labelledby={`${id}-t`}>
-      <div className="panel-head">
-        <h2 id={`${id}-t`}>Runtime</h2>
-        <div className="panel-tools">
-          <Link to={`/projects/${projectId}`} className="btn btn-sm btn-quiet">
-            Open the project page
-          </Link>
-        </div>
-      </div>
-      <dl className="facts">
-        <div className="facts-row">
-          <dt>Container</dt>
-          <dd>{view.runtime.choice === 'devcontainer' ? "The repo's own dev container" : view.runtime.choice === 'acc' ? 'An ACC container' : 'Not chosen yet'}</dd>
-        </div>
-        <div className="facts-row">
-          <dt>Template</dt>
-          <dd>
-            {view.runtime.template ?? 'Base image'}
-            {view.runtime.addons.length > 0 && `, with ${view.runtime.addons.join(' and ')}`}
-          </dd>
-        </div>
-      </dl>
-      <p className="hint">The project page starts the runtime and shows its capability check. This page reads the project's files, not the running container.</p>
-    </section>
-  );
-}
-
 function RulesSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
   const [text, setText] = useState('');
   const save = useSave(() => {
@@ -1139,6 +1112,7 @@ export function ProjectSettingsPage({ id }: { id: number }) {
       )}
       <div className="settings-page-grid">
         <div className="settings-files">
+          <EffectiveSetupPanel projectId={id} />
           <PluginsSection {...draftProps} />
           <McpSection {...draftProps} />
           <PermissionsSection {...draftProps} />
@@ -1172,12 +1146,13 @@ export function ProjectSettingsPage({ id }: { id: number }) {
           )}
         </div>
         <aside className="settings-db" aria-label="Settings in ACC's database">
+          {project && <DescriptionSection project={project} onSaved={setProject} />}
           <AccountSection view={view} onSaved={load} />
           <RulesSection view={view} onSaved={load} />
           <PermissionRulesSection view={view} onSaved={load} />
           <AgentsSection projectId={id} />
           <TargetsSection view={view} onSaved={load} />
-          <RuntimeSection view={view} projectId={id} />
+          {project && <RuntimeChoiceSection project={project} />}
         </aside>
       </div>
     </div>

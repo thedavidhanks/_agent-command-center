@@ -26,7 +26,11 @@
 //      machine in a temp Claude folder, so no container starts. The review
 //      module gets a fake classifier, a fake judge, and fixture global files,
 //      so no test calls Vertex or reads Dave's CLAUDE.md.
-//   9. Milestone M18 gives the GitHub login volume service a fake Docker CLI
+//   9. Milestone M17 gives the effective setup read a fake runtime. Its
+//      handle exists only after a test seeds it, and its exec runs the read
+//      scripts with this machine's `sh` against a fixture home under
+//      ACC_E2E_ROOT. Every other command is refused, and no container starts.
+//  10. Milestone M18 gives the GitHub login volume service a fake Docker CLI
 //      with in-memory volumes and a fake token reader. No test runs docker,
 //      reads a real gh volume or token, or reaches GitHub. The accounts use
 //      invented logins.
@@ -371,6 +375,48 @@ function localShell(claudeConfigDir) {
     });
 }
 
+// ---- A fake running runtime for the effective setup read (milestone M17) ------------
+const setupHome = path.join(root, 'setup-home'); // a runtime's $HOME, never Dave's
+const writeSetup = (rel, content) => {
+  const p = path.join(setupHome, rel);
+  mkdirSync(path.dirname(p), { recursive: true });
+  writeFileSync(p, typeof content === 'string' ? content : JSON.stringify(content, null, 2) + '\n');
+};
+const gwInstall = path.join(setupHome, '.claude/plugins/cache/github-workflows/github-workflow/1.4.0');
+const impInstall = path.join(setupHome, '.claude/plugins/cache/impeccable/impeccable/4.13.20');
+writeSetup('.claude/settings.json', {
+  enabledPlugins: { 'github-workflow@github-workflows': true, 'impeccable@impeccable': true },
+  env: { EXAMPLE_FLAG: 'fixture-value-never-shown' },
+  hooks: { Stop: [] },
+  permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(git push:*)'] },
+});
+writeSetup('.claude/plugins/installed_plugins.json', {
+  version: 2,
+  plugins: {
+    'github-workflow@github-workflows': [{ scope: 'user', installPath: gwInstall, version: '1.4.0' }],
+    'impeccable@impeccable': [{ scope: 'user', installPath: impInstall, version: '4.13.20' }],
+  },
+});
+writeSetup('.claude/plugins/cache/github-workflows/github-workflow/1.4.0/skills/next-issue/SKILL.md', '---\nname: next-issue\n---\n');
+writeSetup('.claude/plugins/cache/github-workflows/github-workflow/1.4.0/skills/open-pull-request/SKILL.md', '---\nname: open-pull-request\n---\n');
+writeSetup('.claude/plugins/cache/github-workflows/github-workflow/1.4.0/agents/code-writer.md', '---\nname: code-writer\n---\n');
+writeSetup('.claude/plugins/cache/impeccable/impeccable/4.13.20/skills/impeccable/SKILL.md', '---\nname: impeccable\n---\n');
+writeSetup('.claude.json', { mcpServers: { context7: { type: 'http', url: 'https://mcp.context7.com/mcp', headers: { CONTEXT7_API_KEY: 'fixture-not-a-secret' } } } });
+
+/** Projects whose fake runtime runs, by project ID. A test seeds them with /__e2e/runtime-running. */
+const runningRuntimes = new Map();
+const setupExec = (handle, argv) =>
+  new Promise((resolve) => {
+    if (argv[0] !== 'sh' || argv[1] !== '-c') {
+      resolve({ code: 1, stdout: '', stderr: 'The fake runtime runs only the read scripts.' });
+      return;
+    }
+    const child = execFile('sh', argv.slice(1), { cwd: handle.projectFolder, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: setupHome }, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) =>
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) }),
+    );
+    child.stdin?.end();
+  });
+
 /** The fake judge returns what a test sets with /__e2e/judge-next. */
 let judgeNext = () => [];
 const fakeJudge = {
@@ -396,6 +442,9 @@ const ctx = createContext(config, {
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
   hook: { configDir: volume, hostSettingsPath: path.join(hostClaude, 'settings.json') },
+  effectiveSetup: { getHandle: async (projectId) => runningRuntimes.get(projectId) ?? null, exec: setupExec },
+  // The ACC container preview checks for the host's global files. It must look in the fixture, never in the real ~/.claude (milestone M17).
+  runtime: { localClaudeDir: hostClaude, definitionsDir: path.join(workspace, '_agent-command-center', 'containers') },
   history: { storageFor: () => new RuntimeClaudeStorage(localShell(runtimeClaude)), claudeBinaryPath: '/tmp/acc/claude-e2e' },
   review: {
     classifier: fakeClassifier,
@@ -562,6 +611,65 @@ app.post('/__e2e/runtime-record', async (req) => {
 
 /** The fixture folders, so a test can change a file and force a stale plan. */
 app.get('/__e2e/paths', async () => ({ root, volume, hostClaude, runtimeClaude, records }));
+
+// ---- Test-only routes for milestone M17 ---------------------------------------------
+
+/** A capability result in which the repo's dev container fails two items, as a container with the node user would. */
+const FAILED_CHECK = (containerName) => ({
+  overall: 'fail',
+  checkedAt: new Date().toISOString(),
+  containerName,
+  items: [
+    { id: 'platform', title: 'Linux on x64 or arm64', status: 'pass', reason: 'The container runs Linux on x64 with glibc.' },
+    {
+      id: 'claude-config',
+      title: 'Shared Claude settings and a /home/vscode home',
+      status: 'fail',
+      reason: 'The remote user "node" has the home folder /home/node. The shared Claude volume stores plugin paths under /home/vscode, so plugins and skills would break.',
+    },
+    { id: 'gcloud', title: 'gcloud login for Vertex', status: 'fail', reason: "Nothing is mounted at /home/node/.config/gcloud, so Claude can't sign in to Vertex." },
+    { id: 'github', title: 'GitHub CLI and the right GitHub login', status: 'pass', reason: 'The project uses no GitHub account.' },
+    { id: 'acc-tools', title: "The ACC container's tools", status: 'pass', reason: 'The container has git. The project has no ACC template or add-ons to match.' },
+    { id: 'global-claude-md', title: 'Global CLAUDE.md matches the host', status: 'warn', reason: "The container has no global CLAUDE.md. Changes to the host's copy would not reach agents here." },
+    { id: 'nested-projects', title: 'Other projects stay hidden', status: 'pass', reason: 'The container exposes no other project folder.' },
+  ],
+});
+
+/** Stores a failed capability check for a project's repo dev container and resets its choice to that container. */
+app.post('/__e2e/runtime-capability', async (req) => {
+  const { projectId } = req.body;
+  const p = ctx.store.get(projectId);
+  const containerName = `vsc-${p.slug}`;
+  ctx.runtime.store.setChoice(projectId, 'devcontainer');
+  ctx.runtime.store.update(projectId, { kind: 'devcontainer', state: 'stopped', containerName, capability: FAILED_CHECK(containerName), recommended: 'acc' });
+  return { status: await ctx.runtime.status(projectId) };
+});
+
+/** Makes the fake runtime of a project run, so the effective setup read finds it. */
+app.post('/__e2e/runtime-running', async (req) => {
+  const { projectId, running = true } = req.body;
+  const p = ctx.store.get(projectId);
+  if (!running) {
+    runningRuntimes.delete(projectId);
+    return { running: false };
+  }
+  runningRuntimes.set(projectId, {
+    projectId,
+    kind: 'devcontainer',
+    containerId: `e2e-${projectId}`,
+    containerName: `vsc-${p.slug}`,
+    remoteUser: 'vscode',
+    remoteHome: setupHome,
+    workspaceFolder: p.containerPath,
+    projectFolder: p.containerPath,
+    arch: 'x64',
+    libc: 'glibc',
+    gitVersion: '2.56.1',
+    gitSupportsRelativeWorktrees: true,
+    startedByAcc: false,
+  });
+  return { running: true };
+});
 
 // ---- Start --------------------------------------------------------------------
 await ctx.indexer.run('startup');
