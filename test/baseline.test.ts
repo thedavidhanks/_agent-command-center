@@ -196,6 +196,83 @@ describe('Salesforce deploys', () => {
   });
 });
 
+describe('commands that ACC cannot resolve', () => {
+  // The verifier's probe on 2026-12-23 found that each of these was allowed.
+  const probe = [
+    '$(echo git) push origin main',
+    '$(echo gh) pr merge 1',
+    '`echo gh` pr merge 1',
+    '$(printf g)$(printf h) pr merge 1',
+    'G=gh; $G pr merge 1',
+    'echo main | xargs git push origin',
+    'echo main | xargs -I{} git push origin {}',
+    'setsid git push origin main',
+    'strace -f git push origin main',
+  ];
+  for (const cmd of probe) {
+    it(`blocks: ${cmd}`, () => expect(blocked(cmd)).toBe(true));
+  }
+
+  const more = [
+    'G=git; $G push origin main',
+    '${GIT:-git} push origin main',
+    'git $(echo push) origin main',
+    'git $SUB origin main',
+    'gh pr $(echo merge) 1',
+    'gh $(echo pr) merge 1',
+    'git push origin $BRANCH',
+    'git push origin "$(git rev-parse --abbrev-ref origin/HEAD)"',
+    'git -c alias.p=push p origin main',
+    'echo 1 | xargs gh pr merge',
+    'echo push origin main | xargs git',
+    'echo pr merge 1 | xargs gh',
+    'printf "main\n" | parallel git push origin',
+    'parallel git push origin ::: main',
+    'find . -maxdepth 0 -exec git push origin main \\;',
+    'find . -maxdepth 0 -exec git push origin {} \\;',
+    'timeout 30 nice -n 5 git push origin main',
+    'ionice -c 3 git push origin main',
+    'ltrace -o /tmp/x git push origin main',
+    'chroot / git push origin main',
+    'flock /tmp/lock git push origin main',
+    "flock /tmp/lock -c 'git push origin main'",
+    "su vscode -c 'git push origin main'",
+    'watch -n 5 git push origin main',
+    'taskset -c 0 git push origin main',
+    'sudo -u vscode timeout 5 xargs git push origin',
+    'echo "git push origin main" | sh',
+    'echo "gh pr merge 1" | bash',
+    'bash ./push-it.sh',
+    'python3 -c "import os; os.system(\'git push origin main\')"',
+    'node -e "require(\'child_process\').execSync(\'git push origin main\')"',
+    '$EDITOR notes.txt && git push origin issue-12-fix',
+    'xargs $(echo git) push < branches.txt',
+    'echo main | xargs -n1 sf project deploy start -o',
+  ];
+  for (const cmd of more) {
+    it(`blocks: ${cmd}`, () => expect(blocked(cmd, { ...onFeature, productionTargets: ['prod'] })).toBe(true));
+  }
+
+  const fine = [
+    'echo $HOME && ls',
+    'G=1; echo $G',
+    'git log --format="%H $(date)"',
+    'git commit -m "$(cat msg.txt)"',
+    'xargs grep -l TODO < files.txt',
+    'find . -name "*.ts" -exec grep -l foo {} \\;',
+    'timeout 60 npm test',
+    'strace -f npm test',
+    'bash ./build.sh',
+    'echo hi | sh',
+    'python3 -c "print(1)"',
+    'git push origin issue-12-fix',
+    'setsid git push origin issue-12-fix',
+  ];
+  for (const cmd of fine) {
+    it(`allows: ${cmd}`, () => expect(blocked(cmd)).toBe(false));
+  }
+});
+
 describe('baselineDenyRules', () => {
   it('lists gh pr merge and pushes to each protected branch', () => {
     const rules = baselineDenyRules({ baseBranch: 'develop', defaultBranch: 'main' });

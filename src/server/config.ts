@@ -63,7 +63,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostUserProfile: env.HOST_USERPROFILE?.trim() || null,
     vertexProjectId: env.ANTHROPIC_VERTEX_PROJECT_ID?.trim() || null,
     vertexRegion: env.CLOUD_ML_REGION?.trim() || 'global',
-    claudeBinariesDir: env.ACC_CLAUDE_BINARIES_DIR || '/opt/acc/claude',
+    claudeBinariesDir: env.ACC_CLAUDE_BIN_DIR || '/opt/acc/claude-bin',
     webDistDir: env.ACC_WEB_DIST_DIR || path.join(findPackageRoot(import.meta.dirname), 'dist', 'web'),
   };
 }

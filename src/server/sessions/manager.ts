@@ -27,7 +27,7 @@ import { baselineDenyRules, checkBaseline } from '../prompts/baseline.js';
 import type { PromptBroker } from '../prompts/broker.js';
 import { BinaryDelivery } from './binary.js';
 import { CliDockerClient, type DockerClient } from './docker.js';
-import { buildSessionEnv, parseProvider, resolveModelAlias, type GitIdentity } from './environment.js';
+import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type GitIdentity } from './environment.js';
 import { HelperTracker } from './helpers.js';
 import { AsyncQueue } from './message-queue.js';
 import { dockerRepoStateReader, EMPTY_REPO_STATE, type RepoState, type RepoStateReader } from './repo-state.js';
@@ -51,6 +51,12 @@ export interface BinaryProvider {
 /** Fetches a GitHub token inside the runtime. Returns null with a reason when it can't. */
 export type GhTokenFetcher = (handle: RuntimeHandle, login: string) => Promise<{ token: string | null; problem?: string }>;
 
+/** The parts of M5's TaskService that sessions use. */
+export interface TaskLookup {
+  workingFolder(taskId: number): { relPath: string; mode: string; worktreeRelative: boolean; worktreeRemoved: boolean };
+  setStatus?(taskId: number, status: 'active' | 'waiting' | 'done'): unknown;
+}
+
 export class SessionError extends Error {
   constructor(
     readonly statusCode: number,
@@ -73,6 +79,10 @@ export interface SessionManagerOptions {
   query?: QueryFn;
   repoState?: RepoStateReader;
   ghToken?: GhTokenFetcher;
+  /** M5's task service: the working folder and the task's status (spec section 6.13, item 7). */
+  tasks?: TaskLookup;
+  /** Runs `git worktree repair` in the runtime. Defaults to docker exec. */
+  worktreeRepair?: (handle: RuntimeHandle, worktreeDir: string) => Promise<void>;
   /** Extra SDK options, such as `maxTurns` in live tests. */
   extraOptions?: Partial<Options>;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -113,6 +123,7 @@ export class SessionManager {
   private readonly queryFn: QueryFn;
   private readonly repoState: RepoStateReader;
   private readonly ghToken: GhTokenFetcher;
+  private readonly worktreeRepair: (handle: RuntimeHandle, worktreeDir: string) => Promise<void>;
   private readonly log: (msg: string, extra?: Record<string, unknown>) => void;
   private shuttingDown = false;
 
@@ -123,6 +134,7 @@ export class SessionManager {
     this.queryFn = o.query ?? (sdkQuery as unknown as QueryFn);
     this.repoState = o.repoState ?? dockerRepoStateReader(this.docker);
     this.ghToken = o.ghToken ?? defaultGhToken(this.docker);
+    this.worktreeRepair = o.worktreeRepair ?? defaultWorktreeRepair(this.docker);
     this.log = o.log ?? (() => {});
     o.broker.setOpenPromptsListener((id, open) => this.onOpenPrompts(id, open));
   }
@@ -202,6 +214,7 @@ export class SessionManager {
       live.needsSignIn = false;
     }
     this.setState(id, 'running', null);
+    if (row.task_id !== null && this.store.task(row.task_id)?.status === 'waiting') this.o.tasks?.setStatus?.(row.task_id, 'active');
 
     const previous = this.deliveries.get(id) ?? Promise.resolve();
     const delivery = previous
@@ -309,7 +322,24 @@ export class SessionManager {
 
     const handle = await this.o.runtime.ensureRunning(project.id);
     const binPath = await this.binaries.ensure(handle);
-    const cwd = row.cwd ?? runtimeCwd(handle, project, task);
+
+    // M5 decides the folder. A removed worktree falls back to the project folder.
+    const folder = task ? this.taskFolder(task) : null;
+    const cwd = runtimeCwd(handle, folder?.relPath ?? '');
+    let resumeId = row.sdk_session_id;
+    if (row.cwd && row.cwd !== cwd && resumeId) {
+      // Claude Code finds a session by its folder, so a moved folder starts a new session.
+      this.note(id, `The task's folder changed from ${row.cwd} to ${cwd}. ACC starts a new Claude session there.`);
+      resumeId = null;
+    }
+    // A worktree with absolute links needs a repair in this runtime (spec 6.13, item 8c).
+    if (folder && folder.mode === 'worktree' && folder.relPath && !folder.worktreeRelative) {
+      try {
+        await this.worktreeRepair(handle, cwd);
+      } catch (err) {
+        this.note(id, `ACC could not run git worktree repair in ${cwd}: ${errorText(err)}`);
+      }
+    }
 
     // GitHub token and commit identity (spec section 6.10, item 3).
     let identity: GitIdentity | null = null;
@@ -382,7 +412,7 @@ export class SessionManager {
       systemPrompt: { type: 'preset', preset: 'claude_code', append },
       allowedTools: rules.allow,
       disallowedTools: [...rules.deny, ...baselineDenyRules({ baseBranch: task?.baseBranch ?? null, defaultBranch: repo.defaultBranch })],
-      ...(row.sdk_session_id ? { resume: row.sdk_session_id } : {}),
+      ...(resumeId ? { resume: resumeId } : {}),
       canUseTool: (toolName, input, opts) =>
         broker.request({
           conversationId,
@@ -403,6 +433,15 @@ export class SessionManager {
     };
 
     this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
+    this.log('starting a Claude process', {
+      conversationId: id,
+      container: handle.container,
+      cwd,
+      model: model ?? null,
+      resume: resumeId ?? null,
+      // Values such as GH_TOKEN never reach the log.
+      env: redactEnv(envResult.env),
+    });
     const current = this.store.row(id)!;
     const base = {
       totals: {
@@ -490,13 +529,7 @@ export class SessionManager {
       if (error && SIGN_IN_ERRORS.has(error)) {
         live.needsSignIn = true;
         const text = `Claude Code reported "${error}". The runtime's sign-in has expired or is missing.`;
-        this.setState(id, 'needs_signin', text);
-        this.o.bus.publish('conversation.needs_signin', {
-          conversationId: id,
-          projectId: live.projectId,
-          container: live.handle.container,
-          error,
-        });
+        this.setState(id, 'needs_signin', text, error);
       } else if (error) {
         this.store.setState(id, row.state, `Claude Code reported "${error}"`);
       }
@@ -512,10 +545,7 @@ export class SessionManager {
       const usage = this.store.upsertHelperUsage({ conversationId: id, projectId: live.projectId, taskId: live.taskId, ...u });
       this.o.bus.publish('usage.helper', { usage });
     }
-    if (live.helpers.activeCount !== before) {
-      this.store.setActiveHelpers(id, live.helpers.activeCount);
-      this.publishUsage(id);
-    }
+    if (live.helpers.activeCount !== before) this.helpersChanged(id, before, live.helpers.activeCount);
 
     if (m.type === 'system' && m.subtype === 'session_state_changed') {
       const state = (m as { state?: string }).state;
@@ -599,6 +629,43 @@ export class SessionManager {
     if (row && row.state === 'error' && !result) return;
     this.setState(id, 'idle', result ? null : undefined);
     this.armIdleTimer(live);
+    if (result && !result.is_error) this.maybeTaskDone(live);
+  }
+
+  /**
+   * Raises "finished task" (spec section 5, item 10.5) when the agent ends its
+   * work in a task: a reply ended without an error, no helper still works, and
+   * no conversation of the task runs or waits on a prompt. The task's status
+   * becomes "waiting on Dave". Dave's next message makes it active again.
+   * Dave marking the task done himself does not raise it.
+   */
+  private maybeTaskDone(live: Live): void {
+    if (live.taskId === null || live.helpers.activeCount > 0) return;
+    const task = this.store.task(live.taskId);
+    if (!task || task.status === 'done') return;
+    if (this.store.busyInTask(live.taskId) > 0) return;
+    this.o.bus.publish('task.done', { taskId: task.id, projectId: task.projectId, title: task.title });
+    if (task.status === 'active') this.o.tasks?.setStatus?.(task.id, 'waiting');
+  }
+
+  private helpersChanged(id: number, before: number, after: number): void {
+    this.store.setActiveHelpers(id, after);
+    this.o.bus.publish('conversation.helpers', { conversationId: id, activeHelpers: after });
+    if ((before > 0) !== (after > 0)) this.o.broker.setHelpersActive(id, after > 0);
+    this.publishUsage(id);
+  }
+
+  private taskFolder(task: TaskFacts): { relPath: string; mode: string; worktreeRelative: boolean } {
+    if (this.o.tasks) {
+      const wf = this.o.tasks.workingFolder(task.id);
+      return { relPath: wf.relPath, mode: wf.mode, worktreeRelative: wf.worktreeRelative };
+    }
+    const removed = task.worktreeRemovedAt !== null;
+    return {
+      relPath: task.mode === 'worktree' && !removed && task.worktreeRelPath ? task.worktreeRelPath : '',
+      mode: task.mode,
+      worktreeRelative: task.worktreeRelative,
+    };
   }
 
   private onEnd(live: Live, failure: unknown): void {
@@ -606,8 +673,9 @@ export class SessionManager {
     if (this.live.get(id) === live) this.live.delete(id);
     this.clearIdleTimer(live);
     live.queue.end();
+    const before = live.helpers.activeCount;
     live.helpers.reset();
-    this.store.setActiveHelpers(id, 0);
+    if (before !== 0) this.helpersChanged(id, before, 0);
     this.o.broker.cancelForConversation(id, 'The Claude process ended.');
     const row = this.store.row(id);
     if (!row) return;
@@ -679,7 +747,7 @@ export class SessionManager {
     else if (open === 0 && row.state === 'waiting' && this.live.has(id)) this.setState(id, 'running');
   }
 
-  private setState(id: number, state: ConversationState, error?: string | null): void {
+  private setState(id: number, state: ConversationState, error?: string | null, errorCode?: string): void {
     const previous = this.store.setState(id, state, error);
     if (previous === null) return;
     const row = this.store.row(id)!;
@@ -688,7 +756,17 @@ export class SessionManager {
     if (busy(state) && !busy(previous)) this.o.runtime.conversationActive?.(row.project_id, id);
     if (!busy(state) && busy(previous)) this.o.runtime.conversationIdle?.(row.project_id, id);
     if (previous !== state || error !== undefined) {
-      this.o.bus.publish('conversation.state', { conversationId: id, projectId: row.project_id, state, previous, error: row.last_error });
+      const live = this.live.get(id);
+      const runtimeId = live?.handle.container ?? row.runtime_container ?? undefined;
+      this.o.bus.publish('conversation.state', {
+        conversationId: id,
+        projectId: row.project_id,
+        state,
+        ...((state === 'error' || state === 'needs_signin') && row.last_error ? { error: row.last_error } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(runtimeId ? { runtimeId } : {}),
+        activeHelpers: row.active_helpers,
+      });
     }
   }
 
@@ -747,15 +825,22 @@ interface ResultLike {
   >;
 }
 
-/** The working folder inside the runtime: the task's worktree, or the project folder. */
-export function runtimeCwd(handle: RuntimeHandle, project: ProjectFacts, task: TaskFacts | null): string {
-  const wt = task?.worktreePath;
-  if (wt) {
-    if (wt === handle.workdir || wt.startsWith(`${handle.workdir}/`)) return wt;
-    const rel = path.posix.relative(project.containerPath, wt);
-    if (rel && !rel.startsWith('..') && !path.posix.isAbsolute(rel)) return path.posix.join(handle.workdir, rel);
-  }
-  return handle.workdir;
+/** The working folder inside the runtime: the task's folder relative to the project, or the project folder. */
+export function runtimeCwd(handle: RuntimeHandle, relPath: string): string {
+  const rel = relPath.replace(/^\/+|\/+$/g, '');
+  if (!rel || rel.split('/').includes('..')) return handle.workdir;
+  return path.posix.join(handle.workdir, rel);
+}
+
+function defaultWorktreeRepair(docker: DockerClient): (handle: RuntimeHandle, worktreeDir: string) => Promise<void> {
+  return async (handle, worktreeDir) => {
+    const r = await docker.exec(
+      handle.container,
+      ['git', '-c', 'safe.directory=*', '-C', handle.workdir, 'worktree', 'repair', worktreeDir],
+      { user: handle.remoteUser, timeoutMs: 30_000 },
+    );
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `git exited with ${r.code}`);
+  };
 }
 
 function defaultGhToken(docker: DockerClient): GhTokenFetcher {

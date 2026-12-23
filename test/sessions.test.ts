@@ -24,6 +24,7 @@ describe('session manager', () => {
   let repo: RepoState;
   let runtime: StaticRuntimeProvider;
   let alphaId: number;
+  let repairs: string[];
 
   const open = async () => {
     ctx = createContext(f.config, {
@@ -34,6 +35,9 @@ describe('session manager', () => {
         binaries: { ensure: async () => '/tmp/acc/claude-test' },
         repoState: async () => repo,
         ghToken: async () => ({ token: TOKEN }),
+        worktreeRepair: async (_h, dir) => {
+          repairs.push(dir);
+        },
       },
     });
     app = await buildApp(ctx);
@@ -45,6 +49,7 @@ describe('session manager', () => {
     buildStandardWorkspace(f);
     sdk = fakeSdk();
     events = [];
+    repairs = [];
     repo = { currentBranch: 'issue-1', upstream: 'origin/issue-1', defaultBranch: 'main', salesforceDefaultTarget: null };
     runtime = new StaticRuntimeProvider(HANDLE);
     await open();
@@ -116,20 +121,56 @@ describe('session manager', () => {
     expect(o.env!.HOME).toBeUndefined();
   });
 
+  const insertTask = (relative = 0) =>
+    Number(
+      ctx.db
+        .prepare(
+          `INSERT INTO tasks (project_id, title, done_criteria, branch, base_branch, work_mode, worktree_rel_path, worktree_relative, model_pin, created_at, updated_at)
+           VALUES (?, 'Fix it', 'All tests pass and the README explains the flag.', 'issue-1', 'develop', 'worktree', '.claude/worktrees/issue-1', ?, 'haiku', 'now', 'now')`,
+        )
+        .run(alphaId, relative).lastInsertRowid,
+    );
+
   it('uses the task worktree, its pin, and its done criteria', async () => {
-    const t = ctx.db
-      .prepare(
-        `INSERT INTO tasks (project_id, title, done_criteria, branch, base_branch, worktree_path, model_pin, created_at, updated_at)
-         VALUES (?, 'Fix it', 'All tests pass and the README explains the flag.', 'issue-1', 'develop', ?, 'haiku', 'now', 'now')`,
-      )
-      .run(alphaId, `${f.workspace}/alpha/.claude/worktrees/issue-1`);
-    const c = ctx.sessions.create({ projectId: alphaId, taskId: Number(t.lastInsertRowid) });
+    const taskId = insertTask();
+    const c = ctx.sessions.create({ projectId: alphaId, taskId });
     ctx.sessions.send(c.id, 'go');
     const q = await sdk.next();
     expect(q.options.cwd).toBe('/workspaces/alpha/.claude/worktrees/issue-1');
+    // An absolute-path worktree gets git worktree repair first (spec 6.13, item 8c).
+    expect(repairs).toEqual(['/workspaces/alpha/.claude/worktrees/issue-1']);
     expect(q.options.model).toBe('claude-haiku-4-5');
     expect((q.options.systemPrompt as { append: string }).append).toContain('All tests pass and the README explains the flag.');
     expect(q.options.disallowedTools).toContain('Bash(git push origin develop:*)');
+  });
+
+  it('falls back to the project folder when the worktree is removed', async () => {
+    const taskId = insertTask(1);
+    ctx.db.prepare("UPDATE tasks SET worktree_removed_at = 'now' WHERE id = ?").run(taskId);
+    const c = ctx.sessions.create({ projectId: alphaId, taskId });
+    ctx.sessions.send(c.id, 'go');
+    const q = await sdk.next();
+    expect(q.options.cwd).toBe('/workspaces/alpha');
+    expect(repairs).toEqual([]);
+  });
+
+  it('raises task.done when the agent finishes its work in a task', async () => {
+    const taskId = insertTask(1);
+    const c = ctx.sessions.create({ projectId: alphaId, taskId });
+    ctx.sessions.send(c.id, 'go');
+    const q = await sdk.next();
+    q.emit(msg.init('sess-task'));
+    q.emit(msg.result({ session_id: 'sess-task' }));
+    await until(() => ofType('task.done').length === 1);
+    expect(ofType('task.done')[0]!.data).toEqual({ taskId, projectId: alphaId, title: 'Fix it' });
+    expect(ctx.tasks.task(taskId).status).toBe('waiting');
+    // Dave answers, and the task is active again.
+    ctx.sessions.send(c.id, 'one more thing');
+    expect(ctx.tasks.task(taskId).status).toBe('active');
+    // An error result does not count as finished.
+    q.emit(msg.result({ session_id: 'sess-task', is_error: true, subtype: 'error_during_execution' }));
+    await until(() => state(c.id) === 'error');
+    expect(ofType('task.done')).toHaveLength(1);
   });
 
   it('rejects a task from another project', () => {
@@ -299,8 +340,9 @@ describe('session manager', () => {
     await until(() => state(id) === 'needs_signin');
     await new Promise((r) => setTimeout(r, 20));
     expect(state(id)).toBe('needs_signin');
-    const e = ofType('conversation.needs_signin')[0]!.data as { conversationId: number; container: string; error: string };
-    expect(e).toMatchObject({ conversationId: id, container: 'acc-test-alpha', error: 'cloud_credential_error' });
+    const e = ofType('conversation.state').find((x) => (x.data as { state: string }).state === 'needs_signin')!.data;
+    expect(e).toMatchObject({ conversationId: id, projectId: alphaId, errorCode: 'cloud_credential_error', runtimeId: 'acc-test-alpha', activeHelpers: 0 });
+    expect((e as { error?: string }).error).toContain('cloud_credential_error');
     // Dave signs in and sends again: the conversation runs.
     ctx.sessions.send(id, 'try again');
     expect(state(id)).toBe('running');
@@ -324,7 +366,7 @@ describe('session manager', () => {
     const ask = async (q: FakeQuery, tool: string, input: Record<string, unknown>, suggestions?: PermissionUpdate[]) => {
       const pending = q.canUseTool(tool, input, { suggestions });
       await until(() => ofType('prompt.created').length > 0);
-      const prompt = (ofType('prompt.created').at(-1)!.data as { prompt: Prompt }).prompt;
+      const prompt = ctx.broker.get((ofType('prompt.created').at(-1)!.data as { promptId: number }).promptId)!;
       return { pending, prompt };
     };
 
@@ -411,6 +453,36 @@ describe('session manager', () => {
         },
       });
       expect(ctx.broker.get(prompt.id)!.status).toBe('answered');
+    });
+
+    it("publishes main's prompt events with a summary and an outcome", async () => {
+      const { id, q } = await start();
+      const { pending, prompt } = await ask(q, 'Bash', { command: 'npm test', description: 'Run the tests' });
+      expect(ofType('prompt.created').at(-1)!.data).toEqual({
+        promptId: prompt.id,
+        conversationId: id,
+        projectId: alphaId,
+        kind: 'permission',
+        helpersActive: false,
+        source: 'acc',
+        summary: 'Run `npm test` (Run the tests)',
+        toolName: 'Bash',
+      });
+      // A helper starts while the prompt is open.
+      q.emit(msg.toolUse('toolu_H', 'Agent', { subagent_type: 'Explore', description: 'look', prompt: 'p' }));
+      await until(() => ofType('prompt.updated').length === 1);
+      expect(ofType('prompt.updated')[0]!.data).toEqual({ promptId: prompt.id, helpersActive: true });
+      expect(ofType('conversation.helpers').at(-1)!.data).toEqual({ conversationId: id, activeHelpers: 1 });
+      expect(ctx.broker.get(prompt.id)!.helpersActive).toBe(true);
+      await answer(prompt.id, { decision: 'allow_once' });
+      await pending;
+      expect(ofType('prompt.answered').at(-1)!.data).toEqual({ promptId: prompt.id, outcome: 'allowed' });
+
+      const second = await ask(q, 'AskUserQuestion', { questions: [{ question: 'Pick one?', header: 'P', options: [], multiSelect: false }] });
+      expect((ofType('prompt.created').at(-1)!.data as { summary: string; kind: string }).summary).toBe('Pick one?');
+      q.controller.abort();
+      await second.pending;
+      expect(ofType('prompt.answered').at(-1)!.data).toEqual({ promptId: second.prompt.id, outcome: 'cancelled' });
     });
 
     it('cancels prompts that the SDK aborts', async () => {

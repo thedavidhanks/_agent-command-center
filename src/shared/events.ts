@@ -10,6 +10,7 @@
 //     }
 //   }
 
+import type { Alert, AlertCounts } from './alerts.js';
 import type { IndexRunStats } from './types.js';
 
 export interface ServerEventMap {
@@ -20,6 +21,57 @@ export interface ServerEventMap {
   'index.finished': { stats: IndexRunStats };
   'index.failed': { error: string };
   'project.updated': { projectId: number };
+
+  // Alerts and sign-in (milestone M4). See docs/build/DEVELOPING.md, "Events".
+  // M3 publishes the prompt and conversation events, M2 publishes the runtime
+  // events, and M5 publishes task.done. The alert service only subscribes.
+  'prompt.created': PromptCreatedEvent;
+  'prompt.updated': { promptId: number; helpersActive?: boolean; answerInVscode?: boolean };
+  'prompt.answered': { promptId: number; outcome?: PromptOutcome };
+  'conversation.state': ConversationStateEvent;
+  'conversation.helpers': { conversationId: number; activeHelpers: number };
+  'runtime.failed': { runtimeId: string; projectId?: number | null; error: string; fixCommand?: string };
+  'runtime.ready': { runtimeId: string; projectId?: number | null };
+  'task.done': { taskId: number; projectId: number; title: string };
+  // The alert service publishes these.
+  'alert.raised': { alert: Alert };
+  'alert.updated': { alert: Alert };
+  'alert.resolved': { alert: Alert; nextAlertId: number | null };
+  'alerts.counts': AlertCounts;
+  'signin.recorded': { at: string; source: 'auth_check' | 'terminal' | 'manual' };
+}
+
+/** Conversation states from spec section 5, item 4. The conversations table allows these. */
+export type ConversationState = 'running' | 'waiting' | 'idle' | 'needs_signin' | 'error' | 'interrupted' | 'in_vscode';
+
+/** How a prompt ended. The prompts table allows these statuses. */
+export type PromptOutcome = 'allowed' | 'denied' | 'answered' | 'closed_elsewhere' | 'cancelled';
+
+/** A new prompt from canUseTool or from the outside-session hook (spec section 6.7). */
+export interface PromptCreatedEvent {
+  promptId: number;
+  conversationId: number | null;
+  projectId: number | null;
+  kind: 'permission' | 'question';
+  /** True when a helper of the conversation is still working (spec section 6.9, item 5). */
+  helpersActive: boolean;
+  source?: 'acc' | 'outside';
+  /** A one-line summary, such as the command or the first question. */
+  summary?: string;
+  toolName?: string;
+}
+
+/** A conversation changed state (spec sections 6.6 and 6.8, item 1). */
+export interface ConversationStateEvent {
+  conversationId: number;
+  projectId?: number | null;
+  state: ConversationState;
+  /** The error text when the state is "error" or "needs_signin". */
+  error?: string;
+  /** The SDK error code, such as authentication_failed (spec section 6.8, item 1). */
+  errorCode?: string;
+  runtimeId?: string;
+  activeHelpers?: number;
 }
 
 export type ServerEventType = keyof ServerEventMap;

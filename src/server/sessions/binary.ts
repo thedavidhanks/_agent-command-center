@@ -116,7 +116,7 @@ export class BinaryDelivery {
     if (!local) {
       throw new Error(
         `ACC has no Claude binary for ${platform}. Install @anthropic-ai/claude-agent-sdk-${platform}@<SDK version> ` +
-          `or put the binary at <ACC_CLAUDE_BINARIES_DIR>/${platform}/claude.`,
+          `or put the binary at <ACC_CLAUDE_BIN_DIR>/${platform}/claude.`,
       );
     }
 

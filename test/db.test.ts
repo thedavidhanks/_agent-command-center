@@ -46,12 +46,12 @@ describe('migrations', () => {
     const db = openDatabase(file);
     expect(migrate(db)).toEqual([]);
     const rows = db.prepare('SELECT version, name FROM schema_migrations').all();
-    const all = listMigrations();
-    expect(rows).toEqual(all.map((m) => ({ version: m.version, name: m.name })));
+    const shipped = listMigrations().map((m) => ({ version: m.version, name: m.name }));
     expect(rows[0]).toEqual({ version: 1, name: 'core' });
+    expect(rows).toEqual(shipped);
     db.close();
     const again = openDatabase(file);
-    expect(again.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: all.length });
+    expect(again.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: shipped.length });
     again.close();
   });
 

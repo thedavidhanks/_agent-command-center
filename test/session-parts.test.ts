@@ -246,13 +246,10 @@ describe('small helpers', () => {
     expect(parseRepoState('branch=\nupstream=\ndefault=\n')).toEqual({ currentBranch: null, upstream: null, defaultBranch: null, salesforceDefaultTarget: null });
   });
 
-  it('maps a task worktree into the runtime', () => {
-    const project = { id: 1, name: 'demo', containerPath: '/workspace/demo', account: 'none' as const, providerJson: null, modelPin: null, productionTargets: [], hasGit: true };
-    const task = { id: 1, projectId: 1, title: 't', doneCriteria: null, branch: 'b', baseBranch: 'main', worktreePath: '/workspace/demo/.claude/worktrees/b', modelPin: null };
-    expect(runtimeCwd(HANDLE, project, task)).toBe('/workspaces/demo/.claude/worktrees/b');
-    expect(runtimeCwd(HANDLE, project, { ...task, worktreePath: '/workspaces/demo/.claude/worktrees/c' })).toBe('/workspaces/demo/.claude/worktrees/c');
-    expect(runtimeCwd(HANDLE, project, { ...task, worktreePath: '/elsewhere' })).toBe('/workspaces/demo');
-    expect(runtimeCwd(HANDLE, project, null)).toBe('/workspaces/demo');
+  it('maps a task folder into the runtime', () => {
+    expect(runtimeCwd(HANDLE, '.claude/worktrees/b')).toBe('/workspaces/demo/.claude/worktrees/b');
+    expect(runtimeCwd(HANDLE, '')).toBe('/workspaces/demo');
+    expect(runtimeCwd(HANDLE, '../elsewhere')).toBe('/workspaces/demo');
   });
 
   it('builds the system prompt append', () => {

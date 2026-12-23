@@ -2,8 +2,9 @@
 // (spec sections 6.6 and 6.7). This file also adds the session and prompt
 // events to the event bus.
 
-/** Spec section 6.6, item 9, and section 6.8, item 1. */
-export type ConversationState = 'running' | 'waiting' | 'idle' | 'needs_signin' | 'error' | 'interrupted' | 'in_vscode';
+import type { ConversationState } from './events.js';
+
+export type { ConversationState };
 
 export interface ConversationTotals {
   inputTokens: number;
@@ -125,16 +126,13 @@ export interface HelperUsage {
   costUsd: number | null;
 }
 
+// Main's events.ts defines prompt.created, prompt.updated, prompt.answered,
+// conversation.state, conversation.helpers, and task.done, which the alerts
+// module consumes. The events below add what the browser needs to show a
+// conversation live.
 declare module './events.js' {
   interface ServerEventMap {
     'conversation.created': { conversation: Conversation };
-    'conversation.state': {
-      conversationId: number;
-      projectId: number;
-      state: ConversationState;
-      previous: ConversationState;
-      error: string | null;
-    };
     'conversation.message': { conversationId: number; message: ConversationMessage };
     'conversation.usage': {
       conversationId: number;
@@ -142,18 +140,8 @@ declare module './events.js' {
       modelUsage: Record<string, ModelUsageTotals>;
       activeHelpers: number;
     };
-    /** For the alerts module (spec section 6.8, item 1). */
-    'conversation.needs_signin': {
-      conversationId: number;
-      projectId: number;
-      container: string | null;
-      error: string;
-    };
     /** The PreToolUse hook blocked a command (spec section 6.7, item 18). */
     'conversation.baseline_blocked': { conversationId: number; command: string; reason: string };
-    /** For the alerts module and the browser (spec section 6.7, item 2). */
-    'prompt.created': { prompt: Prompt };
-    'prompt.answered': { prompt: Prompt };
     'usage.helper': { usage: HelperUsage };
   }
 }

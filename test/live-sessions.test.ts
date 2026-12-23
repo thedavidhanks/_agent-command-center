@@ -58,10 +58,10 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
     await until(() => {
       if (onPrompt) {
         for (const e of ofType('prompt.created')) {
-          const p = (e.data as { prompt: Prompt }).prompt;
-          if (!seenPrompts.has(p.id) && p.conversationId === conversationId) {
-            seenPrompts.add(p.id);
-            void onPrompt(p);
+          const { promptId, conversationId: cid } = e.data as { promptId: number; conversationId: number | null };
+          if (!seenPrompts.has(promptId) && cid === conversationId) {
+            seenPrompts.add(promptId);
+            void onPrompt(ctx.broker.get(promptId)!);
           }
         }
       }

@@ -89,8 +89,12 @@ export interface TaskFacts {
   doneCriteria: string | null;
   branch: string | null;
   baseBranch: string | null;
-  /** The worktree's path in ACC's container. */
-  worktreePath: string | null;
+  status: 'active' | 'waiting' | 'done';
+  mode: 'worktree' | 'main_checkout' | 'project_folder';
+  /** Relative to the project root, such as `.claude/worktrees/issue-3-fix`. */
+  worktreeRelPath: string | null;
+  worktreeRelative: boolean;
+  worktreeRemovedAt: string | null;
   modelPin: string | null;
 }
 
@@ -427,7 +431,10 @@ export class ConversationsStore {
 
   task(id: number): TaskFacts | null {
     const r = this.db
-      .prepare('SELECT id, project_id, title, done_criteria, branch, base_branch, worktree_path, model_pin FROM tasks WHERE id = ?')
+      .prepare(
+        `SELECT id, project_id, title, done_criteria, branch, base_branch, status, work_mode, worktree_rel_path,
+           worktree_relative, worktree_removed_at, model_pin FROM tasks WHERE id = ?`,
+      )
       .get(id) as
       | {
           id: number;
@@ -436,7 +443,11 @@ export class ConversationsStore {
           done_criteria: string | null;
           branch: string | null;
           base_branch: string | null;
-          worktree_path: string | null;
+          status: TaskFacts['status'];
+          work_mode: TaskFacts['mode'];
+          worktree_rel_path: string | null;
+          worktree_relative: number;
+          worktree_removed_at: string | null;
           model_pin: string | null;
         }
       | undefined;
@@ -448,9 +459,26 @@ export class ConversationsStore {
       doneCriteria: r.done_criteria,
       branch: r.branch,
       baseBranch: r.base_branch,
-      worktreePath: r.worktree_path,
+      status: r.status,
+      mode: r.work_mode,
+      worktreeRelPath: r.worktree_rel_path,
+      worktreeRelative: r.worktree_relative === 1,
+      worktreeRemovedAt: r.worktree_removed_at,
       modelPin: r.model_pin,
     };
+  }
+
+  /** Conversations of a task that run or wait, plus open prompts in the task. */
+  busyInTask(taskId: number): number {
+    const c = this.db
+      .prepare("SELECT COUNT(*) AS n FROM conversations WHERE task_id = ? AND state IN ('running', 'waiting')")
+      .get(taskId) as { n: number };
+    const p = this.db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM prompts p JOIN conversations c ON c.id = p.conversation_id WHERE c.task_id = ? AND p.status = 'open'",
+      )
+      .get(taskId) as { n: number };
+    return c.n + p.n;
   }
 
   /** Enabled ACC project rules, oldest first (spec section 6.19, item 13.1). */

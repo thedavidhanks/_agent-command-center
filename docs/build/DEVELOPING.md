@@ -14,9 +14,31 @@ Run this line in every shell before `node` or `npm`:
 export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
 ```
 
+## Installing
+
+The project's `.npmrc` sets `ignore-scripts=true`.
+As a result, npm runs no install script of any dependency.
+
+1. better-sqlite3 13 ships prebuilt binaries in its `prebuilds/` folder.
+   It has binaries for Linux x64 and arm64 (glibc and musl), macOS, and Windows.
+   Its loader picks the matching binary at run time.
+2. The package also ships a `binding.gyp` file.
+   During `npm ci`, npm ignores the package's `"gypfile": false` setting, because the lockfile does not record it.
+   npm would therefore run `node-gyp rebuild`.
+3. That rebuild needs a full Python.
+   The dev container's Python lacks the `shlex` module, so the rebuild fails and `npm ci` fails with it.
+4. esbuild and rolldown get their binaries from optional platform packages.
+   They work without their install scripts.
+5. A plain `npm ci` therefore works on x64 and arm64 without Python or a compiler.
+
+A future dependency might truly need its install script.
+In that case, run `npm rebuild <package> --ignore-scripts=false` after `npm ci`, and record the reason here.
+The setting does not affect `npm test`, `npm run`, or a global install such as `npm install -g`.
+
 ## Commands
 
-1. `npm install` installs the pinned dependencies.
+1. `npm ci` installs the pinned dependencies from `package-lock.json`.
+   Use `npm install` only to add or change a dependency.
 2. `npm run dev` starts the server with `tsx watch` and starts Vite on port 5173.
    Open `http://127.0.0.1:5173`. Vite proxies `/api` and `/ws` to the server.
 3. `npm run build` builds the front end into `dist/web` and the server into `dist/node`.
@@ -52,7 +74,8 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ANTHROPIC_VERTEX_PROJECT_ID` | none | Vertex project for the indexer. Without it, indexing records an error and search uses names only. |
 | `CLOUD_ML_REGION` | `global` | Vertex region. |
 | `ACC_WEB_DIST_DIR` | `dist/web` | Folder of the built front end. |
-| `ACC_CLAUDE_BINARIES_DIR` | `/opt/acc/claude` | Extra Claude binaries for other container platforms, laid out as `<platform>/claude` (spec section 6.6, item 3). |
+| `TZ` | none | The container's time zone. The sign-in reminders use it unless the `signin.timeZone` setting names a zone. Without `TZ`, Node uses UTC. |
+| `ACC_CLAUDE_BIN_DIR` | `/opt/acc/claude-bin` | Claude binaries for container platforms, laid out as `<platform>/claude` (spec section 6.6, item 3). |
 
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
@@ -72,12 +95,22 @@ Each test builds its own temp folder under the system temp folder.
    10. `settings.ts` holds settings with defaults, including the model IDs.
    11. `security.ts` rejects requests whose Host or Origin header is not local.
    12. `db/` opens SQLite and runs migrations.
-   13. `sessions/` runs conversations (spec section 6.6). Its parts are listed below.
-   14. `prompts/` holds the prompt broker and the baseline deny check (spec section 6.7).
+   13. `git/` runs git against the mounted project folders (spec section 6.13).
+   14. `tasks/` holds the task service, the task store, branch name proposals,
+       the GitHub issue source, and the runtime git probe (spec section 6.13).
+   15. `alerts/` holds the alert service, its event wiring, its routes, and the injectable clock (spec sections 6.8 and 6.9).
+   16. `auth/` holds the sign-in settings, the auth monitor, the scheduled reminders, and their routes (spec section 6.8).
+   17. `sessions/` runs conversations (spec section 6.6). Its parts are listed below.
+   18. `prompts/` holds the prompt broker and the baseline deny check (spec section 6.7).
 2. `src/shared/` holds types that the server and the browser share.
+   `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
+   `tasks.ts` defines the task, git, and worktree types and adds the task events.
 3. `src/web/` holds the React front end.
+   1. `router.tsx` is a minimal History API router. `Routes.tsx` picks the page.
+   2. `ProjectPage.tsx` serves `/projects/:id`. `TaskPage.tsx` serves `/tasks/:id`.
 4. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
+   `test/helpers/git-fixture.ts` builds git repos in the temp folder with a private git config.
 
 ## Sessions and prompts
 
@@ -103,7 +136,7 @@ Milestone M3 added these modules.
 4. `sessions/binary.ts` copies the Claude binary to `/tmp/acc/claude-<version>` with `docker cp`.
    1. It copies only when the file is missing.
    2. It checks the copy against the SDK's `manifest.json` checksum when the container has `sha256sum`.
-   3. It looks for the binary in `ACC_CLAUDE_BINARIES_DIR` first and then in the SDK's platform package.
+   3. It looks for the binary in `ACC_CLAUDE_BIN_DIR` (default `/opt/acc/claude-bin`) first and then in the SDK's platform package.
 5. `sessions/environment.ts` builds the Claude process's environment from scratch.
 6. `sessions/helpers.ts` counts active helpers and collects their usage.
 7. `sessions/repo-state.ts` reads the branch, the upstream, and the default branch inside the container.
@@ -154,10 +187,53 @@ The command keeps running in the container.
        A multi-select answer may be a list of labels.
 11. `GET /api/projects/:id/permission-rules` lists the project's stored permission rules.
 
-The WebSocket at `/ws` also sends these events:
-`conversation.created`, `conversation.state`, `conversation.message`, `conversation.usage`,
-`conversation.needs_signin`, `conversation.baseline_blocked`, `prompt.created`, `prompt.answered`, and `usage.helper`.
-`src/shared/sessions.ts` defines their data.
+### Session events
+
+1. Sessions publish main's events from `src/shared/events.ts`, which the alerts module consumes.
+   1. `prompt.created` carries the prompt ID, the conversation, the project, the kind, `helpersActive`, and a one-line `summary`.
+   2. `prompt.updated` reports a change of `helpersActive` on an open prompt.
+   3. `prompt.answered` carries the outcome: allowed, denied, answered, or cancelled.
+   4. `conversation.state` carries the state, the error text for error and needs sign-in, `errorCode` for sign-in errors, `runtimeId`, and `activeHelpers`.
+      The `runtimeId` is the runtime's container name.
+   5. `conversation.helpers` reports a change of the active helper count.
+   6. `task.done` reports a finished task. The next section explains when it fires.
+2. Sessions also publish events that only the browser needs.
+   `src/shared/sessions.ts` defines `conversation.created`, `conversation.message`, `conversation.usage`, `conversation.baseline_blocked`, and `usage.helper`.
+3. ACC does not store `stream_event` messages.
+   ACC does not turn on partial messages, so Claude Code sends none.
+   If one arrives, the session manager skips it, because it repeats text that the full assistant message also holds.
+
+### When a task counts as finished
+
+Spec section 5, item 10.5, lists "a finished task" as an alert.
+ACC publishes `task.done` when the agent ends its work in a task.
+
+1. A reply in one of the task's conversations ended without an error.
+2. Dave did not stop the reply.
+3. No helper of that conversation still works.
+4. No conversation of the task runs or waits on a prompt.
+5. The task is not already done.
+
+The task's status then becomes "waiting on Dave".
+Dave's next message in the task makes it active again.
+Marking the task done by hand does not publish `task.done`, because Dave already knows.
+The alert repeats after each finished reply, but the alerts module keeps one open alert per task.
+
+### Baseline limits
+
+The PreToolUse hook denies a command when it can't resolve it and the text mentions a push, a merge, or a deploy.
+That covers substitutions, variables, `xargs` and similar runners, shells that read a script or input, and inline interpreter code.
+These limits remain.
+
+1. A git alias set in a config file, such as `git p` for `git push`, is not resolved.
+   An alias set on the command line with `git -c alias.p=push` is denied.
+2. `git -C <folder> push` is judged with the branch state of the command's working folder, not of `<folder>`.
+   A push to a protected branch name is still denied, because the branch names are checked in the command.
+   A plain `git push` in another repo uses the wrong upstream.
+3. A script file that an earlier command wrote is not read.
+   Running it with `bash file` is denied only when the command text mentions a push, a merge, or a deploy.
+4. A deny may hit a harmless command, such as `$EDITOR notes && git push origin feature`.
+   The agent then splits the command.
 
 ## Database migrations
 
@@ -166,6 +242,8 @@ The WebSocket at `/ws` also sends these events:
 3. The `schema_migrations` table records each applied migration.
 4. Never edit a migration that has shipped. Add a new one with the next number.
 5. `001_core.sql` creates the core tables from spec section 6.18.
+   `005_tasks.sql` adds task columns for the work mode, worktree, links, and runtime git version.
+   `004_alerts.sql` adds the runtime, helper state, details, and opened time to the alerts table.
    Later milestones add catalog items, permission bundles, warning signs,
    findings, applied changes, agent suggestions, and trials.
 6. `003_sessions.sql` adds the columns that sessions and prompts need.
@@ -194,3 +272,157 @@ The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `mo
 6. `GET /api/index` returns the indexer's status.
 7. `POST /api/index` starts an index run. Add `?force=1` to describe every unlocked project again.
 8. `GET /ws` is a WebSocket. It sends every event from the event bus as JSON.
+
+### Tasks, branches, and files (spec section 6.13)
+
+1. `GET /api/projects/:id/tasks` lists the project's tasks.
+2. `POST /api/projects/:id/tasks/preview` returns what the start button will do.
+   The body holds `name`, and optionally `description`, `doneCriteria`, `mode`,
+   `branch`, `base`, `modelPin`, `asanaUrl`, and `issue`.
+3. `POST /api/projects/:id/tasks` starts the task. The body is the preview body plus
+   the preview's `planKey`. The server plans again and answers 409 with the new preview
+   when the plan differs from the one that Dave saw.
+4. `GET /api/projects/:id/branches` returns the default branch, the current branch, and all branches.
+5. `GET /api/projects/:id/worktrees` lists every worktree. Each one says whether it is the
+   main checkout, an ACC task, or another worktree, such as one that a helper made.
+6. `GET /api/projects/:id/issues` lists open GitHub issues. It answers 503 until the
+   runtime manager can run `gh` in the project's runtime.
+7. `GET /api/tasks/:id` returns the task and its working folder.
+8. `PATCH /api/tasks/:id` edits `name`, `description`, `doneCriteria`, `modelPin`,
+   `asanaUrl`, or `status` (`active` or `waiting`).
+9. `POST /api/tasks/:id/done` marks the task done. It reports commits that no remote holds.
+10. `GET /api/tasks/:id/done-report` returns the same report without a change.
+11. `POST /api/tasks/:id/worktree/remove` with `{"confirm": true}` removes a done task's
+    clean worktree. It never deletes the branch and never pushes.
+12. `GET /api/tasks/:id/changes` lists changed files against the base. It compares from the
+    merge base and includes uncommitted work in the task's folder.
+13. `GET /api/tasks/:id/diff?path=` returns a unified diff for one file, or for all files
+    without `path`. A diff over 2 MiB is cut and marked `truncated`.
+14. `GET /api/tasks/:id/tree?path=&ref=` lists one folder at the task's branch or at `ref`.
+15. `GET /api/tasks/:id/file?path=&ref=` returns a text file. It refuses binary files and
+    files over 1 MiB.
+
+The bus carries `task.created`, `task.updated`, and `task.worktree_removed`.
+
+## Git safety
+
+The git service runs in ACC's container, and that container holds the Docker socket.
+Agents can write to a project's `.git` folder from their own containers.
+The git service therefore follows these rules.
+
+1. It runs git with `execFile`, never through a shell.
+2. Every call sets `core.hooksPath=/dev/null`, `core.fsmonitor=false`, and `core.pager=cat`.
+3. Diff calls pass `--no-ext-diff` and `--no-textconv`.
+4. Calls that read or write a working tree replace every configured filter driver with `cat`.
+   A task worktree therefore holds Git LFS pointer files instead of LFS content.
+   An agent can run `git lfs pull` in its own container.
+5. Each ref must pass `assertRef`, which rejects a leading `-` and revision syntax.
+   Each path must pass `normalizeRepoPath`, which rejects `..`, absolute paths, and `.git`.
+6. User values follow `--` or `--end-of-options`, or they sit inside a `<commit>:<path>` argument.
+7. Only worktree creation, removal, and repair write to a repo.
+   The task service calls them only after Dave presses a button that named the change.
+8. A new task branch gets `--no-track`, so a plain `git push` can't send it to the base branch.
+
+## Relative worktree paths (spec section 6.13, items 8a to 8c, and section 11, item 12)
+
+1. ACC's own git (2.56) creates every task worktree.
+2. The runtime's git decides the path style, because that git must keep working in the repo.
+3. ACC uses `--relative-paths` only when the runtime has git 2.48 or later.
+4. ACC uses absolute paths when the runtime's git is older or unknown.
+   Until the runtime manager (M2) reports versions, every version is unknown.
+5. For an absolute-path worktree, ACC runs `git worktree repair` before each of its own
+   git operations on the worktree. The session manager must do the same in the runtime.
+6. ACC never runs a plain `git worktree repair` on a relative-path worktree.
+   Plain repair rewrites relative links as absolute ones.
+7. The runtime manager plugs in through the `RuntimeGitProbe` interface in
+   `src/server/tasks/runtime-git.ts`. It is passed to `createContext` as `runtimeGit`.
+8. The runtime manager also plugs in a `CommandExecutor` as `commandExecutor`.
+   The issue list runs `gh issue list` through it, under the project's GitHub account.
+9. `GET /api/alerts` returns `{ needYou, later, counts }`. Both lists are in the order of spec section 6.9.
+10. `GET /api/alerts/counts` returns `{ needYou, later, openFindings }`. `openFindings` stays 0 until Phase 5.
+11. `GET /api/alerts/next` returns `{ alert }`, the first alert in the "needs you" list, or null.
+12. `GET /api/alerts/:id` returns one alert.
+13. `POST /api/alerts/:id/open` records that Dave opened the alert. Opening a postponed alert moves it out of Later.
+14. `POST /api/alerts/:id/later` postpones the alert. It returns `{ alert, nextAlertId, counts }`.
+15. `POST /api/alerts/:id/resolve` resolves the alert. It returns `{ alert, nextAlertId, counts }`.
+    The browser opens `nextAlertId` next (spec section 6.9, item 7).
+    A question or permission alert answers 409, because answering the prompt resolves it.
+    Add `?force=1` to dismiss a stale prompt alert anyway.
+16. `GET /api/settings/signin` returns the sign-in settings, the effective zone, the last Google sign-in, its end, the open reminder, and the last check results.
+17. `PUT /api/settings/signin` changes `lifetimeHours`, `eveningTime`, `morningTime`, `timeZone`, or `checkIntervalMinutes`.
+    An empty `timeZone` means the container's zone.
+18. `POST /api/settings/signin/signed-in` records a Google sign-in at the current time.
+    It stands in for the browser terminal, which will record the time itself (spec section 6.8, item 5).
+19. `POST /api/settings/signin/check` runs the auth checks in every running runtime now.
+
+## Alerts
+
+The alert service lives in `src/server/alerts/alert-service.ts`.
+`context.ts` exposes it as `ctx.alerts`.
+Other modules can call it directly or publish the events in the next section.
+
+1. `raise(input)` adds an alert. Its input names the kind, the title, and optional references.
+   An open alert with the same `dedupeKey` is updated instead of duplicated.
+   A raise does not end a postponement unless `bump: true` is set.
+   Only the hourly reminder repeat sets `bump`.
+2. `resolve(id)` and `resolveByKey(key)` resolve an alert. They return the next alert's ID.
+3. `postpone(id)` moves an alert to Later. `open(id)` records an open and ends a postponement.
+4. `list()`, `next()`, and `counts()` read the list.
+5. `setHelpersActive(conversationId, active)` moves that conversation's permission prompts between ranks 3 and 4.
+6. Each change publishes `alert.raised`, `alert.updated`, or `alert.resolved`, and then `alerts.counts`.
+
+The kinds are `signin`, `signin_reminder`, `question`, `permission`, `runtime_failed`, `conversation_error`, `container_choice`, and `task_done`.
+`sortAlerts` in `src/shared/alerts.ts` orders them by spec section 6.9, item 5.
+Within one rank, a reminder that a repeat bumped comes first, and then the longest-waiting alert comes first.
+
+An alert keeps a reference to a project, conversation, task, or prompt only when that row exists.
+The dedupe key always carries the ID, so later events still find the alert.
+
+## Events
+
+`src/shared/events.ts` defines every event.
+The alert service subscribes to the events below and imports no code from the modules that publish them.
+
+| Event | Payload | Publisher | Effect |
+|---|---|---|---|
+| `prompt.created` | `{ promptId, conversationId, projectId, kind: 'permission' \| 'question', helpersActive, source?, summary?, toolName? }` | M3 prompt broker | Raises a new alert with key `prompt:<promptId>`. It is never postponed. |
+| `prompt.updated` | `{ promptId, helpersActive?, answerInVscode? }` | M3 | Updates the prompt's alert. `answerInVscode` marks an outside prompt whose hook timed out. |
+| `prompt.answered` | `{ promptId, outcome? }` | M3 | Resolves the prompt's alert. Publish it for every final outcome, including closed in VS Code. |
+| `conversation.state` | `{ conversationId, projectId?, state, error?, errorCode?, runtimeId?, activeHelpers? }` | M3 session manager | `error` raises a conversation error. `needs_signin` joins the shared Google sign-in alert. `running`, `waiting`, `idle`, and `in_vscode` resolve the conversation's error. |
+| `conversation.helpers` | `{ conversationId, activeHelpers }` | M3 | Moves the conversation's permission prompts between ranks 3 and 4. |
+| `runtime.failed` | `{ runtimeId, projectId?, error, fixCommand? }` | M2 runtime manager | Raises a runtime failure with key `runtime-failed:<runtimeId>`. |
+| `runtime.ready` | `{ runtimeId, projectId? }` | M2 | Resolves that failure. The next conversation in the runtime runs the auth checks again. |
+| `task.done` | `{ taskId, projectId, title }` | M5 tasks | Raises a finished-task alert. |
+| `project.updated`, `index.finished` | as before | M1 | Raises or resolves container-choice alerts from `containerChoicePending`. |
+
+The alert service publishes these events.
+
+1. `alert.raised`, `alert.updated`, and `alert.resolved` carry the alert. `alert.resolved` also carries `nextAlertId`.
+2. `alerts.counts` carries `{ needYou, later, openFindings }`.
+3. `signin.recorded` carries `{ at, source }` when a Google sign-in time is recorded.
+
+## Sign-in monitor and reminders
+
+`context.ts` exposes the sign-in module as `ctx.auth`.
+`main.ts` starts it. Tests never start its timers. They call `runAll()` and `tick()` with a `FakeClock` instead.
+
+1. `ctx.auth.monitor` runs the checks of spec section 6.8, item 2, and section 6.10, item 6.
+   It runs them through two interfaces in `src/server/auth/runtime-exec.ts`.
+   1. `RuntimeExec.exec(runtime, argv, opts)` runs one command in a runtime.
+   2. `RuntimeSource.list()` lists the running runtimes.
+   3. M2 passes both as `runtimeExec` and `runtimeSource` to `createContext`, or calls `ctx.auth.monitor.attach()`.
+   4. Each runtime should name its shared login volumes in `volumes`. Runtimes that share a volume share one alert.
+2. M3 calls `ctx.auth.monitor.beforeFirstConversation(runtime)` before the first conversation in a runtime.
+3. Exit code 127 means the tool is missing, so the check is skipped.
+   A rejected `exec` means the command could not run, so the check records an error and raises nothing.
+4. A change from failing to passing resolves the alert.
+   For the Google check, it also records the sign-in time through `ctx.auth.reminders.recordSignIn()`.
+   A passing Google check also reads the modification time of the ADC file `application_default_credentials.json`.
+   `gcloud auth login --update-adc` rewrites that file, so a newer time counts as a new sign-in.
+   That time wins over the time of the change, because it is when Dave actually signed in.
+   It also catches a sign-in that Dave makes while the old one still works.
+5. `ctx.auth.reminders.tick()` applies the reminder rules of spec section 6.8, items 7 to 10.
+   While the sign-in time is unknown, it raises no reminder.
+   The scheduler ticks every 30 seconds and saves its state in the settings table, so it catches up after a restart.
+6. The browser terminal should call `ctx.auth.reminders.recordSignIn(at, 'terminal')` when a sign-in completes.
+7. The settings live in the settings table under keys that start with `signin.`.

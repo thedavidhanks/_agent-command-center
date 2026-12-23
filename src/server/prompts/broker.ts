@@ -6,7 +6,7 @@
 // waits without a time limit until Dave answers through the API.
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { Db } from '../db/index.js';
-import type { EventBus } from '../../shared/events.js';
+import type { EventBus, PromptOutcome } from '../../shared/events.js';
 import type { Prompt, PromptAnswer, PromptKind, PromptStatus } from '../../shared/sessions.js';
 
 export class BrokerError extends Error {
@@ -140,7 +140,16 @@ export class PromptBroker {
         }
       });
       this.notify(req.conversationId);
-      this.bus.publish('prompt.created', { prompt: this.get(promptId)! });
+      this.bus.publish('prompt.created', {
+        promptId,
+        conversationId: req.conversationId,
+        projectId: req.projectId,
+        kind,
+        helpersActive: Boolean(req.helpersActive),
+        source: 'acc',
+        summary: promptSummary(req.toolName, req.input ?? {}),
+        toolName: req.toolName,
+      });
     });
   }
 
@@ -168,6 +177,21 @@ export class PromptBroker {
     for (const p of [...this.pending.values()]) {
       if (p.conversationId !== conversationId) continue;
       if (this.settle(p.promptId, 'cancelled', null)) p.resolve({ behavior: 'deny', message, interrupt: true });
+    }
+  }
+
+  /**
+   * Records whether a helper is still working on the conversation's open
+   * prompts, and publishes prompt.updated for each one that changed (spec
+   * section 6.9, item 5).
+   */
+  setHelpersActive(conversationId: number, active: boolean): void {
+    const rows = this.db
+      .prepare("SELECT id FROM prompts WHERE conversation_id = ? AND status = 'open' AND helpers_active != ?")
+      .all(conversationId, active ? 1 : 0) as { id: number }[];
+    for (const { id } of rows) {
+      this.db.prepare('UPDATE prompts SET helpers_active = ? WHERE id = ?').run(active ? 1 : 0, id);
+      this.bus.publish('prompt.updated', { promptId: id, helpersActive: active });
     }
   }
 
@@ -272,7 +296,7 @@ export class PromptBroker {
       .run(status, answer ? JSON.stringify(answer) : null, now(), promptId);
     this.pending.delete(promptId);
     if (r.changes === 0) return false;
-    this.bus.publish('prompt.answered', { prompt: this.get(promptId)! });
+    this.bus.publish('prompt.answered', { promptId, outcome: status as PromptOutcome });
     if (pending) this.notify(pending.conversationId);
     return true;
   }
@@ -315,6 +339,31 @@ export function questionInput(
     if (Object.keys(annotations).length) out.annotations = annotations;
   }
   return out;
+}
+
+/** A one-line, human-readable summary of what the agent asks for. */
+export function promptSummary(toolName: string, input: Record<string, unknown>): string {
+  const clip = (t: string, n = 300) => {
+    const one = t.replace(/\s+/g, ' ').trim();
+    return one.length > n ? `${one.slice(0, n - 3)}...` : one;
+  };
+  const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : null);
+  if (toolName === 'AskUserQuestion') {
+    const qs = Array.isArray(input.questions) ? (input.questions as { question?: unknown }[]) : [];
+    const first = typeof qs[0]?.question === 'string' ? (qs[0].question as string) : 'The agent has a question.';
+    return clip(qs.length > 1 ? `${first} (and ${qs.length - 1} more)` : first);
+  }
+  if (toolName === 'Bash') {
+    const cmd = str('command');
+    const why = str('description');
+    if (cmd) return clip(why ? `Run \`${cmd}\` (${why})` : `Run \`${cmd}\``);
+  }
+  const file = str('file_path') ?? str('notebook_path') ?? str('path');
+  if (file) return clip(`${toolName} ${file}`);
+  const url = str('url');
+  if (url) return clip(`${toolName} ${url}`);
+  const keys = Object.keys(input);
+  return clip(keys.length ? `${toolName} ${JSON.stringify(input)}` : `Use ${toolName}`);
 }
 
 function toPrompt(r: PromptRow): Prompt {
