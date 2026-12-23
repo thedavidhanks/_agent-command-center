@@ -2578,3 +2578,141 @@ project's own running ACC container, with the same mechanism
    tests use it for a full branch-and-worktree flow without Docker.
    `test/volume-tasks-docker.test.ts` runs the same flow against the real
    Docker daemon, gated by `ACC_DOCKER_TESTS=1`.
+
+## The bitbucket-config volume (milestone M24, spec sections 6.10, item 6, and 12, item 51)
+
+Milestone M19 gave Settings a Bitbucket section that stores the API token in
+`<dataDir>/bitbucket.json`. Nothing filled the shared `bitbucket-config`
+volume that the "Bitbucket login" add-on mounts, so an ACC container with
+that add-on had no credentials to use. This milestone fills it, mirroring
+`GhVolumeService` (milestone M18): Settings shows the volume's status and
+offers a "Fill" action with a preview, and confirming writes through a
+throwaway container after Dave confirms.
+
+The server code lives in `src/server/bitbucket/volume.ts` and the routes it
+adds to `src/server/bitbucket/routes.ts`. The shared types live in
+`src/shared/bitbucket.ts`. The page section is `BitbucketVolumeSection` in
+`src/web/pages/BitbucketSettings.tsx`, and its pure logic lives in
+`src/web/lib/bitbucket-logic.ts`.
+
+1. `GET /api/settings/bitbucket/volume` returns `{ report }`. ACC keeps the
+   last report in memory, and `?refresh=1` checks again.
+2. `POST /api/settings/bitbucket/volume/check` checks the volume now.
+3. `POST /api/settings/bitbucket/volume/image` starts building the image in
+   the background and answers 202 with `{ image }`.
+4. `POST /api/settings/bitbucket/volume/preview` returns `{ preview }`. It
+   reads the volume and writes nothing.
+5. `POST /api/settings/bitbucket/volume/fill` takes `{ planKey }`.
+   1. A stale key or a preview with problems gives 409 with `{ error, preview }`, and ACC writes nothing.
+   2. A failed write gives 502 with `{ error, result, preview }`.
+   3. Success gives 200 with `{ result, preview }`.
+6. The report holds `checkedAt`, `image`, and one `status`. A status holds
+   `volume`, `exists`, `hasCredentials`, `username`, `host`, `state`, and a
+   full-sentence `message`. There is only one volume, so, unlike the GitHub
+   login volumes, nothing here is keyed by account.
+7. The state is one of six values: `ready` (a credential line for
+   `https://bitbucket.org` with the right git user name), `empty` (the
+   volume exists but holds no credentials file), `missing` (Docker has no
+   volume with that name), `wrong` (an unrecognized shape, the wrong host,
+   or the wrong git user name), `unknown` (the image is not built yet), or
+   `error` (the check failed).
+
+### What the volume holds, and how the add-on uses it
+
+`containers/acc-runner/Dockerfile` already creates
+`~/.config/acc-bitbucket` as the `vscode` user in every ACC container's base
+image, the same way it pre-creates `~/.config/gh`. Docker copies a
+directory's content, including its owner, into a brand-new named volume the
+first time any container mounts it there, so a fresh `bitbucket-config`
+volume always starts out owned by `vscode` without this milestone doing
+anything extra.
+
+`src/server/runtime/definitions.ts`'s `bitbucket` add-on step sets
+`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=credential.https://bitbucket.org.helper`,
+and `GIT_CONFIG_VALUE_0=store --file=<TARGETS.bitbucket>/credentials`. This
+milestone writes exactly that file: `TARGETS.bitbucket + "/credentials"`, in
+the one-line format `git credential-store` reads,
+`https://<user>:<token>@bitbucket.org`. Nothing in `definitions.ts` changed,
+because its git config already pointed at the right path; this milestone
+only had to confirm that and write the file it expects.
+`test/bitbucket-volume-docker.test.ts` proves the connection end to end: it
+fills a volume, then starts a container with the add-on's exact
+`GIT_CONFIG_*` variables and runs `git credential fill`, and checks that git
+resolves the stored user name and token from that file.
+
+### The status check
+
+1. ACC asks `docker volume inspect` first. It never mounts a missing volume,
+   because a mount would create it.
+2. A throwaway container mounts the volume read-only and runs with
+   `--network none`, `--cap-drop ALL`, and `no-new-privileges` as the
+   `vscode` user, carrying the labels `acc.kind=bitbucket-volume-check` and
+   `acc.instance=<instance>`. ACC removes it afterward.
+3. The check script never echoes the file's raw text. It rejects any shape
+   other than exactly one `https://user:token@host` line, and for a line
+   that matches, it extracts only the user name and the host through shell
+   parameter expansion, which never touches the password part. A malformed
+   file therefore can't leak a token no matter what it actually contains.
+4. The check never calls Bitbucket.
+
+### The fill
+
+1. The fill refuses with a clear message when there is no stored Bitbucket
+   token (`BitbucketService.gitCredentials()` returns null), or when the
+   work identity still holds its ship-time placeholder
+   (`settings.placeholderStatus().workIdentity`, milestone M23), because
+   every Bitbucket commit uses that identity (spec section 6.10, item 5).
+   It reuses M23's placeholder status rather than adding a new helper.
+2. The preview lists numbered sentences that name the exact file ACC writes,
+   that the volume gets no network access, and that the token travels only
+   over the container's standard input.
+3. ACC builds the one line to write — `credentialLine()` — and
+   percent-encodes the user name and the token with `encodeURIComponent`
+   before joining them, so a literal `:` or `@` inside either one can never
+   be mistaken for the line's own separators. The git user name is always
+   `BITBUCKET_GIT_USER` (`x-bitbucket-api-token-auth`, from
+   `src/server/bitbucket/client.ts`), the same name the clone and push
+   executors already use.
+4. A throwaway container mounts only the volume at `TARGETS.bitbucket`,
+   read-write, and carries the label `acc.kind=bitbucket-volume-fill`. It
+   runs with `--network none`, `--cap-drop ALL`, `no-new-privileges`, and
+   `--user vscode`.
+5. The container reads the line as one line from stdin with `IFS= read -r`,
+   checks its shape again, writes it to `credentials` with `umask 077`, and
+   sets the file to mode 600. The runner holds stdin open
+   (`holdStdin: true`), the same workaround milestone M18 needed, because
+   the docker client drops output that arrives soon after stdin closes.
+6. ACC removes the container, forgets the token, and checks the volume
+   again. The result is `ok` only when the volume is `ready`. Every error
+   text passes through `scrubSecrets` (reused from `accounts/gh-volumes.ts`)
+   with the token, so a failure can never quote it.
+7. ACC never stores the token in SQLite, a second file, or a log.
+
+### Tests
+
+1. `test/bitbucket-volume.test.ts` covers the status check, the preview, the
+   fill, the two refusals (no token, placeholder work identity), a stale
+   plan key, an unrecognized file shape, and the image build, all against
+   `test/helpers/fake-bitbucket-docker.ts`.
+2. `test/web-bitbucket-volume.test.ts` covers the page's pure logic.
+3. `ACC_DOCKER_TESTS=1 npx vitest run test/bitbucket-volume-docker.test.ts`
+   fills a labeled test volume against real Docker. It checks the file's
+   mode and owner, that the fake token never appears in `docker inspect` of
+   the container that wrote it, and that a container configured the way the
+   add-on configures one resolves that exact file. It never mounts Dave's
+   real `bitbucket-config` volume and removes only its own volume and
+   containers.
+4. `test/e2e/m24.spec.ts` runs in the "core" project. It covers a missing
+   volume, a refused fill with no token, a full fill after saving a token, a
+   stale preview, the image notice, and the page at 390px. It runs axe in
+   light and dark mode. `test/e2e/server.mjs` gives the volume service a
+   fake Docker CLI with one in-memory volume (see its rule 13) and a new
+   `/__e2e/bitbucket-volume` route to set what it holds.
+
+### Left for a later milestone
+
+The auth monitor already runs `git ls-remote origin` in every Bitbucket
+project's runtime and raises a sign-in alert on failure (spec section 6.10,
+item 6; `src/server/auth/monitor.ts`'s `isBitbucketRemote` and its
+`bitbucket` check). That was already built before this milestone and needed
+no change.

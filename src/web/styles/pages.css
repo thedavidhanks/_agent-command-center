@@ -1370,6 +1370,15 @@
   min-height: 32px;
 }
 
+/* ---- Settings additions (milestone M24) ----------------------------------- */
+/* The shared bitbucket-config volume. One volume, so no list wrapper is needed. */
+.bb-volume {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
 
 /* ---- Phase 6 pages (milestone M16) ----------------------------------------- */
 .block {
