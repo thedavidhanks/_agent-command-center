@@ -1288,12 +1288,16 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
     1. ACC uses a model chosen for that one conversation, when there is one.
     2. Otherwise ACC uses the task's pin, when there is one.
     3. Otherwise ACC uses the project's pin, when there is one.
-    4. Otherwise ACC uses the provider's model, when one is set. The provider
-       is the project's own provider when the project has one, and ACC's
-       default provider otherwise.
-    5. Otherwise ACC uses the default lead model, Opus, unless the
-       project's provider came from its own dev container. In that case ACC
-       passes no model, and the container's own setting decides.
+    4. Otherwise ACC uses the model that the session's provider sets, when
+       one is set. ACC picks the provider from three sources, in this
+       order:
+       1. ACC uses the project's own provider, when the project has one.
+       2. Otherwise, when the project runs in its repository's own dev
+          container, ACC uses that container's `ANTHROPIC_MODEL` setting.
+       3. Otherwise, ACC uses its default provider.
+    5. Otherwise ACC uses the default lead model, Opus, unless the project
+       runs in its repository's own dev container. In that case ACC passes
+       no model, and the container's own setting decides.
 
 #### Usage records
 
@@ -1708,10 +1712,16 @@ An agent built and tested the dev container on the Windows desktop.
    4. The NAS user placeholder is `your-nas-user`.
    5. The Vertex project placeholder is `your-gcp-project`.
 
-   Other parts of the repo still carry real detail: Dave's real accounts,
-   his real Vertex project, his real Windows user folder, and some real
-   project names. Section 12, item 135, lists every file and folder that
-   still carries one of them.
+   Other parts of the repo still carry real detail. That detail falls into
+   four kinds:
+
+   1. Dave's real accounts.
+   2. His real Vertex project.
+   3. His real Windows user folder.
+   4. Some of his real project names.
+
+   Section 12, item 135, lists every file and folder that still carries one
+   of them.
 
    Dave decided on 2026-12-23 that his real account, NAS, and Vertex project
    values live in a private defaults file outside the repository, instead of
@@ -1863,7 +1873,9 @@ These are proposals. Dave can overturn any of them.
 ### Calls from the autonomous build, 2026-12-23
 
 The builders added items 55 to 129 on 2026-12-23 during the autonomous build.
-Each item waits for Dave's review. The items come from three sources.
+Each item waits for Dave's review. The items come from three sources. Later
+work added more items below. Each later item sits under its own heading,
+which names the work that added it.
 
 1. The "Proposed spec updates" section of
    `docs/spikes/2026-12-23-phase2-spikes.md` supplied items 55 to 66.
@@ -2156,6 +2168,9 @@ Each item waits for Dave's review. The items come from three sources.
      button are at least 24 by 24 pixels. Two such controls in a row also
      keep at least 24 pixels between them. Both measurements meet WCAG 2.2's
      minimum target size.
+
+#### Found during the 2026-12-23 docs sync
+
 135. Section 10, item 7, points here for the complete list of real detail
      that the public repo still carries. The coordinator of the 2026-12-23
      build left every item below in place.
@@ -2172,7 +2187,7 @@ Each item waits for Dave's review. The items come from three sources.
         `docs/spikes/2026-12-23-phase2-spikes.md` show that folder too.
      6. About 15 files under `test/` show that folder, among them
         `test/helpers/fixture.ts` and `test/paths.test.ts`.
-     7. `.devcontainer/login.sh`, `CLAUDE.md`, and
+     7. `.devcontainer/login.sh`, `CLAUDE.md`, `README.md`, and
         `docs/spikes/2026-12-23-phase2-spikes.md` show Dave's real Vertex
         project, beyond the devcontainer file named in item 3.
      8. `.claude/settings.json`, `.devcontainer/login.sh`, and `README.md`
@@ -2180,12 +2195,24 @@ Each item waits for Dave's review. The items come from three sources.
      9. `.devcontainer/post-create.sh` shows Dave's real commit name and
         email.
      10. About 30 files under `test/`, plus `src/web/PRODUCT.md`,
-         `src/shared/types.ts`, and `src/server/auth/runtime-exec.ts`, use
-         some of Dave's real project names.
-     11. This design spec and `CLAUDE.md` name Dave's real accounts, his
-         real Vertex project, and his real project names throughout their
-         own narrative text, because both documents record the design and
-         the build as they actually happened.
+         `src/shared/types.ts`, `src/server/auth/runtime-exec.ts`,
+         `.devcontainer/devcontainer.json`, and
+         `docs/spikes/2026-12-23-phase2-spikes.md`, use some of Dave's real
+         project names.
+     11. CLAUDE.md names Dave's real Vertex project. CLAUDE.md names no real
+         account and no real project name. This design spec names Dave's
+         real accounts, his real Vertex project, his real project names,
+         his real Windows user folder, and his real commit name and email,
+         throughout its own narrative text, because it records the design
+         and the build as they actually happened.
+     12. Several files under `test/` use a short macOS-style username in a
+         path. Nobody has confirmed whether that username is the real
+         account on Dave's MacBook. Those files are
+         `test/claude-records.test.ts`, `test/history.test.ts`,
+         `test/hook-server.test.ts`, `test/paths.test.ts`,
+         `test/runtime-acc-container.test.ts`,
+         `test/runtime-devcontainer.test.ts`, and
+         `test/runtime-manager.test.ts`.
 
      Dave has not decided whether to replace any of it.
 136. Section 6.20, item 11, describes the order in which a session picks its
