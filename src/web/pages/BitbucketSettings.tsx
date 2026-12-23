@@ -307,7 +307,7 @@ function BitbucketVolumeSection() {
       </div>
       <p className="hint">
         Every ACC container with the Bitbucket login add-on uses this one shared volume, which ACC fills from the token above. Checking it reads only
-        the saved user name and host, and it never reads the token.
+        the saved user name and host. It never reads the token.
         {report && <> Last checked {localTime(report.checkedAt)}.</>}
       </p>
       {report && !report.image.ready && (
