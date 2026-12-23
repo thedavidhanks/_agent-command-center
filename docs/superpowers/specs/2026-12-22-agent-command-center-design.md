@@ -2193,8 +2193,14 @@ which names the work that added it.
         project, beyond the devcontainer file named in item 3.
      8. `.claude/settings.json`, `.devcontainer/login.sh`, and `README.md`
         show Dave's real GitHub and Google accounts.
-     9. `.devcontainer/post-create.sh` shows Dave's real commit name and
-        email.
+     9. Dave decided on 2026-12-23 that `.devcontainer/post-create.sh` must
+        not hard-code his commit name and email. The script now reads
+        `GIT_USER_NAME` and `GIT_USER_EMAIL` from the repo root's
+        git-ignored `.env` file, and it leaves the global git identity
+        unchanged for a key which `.env` does not set. `.env.example` lists
+        those keys with placeholder values only. The real commit name and
+        email which the script used to hard-code still remain in this
+        repo's git history.
      10. About 30 files under `test/`, plus `src/web/PRODUCT.md`,
          `src/shared/types.ts`, `src/server/auth/runtime-exec.ts`,
          `.devcontainer/devcontainer.json`, and
