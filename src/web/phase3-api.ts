@@ -138,6 +138,8 @@ export const settingsApi = {
     call<{ preview: SettingsChangePreview; written: string[] }>('POST', `${base(id)}/apply`, { ...change, planKey }),
   agents: (id: number) => call<{ agents: AccProjectAgent[] }>('GET', `${base(id)}/agents`).then((r) => r.agents),
   setAccount: (id: number, account: Account) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/account`, { account }),
+  setPhoneAlerts: (id: number, enabled: boolean) =>
+    call<{ phoneAlertsEnabled: boolean; changes: FieldChange[] }>('PUT', `${base(id)}/phone-alerts`, { enabled }),
   setProvider: (id: number, provider: ProviderInput | null) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/provider`, { provider }),
   setLeadModel: (id: number, leadModel: string | null) =>
     call<{ leadModel: string | null; changes: FieldChange[] }>('PUT', `${base(id)}/lead-model`, { leadModel }),

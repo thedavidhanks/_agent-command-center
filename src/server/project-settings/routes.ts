@@ -106,6 +106,12 @@ export const projectSettingsRoutes: FastifyPluginAsync<ProjectSettingsRoutesOpti
     async (req) => svc.setProvider(idOf(req.params.id), req.body.provider),
   );
 
+  app.put<P & { Body: { enabled: boolean } }>(
+    `${base}/phone-alerts`,
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['enabled'], properties: { enabled: { type: 'boolean' } } } } },
+    async (req) => svc.setPhoneAlerts(idOf(req.params.id), req.body.enabled),
+  );
+
   app.put<P & { Body: { leadModel: string | null } }>(
     `${base}/lead-model`,
     {

@@ -187,6 +187,7 @@ export class ProjectSettingsService {
       productionTargets: parseTargets(row.production_targets_json),
       creation: this.creation(projectId),
       leadModel: row.model_pin,
+      phoneAlertsEnabled: project.phoneAlertsEnabled,
     };
   }
 
@@ -521,6 +522,18 @@ export class ProjectSettingsService {
     this.deps.store.patch(projectId, { account });
     this.changed(projectId, ['account']);
     return { account, changes: before === account ? [] : [{ field: 'account', before, after: account }] };
+  }
+
+  /**
+   * Turns phone push on or off for this project's alerts (Phase 7, milestone
+   * M25, GitHub issue #1). Push for the alert still needs the global switch
+   * on too. It changes no project file.
+   */
+  setPhoneAlerts(projectId: number, enabled: boolean): { phoneAlertsEnabled: boolean; changes: FieldChange[] } {
+    const before = this.project(projectId).phoneAlertsEnabled;
+    this.deps.store.setPhoneAlerts(projectId, enabled);
+    this.changed(projectId, ['phoneAlertsEnabled']);
+    return { phoneAlertsEnabled: enabled, changes: before === enabled ? [] : [{ field: 'phoneAlertsEnabled', before, after: enabled }] };
   }
 
   /** Sets the project's provider, or null for the default (spec section 6.14). Only Vertex is built now. */

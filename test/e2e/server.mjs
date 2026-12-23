@@ -528,6 +528,12 @@ async function bitbucketFetch(url, init = {}) {
   return reply(404, { type: 'error', error: { message: 'Not found' } });
 }
 
+/** Answers like ntfy's plain HTTP API (milestone M25). It records every call and never sends the topic or the token anywhere. */
+async function pushFetch(url, init = {}) {
+  fakeCalls.push({ kind: 'ntfy-push', method: init.method ?? 'GET', headers: { ...(init.headers ?? {}) }, body: init.body ?? null });
+  return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+}
+
 const config = loadConfig({
   ...process.env,
   ACC_INSTANCE: 'dev',
@@ -707,6 +713,7 @@ const ctx = createContext(config, {
   hostKeyScanner,
   asanaFetch,
   bitbucketFetch,
+  pushFetch,
   projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
   ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
   bitbucketVolume: { runner: bbDocker, image: 'acc-runner:e2e', buildImage: async () => { bitbucketImage.ready = true; } },

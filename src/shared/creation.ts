@@ -230,6 +230,12 @@ export interface ProjectSettingsView {
    * task's own model pin still wins over this one when both are set.
    */
   leadModel: string | null;
+  /**
+   * Phone push goes out for this project's alerts only when this is also true
+   * and the global push switch is on (Phase 7, milestone M25, GitHub issue
+   * #1).
+   */
+  phoneAlertsEnabled: boolean;
 }
 
 /** A change to a project's files. Every field is optional. */

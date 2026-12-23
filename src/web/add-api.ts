@@ -20,6 +20,7 @@ import type {
   BitbucketTestResult,
   BitbucketVolumeReport,
 } from '../shared/bitbucket';
+import type { PushSettingsInput, PushStatus, PushTestResult } from '../shared/push';
 import { call } from './phase3-api';
 
 export const addApi = {
@@ -49,4 +50,11 @@ export const bitbucketVolumeApi = {
   buildImage: () => call<{ image: BitbucketImageStatus }>('POST', '/api/settings/bitbucket/volume/image').then((r) => r.image),
   preview: () => call<{ preview: BitbucketFillPreview }>('POST', '/api/settings/bitbucket/volume/preview').then((r) => r.preview),
   fill: (planKey: string) => call<{ result: BitbucketFillResult; preview: BitbucketFillPreview }>('POST', '/api/settings/bitbucket/volume/fill', { planKey }),
+};
+
+export const pushApi = {
+  get: () => call<{ settings: PushStatus }>('GET', '/api/settings/push').then((r) => r.settings),
+  save: (input: PushSettingsInput) => call<{ settings: PushStatus }>('PUT', '/api/settings/push', input).then((r) => r.settings),
+  remove: () => call<{ removed: boolean }>('DELETE', '/api/settings/push'),
+  test: () => call<{ result: PushTestResult }>('POST', '/api/settings/push/test').then((r) => r.result),
 };

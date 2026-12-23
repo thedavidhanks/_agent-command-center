@@ -2716,3 +2716,138 @@ project's runtime and raises a sign-in alert on failure (spec section 6.10,
 item 6; `src/server/auth/monitor.ts`'s `isBitbucketRemote` and its
 `bitbucket` check). That was already built before this milestone and needed
 no change.
+## Phone push alerts (Phase 7, milestone M25, GitHub issue #1)
+
+### Design note: the push service is ntfy
+
+Dave chose ntfy on 2026-12-23, because he already reads ntfy on his phone
+through the Android app. The default server is the hosted `https://ntfy.sh`,
+and Settings lets Dave point it at a self-hosted server instead. This
+replaces the issue's "stop for Dave's choice" step: Pushover and Web Push
+were candidates, but ntfy needed no decision because Dave already uses it.
+
+### Two more decisions Dave made on 2026-12-23 at 18:47 UTC
+
+1. ACC pushes only when an alert is still unanswered 2 minutes after it was
+   raised, rather than at once. 2 minutes is the default, and Settings'
+   "Push after" field lets Dave change it, including to 0 for at once.
+2. A push for a project's alert needs both the global Settings switch and
+   that project's own "Phone alerts" switch on project settings to be on. An
+   alert with no project (for example a Google sign-in reminder) follows the
+   global switch only. The per-project default is
+   `DEFAULT_PROJECT_PHONE_ALERTS` in `src/shared/types.ts`. Both switches are
+   read again when the delay expires, not only when the alert is raised, so
+   that turning a project's switch off during the delay still stops the
+   push.
+
+### Dave set the per-project default to off on 2026-12-23 at 19:43 UTC
+
+Dave decided that phone alerts start off for every project, including a
+project that already existed before this milestone. He had chosen `true` as
+a placeholder on 2026-12-23 at 18:47 UTC, while he was still deciding; this
+later decision replaces that placeholder. `DEFAULT_PROJECT_PHONE_ALERTS` in
+`src/shared/types.ts` is `false`, and migration `012_phone_alerts.sql`'s
+`projects.phone_alerts_enabled` column defaults to 0. Dave must turn the
+switch on, project by project, before that project's alerts reach his phone.
+
+### What the delay does and does not survive
+
+1. `connectPushEvents` in `src/server/push/wiring.ts` reads `delayMinutes`
+   once, at the moment it schedules an alert's timer, and never reads it
+   again for that same alert. Changing the "Push after" field on the
+   Settings page therefore changes the delay only for an alert raised after
+   that change; an alert that is already waiting keeps the delay it started
+   with.
+2. The pending timers live only in the server's memory, in the `pending` map
+   inside `connectPushEvents`. A server restart drops every push that was
+   still inside its delay when the server stopped, and ACC sends no
+   catch-up push for it when the server comes back. Dave accepted this gap
+   for a single-user local tool.
+
+### Parts
+
+1. `src/server/push/store.ts` keeps the ntfy server URL, the topic, the
+   access token, the on/off switch, the delay, and the "no project names"
+   choice in `<dataDir>/push-ntfy.json`, mode 600, exactly like the Asana
+   tokens and the Bitbucket settings (`src/server/asana/tokens.ts`,
+   `src/server/bitbucket/store.ts`). The topic and the token never reach
+   SQLite, a log line, or a route response; a route may report only whether a
+   topic and a token are configured, and at most the topic's last 3
+   characters (`src/shared/push.ts`, `PushStatus`).
+2. `src/server/push/sender.ts`'s `NtfySender` posts to
+   `<serverUrl>/<topic>` with Node's built-in `fetch`, so M25 adds no
+   dependency. It sets a `Title` header that starts with "ACC alert", a
+   `Priority` header, and a `Tags` header, and a `Bearer` `Authorization`
+   header when a token is saved. `sanitizeHeaderValue` strips non-ASCII and
+   control characters and caps the length, since ntfy header values must be
+   ASCII; `sanitizeProjectName` additionally strips `/` and `\`. A failed
+   send retries with backoff up to `maxAttempts` (3 by default) and then
+   logs exactly one line with no topic and no token, and the sender never
+   throws, so a push can never crash the server or block alert handling.
+3. `src/server/push/messages.ts` turns one or more alerts into a single
+   `PushMessage`: the title and body hold only the alert's kind and,
+   unless "no project names" is on, the project's display name (`Project.name`,
+   never its `relPath`, which is a path). A batch of several alerts becomes
+   one "N alerts need you" message.
+4. `src/server/push/batcher.ts`'s `PushBatcher` collects push-worthy alerts
+   for a short window (`collectWindowMs`, 2 seconds by default) and sends
+   them as one message, and never sends a new batch sooner than
+   `minIntervalMs` (60 seconds by default) after the last one, so a burst of
+   alerts does not become a burst of pushes.
+5. `src/server/push/wiring.ts`'s `connectPushEvents` subscribes to
+   `alert.raised` only, the same way `src/server/alerts/wiring.ts` subscribes
+   to the rest. A dedupe repeat or a reminder bump publishes `alert.updated`
+   instead, so it is never seen here, and sends nothing. For each fresh
+   alert, it waits `delayMinutes` (real time; under Vitest, tests drive it
+   with fake timers) and then checks, all at that later moment: the alert is
+   still open and not postponed, the global switch and topic are still
+   configured and on, and, when the alert has a project, that project's
+   "Phone alerts" switch is still on. Only then does it hand the alert to the
+   batcher.
+6. `src/server/push/service.ts`'s `PushService` wraps the store and the
+   sender for the routes: `status()`, `save()`, `remove()`, and `test()`,
+   which sends one real push regardless of the on/off switch so Dave can
+   check the topic before turning the channel on.
+7. `src/server/push/routes.ts` adds `GET`, `PUT`, and `DELETE
+   /api/settings/push`, and `POST /api/settings/push/test`. The topic and the
+   token travel only in the `PUT` body.
+8. `src/web/pages/PushSettings.tsx`'s `PushSection` is the Settings section:
+   the server URL, the topic, the optional token, the on/off switch, the
+   delay in minutes, the "no project names" switch, and "Send a test push".
+   Both secret fields clear after every save, the same way the Bitbucket
+   token field does.
+9. The per-project switch lives in SQLite, because it is a plain boolean,
+   not a secret: migration `012_phone_alerts.sql` adds
+   `projects.phone_alerts_enabled`, default 0. `ProjectsStore.setPhoneAlerts`
+   writes it, and `ProjectSettingsService.setPhoneAlerts` exposes it at `PUT
+   /api/projects/:id/settings/phone-alerts` the same way `setAccount` does,
+   changing no project file. The project settings page's "Account, provider,
+   and remote" panel has a "Phone alerts" subsection with the switch.
+
+### Outbound only
+
+The sender only sends an HTTP POST out to the configured ntfy server. M25
+opens no port, no webhook, and no listener, so "The app must listen only on
+127.0.0.1" (CLAUDE.md) is unaffected. A push can't open ACC either: a push
+message never holds a URL, a path, a token, file contents, code, a prompt, or
+tool input, by construction, since `buildPushMessage` builds the text only
+from the alert's kind and the project's name.
+
+### Tests
+
+1. `test/push.test.ts` covers the settings routes and the secret-handling
+   rules with the full app, and the delay, dedupe, Later, batching, and
+   per-project-switch rules with a lighter harness (a real database, the real
+   `AlertService`, `PushService`, and `connectPushEvents`, but not the full
+   `createContext`/`buildApp`). The full app starts its own real background
+   timers (the indexer, the hook, the review and trial tickers, the runtime's
+   idle sweep, and the sign-in reminder clock); advancing Vitest's fake
+   timers past those intervals fires all of them too, which is slow and
+   unrelated to what these tests check, so the lighter harness avoids it. A
+   recording fake `fetch` stands in for ntfy; no test reaches the network.
+2. `test/live-push.test.ts` is gated behind `ACC_LIVE_PUSH=1` and
+   `ACC_PUSH_TEST_TOPIC`. It sends exactly one real push to that topic and
+   nothing else. No test in this repo sets `ACC_LIVE_PUSH`, and no test ever
+   reads Dave's real ntfy topic.
+3. `test/project-settings.test.ts` covers the phone-alerts route alongside
+   the other database-only settings.

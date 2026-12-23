@@ -59,6 +59,8 @@ import { ProjectVolumes } from './add-project/volumes.js';
 import { BitbucketService, refusingBitbucketFetch } from './bitbucket/service.js';
 import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
+import { PushService } from './push/service.js';
+import { connectPushEvents } from './push/wiring.js';
 
 export interface AppContext {
   config: Config;
@@ -114,6 +116,8 @@ export interface AppContext {
   bitbucketVolume: BitbucketVolumeService;
   /** The browser terminal for sign-in (milestone M21). */
   terminals: TerminalService;
+  /** The phone push channel through ntfy (milestone M25, GitHub issue #1). */
+  push: PushService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -188,6 +192,14 @@ export interface ContextOptions {
    * step, for tests (milestone M24). Docker is off unless a test opts in.
    */
   bitbucketVolume?: { runner?: CommandRunner; image?: string; buildImage?: () => Promise<void> };
+  /**
+   * Replaces fetch for the ntfy push sender, for tests (milestone M25). Under
+   * Vitest the default refuses every call unless ACC_LIVE_PUSH=1 is set, and
+   * even then only test/live-push.test.ts uses it, gated on ACC_PUSH_TEST_TOPIC.
+   */
+  pushFetch?: FetchLike;
+  /** Overrides the push batcher's collect window and rate limit, for tests (milestone M25). */
+  push?: { collectWindowMs?: number; minIntervalMs?: number };
   /**
    * Replaces the Docker runner of the project volumes and the GitHub token
    * reader of the clone, for tests (milestone M19). Under Vitest the volumes
@@ -352,6 +364,16 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     fetch: opts.bitbucketFetch ?? (underTest && process.env.ACC_BITBUCKET_LIVE !== '1' ? refusingBitbucketFetch : fetch),
     log: opts.log,
   });
+  // Milestone M25: the phone push channel through ntfy. Tests never reach the
+  // network unless they inject a fetch or set ACC_LIVE_PUSH=1 (GitHub issue #1).
+  const refusingPushFetch: FetchLike = async () => {
+    throw new Error('Tests must inject pushFetch. ACC never sends a real push from a test without ACC_LIVE_PUSH=1.');
+  };
+  const push = new PushService({
+    dataDir: config.dataDir,
+    fetch: opts.pushFetch ?? (underTest && process.env.ACC_LIVE_PUSH !== '1' ? refusingPushFetch : fetch),
+    log: opts.log,
+  });
   const creation = new CreationService({
     db,
     bus,
@@ -400,6 +422,17 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     gcloudKeyFor: (id) => auth.monitor.gcloudKeyFor(id),
     onSigninNeeded: (id) => auth.checkRuntimeSoon(id),
     onRuntimeReady: (id) => auth.monitor.forgetRuntime(id),
+    log: opts.log,
+  });
+  // Milestone M25: a push goes out only for a fresh alert.raised event, after
+  // the "push after" delay, when the alert is still open and not postponed.
+  const disconnectPush = connectPushEvents({
+    bus,
+    alerts,
+    push,
+    store,
+    collectWindowMs: opts.push?.collectWindowMs,
+    minIntervalMs: opts.push?.minIntervalMs,
     log: opts.log,
   });
   // Subscribed after the alert wiring, so runtime.ready first re-arms the
@@ -595,6 +628,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bitbucket,
     bitbucketVolume,
     terminals,
+    push,
     async close() {
       await terminals.closeAll();
       hook.stop();
@@ -604,6 +638,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       runtime.stopTimers();
       disconnectRuntime();
       auth.stop();
+      disconnectPush();
       disconnectAlerts();
       await sessions.shutdown();
       // Sign checks that the shutdown started finish before the database closes.
