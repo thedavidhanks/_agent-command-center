@@ -130,7 +130,7 @@ export function readRecordCwd(file: string, maxBytes = 256 * 1024): string | nul
 }
 
 /** Removes IDE context blocks, such as <ide_opened_file>, from a prompt. */
-function cleanPrompt(text: string): string {
+export function cleanPrompt(text: string): string {
   return text
     .replace(/<(ide_[a-z_]+|system-reminder|command-[a-z-]+|local-command-[a-z-]+)>[\s\S]*?<\/\1>/g, ' ')
     .replace(/\s+/g, ' ')

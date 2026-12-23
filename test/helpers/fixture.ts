@@ -51,6 +51,8 @@ export function makeFixture(): Fixture {
     ACC_DATA_DIR: dataDir,
     ACC_WORKSPACE_DIR: workspace,
     ACC_HOST_CLAUDE_PROJECTS: records,
+    // Tests never read the real claude-code-config volume (milestone M11).
+    ACC_CLAUDE_CONFIG_PROJECTS: path.join(root, 'claude-config-projects'),
     HOST_WORKSPACE_DIR: `${HOST_ROOT}\\_agent-command-center/..`,
     ACC_WEB_DIST_DIR: path.join(root, 'no-web'),
   });

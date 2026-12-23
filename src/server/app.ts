@@ -29,6 +29,8 @@ import type { PromptBroker } from './prompts/broker.js';
 import { promptRoutes } from './prompts/routes.js';
 import type { SessionManager } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
+import type { HistoryService } from './history/service.js';
+import { historyRoutes } from './history/routes.js';
 
 export interface AppDeps {
   config: Config;
@@ -43,6 +45,8 @@ export interface AppDeps {
   tasks: TaskService;
   alerts: AlertService;
   auth: AuthModule;
+  /** Milestone M11. Optional, so tests that build the app by hand keep working. */
+  history?: HistoryService;
   clock?: Clock;
   logger?: boolean;
 }
@@ -62,6 +66,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(indexRoutes, { indexer: deps.indexer });
   await app.register(sessionRoutes, { sessions: deps.sessions });
   await app.register(promptRoutes, { broker: deps.broker });
+  if (deps.history) await app.register(historyRoutes, { history: deps.history });
   await app.register(runtimeRoutes, { runtime: deps.runtime });
   await app.register(taskRoutes, { tasks: deps.tasks });
   await app.register(alertRoutes, { alerts: deps.alerts });

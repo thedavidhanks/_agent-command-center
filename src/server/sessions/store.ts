@@ -101,6 +101,8 @@ export interface TaskFacts {
 export interface ConversationFilter {
   projectId?: number;
   taskId?: number;
+  /** Only conversations that belong to no task (spec section 6.16, item 2). */
+  noTask?: boolean;
   state?: ConversationState;
   limit?: number;
 }
@@ -164,6 +166,7 @@ export class ConversationsStore {
       where.push('task_id = ?');
       args.push(filter.taskId);
     }
+    if (filter.noTask) where.push('task_id IS NULL');
     if (filter.state !== undefined) {
       where.push('state = ?');
       args.push(filter.state);
@@ -303,13 +306,13 @@ export class ConversationsStore {
   /** Marks conversations that were mid-reply as interrupted (spec section 6.6, item 9). Returns their IDs. */
   markInterrupted(): number[] {
     const ids = (
-      this.db.prepare("SELECT id FROM conversations WHERE origin = 'acc' AND state IN ('running', 'waiting')").all() as { id: number }[]
+      this.db.prepare("SELECT id FROM conversations WHERE origin IN ('acc', 'imported') AND state IN ('running', 'waiting')").all() as { id: number }[]
     ).map((r) => r.id);
     if (ids.length) {
       this.db
         .prepare(
           `UPDATE conversations SET state = 'interrupted', active_helpers = 0, updated_at = ?
-           WHERE origin = 'acc' AND state IN ('running', 'waiting')`,
+           WHERE origin IN ('acc', 'imported') AND state IN ('running', 'waiting')`,
         )
         .run(now());
     }
@@ -521,7 +524,7 @@ function toConversation(r: ConversationRow, live: boolean): Conversation {
     activeHelpers: r.active_helpers,
     lastError: r.last_error,
     live,
-    canResume: r.origin === 'acc' && r.sdk_session_id !== null && !live && r.state !== 'in_vscode',
+    canResume: (r.origin === 'acc' || r.origin === 'imported') && r.sdk_session_id !== null && !live && r.state !== 'in_vscode',
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     lastActivityAt: r.last_activity_at,

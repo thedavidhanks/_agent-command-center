@@ -24,7 +24,8 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
     return {
       conversations: sessions.list({
         ...(q.projectId ? { projectId: Number(q.projectId) } : {}),
-        ...(q.taskId ? { taskId: Number(q.taskId) } : {}),
+        // taskId=none lists the conversations without a task (spec section 6.16, item 2).
+        ...(q.taskId === 'none' ? { noTask: true } : q.taskId ? { taskId: Number(q.taskId) } : {}),
         ...(q.state ? { state: q.state as ConversationState } : {}),
         limit: Math.min(Math.max(Number(q.limit) || 200, 1), 1000),
       }),
