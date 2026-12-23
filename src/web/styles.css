@@ -20,3 +20,24 @@ header h1 { font-size: 1.4rem; margin-right: auto; }
 .muted { opacity: 0.65; }
 .error { color: #c62828; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Project and task pages (milestone M5). */
+.start-form, .preview, .done-panel { margin: 1rem 0; }
+.start-form label { display: block; margin: 0.5rem 0; }
+.start-form label.inline { display: inline-block; margin-right: 1rem; }
+.start-form input:not([type=radio]), .start-form textarea, .start-form select { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem; font: inherit; }
+.start-form fieldset { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+.preview { padding: 0.5rem 1rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
+.issue-list, .tasks, .changed-files, .tree { list-style: none; padding: 0; }
+.task { padding: 0.25rem 0; }
+button.link { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
+button.link[aria-pressed=true] { font-weight: 600; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; }
+.facts dt { opacity: 0.7; }
+.facts dd { margin: 0; }
+pre.diff, pre.file { overflow: auto; padding: 0.5rem; border: 1px solid color-mix(in srgb, currentColor 15%, transparent); font-size: 0.85rem; max-height: 70vh; }
+pre.diff .add { color: #2e7d32; }
+pre.diff .del { color: #c62828; }
+pre.diff .hunk { opacity: 0.7; }
+pre.diff .file { font-weight: 600; }
+.warning { border-left: 4px solid #ef6c00; padding: 0.25rem 0.75rem; margin: 0.5rem 0; }

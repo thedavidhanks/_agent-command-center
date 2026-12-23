@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { IndexStatus, Project } from '../shared/types';
 import { api, subscribeEvents } from './api';
+import { Link } from './router';
 
 function groupByTopFolder(projects: Project[]): [string, Project[]][] {
   const groups = new Map<string, Project[]>();
@@ -20,7 +21,7 @@ function ProjectItem({ project }: { project: Project }) {
   return (
     <li className="project">
       <div className="project-head">
-        <span className="project-path">{project.relPath}</span>
+        <Link className="project-path" to={`/projects/${project.id}`}>{project.relPath}</Link>
         <span className={`badge kind-${project.kind}`}>{project.kind}</span>
         {project.hasDevcontainer && <span className="badge">dev container</span>}
         {project.account !== 'none' && <span className="badge">{project.account}</span>}
