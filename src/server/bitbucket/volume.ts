@@ -119,6 +119,11 @@ export function fillScript(target: string): string {
     `[ -n "$line" ] || { echo 'ACC sent no credential line.' >&2; exit 3; }`,
     `case "$line" in https://*:*@${HOST}) ;; *) echo 'ACC sent a credential line in the wrong shape.' >&2; exit 4 ;; esac`,
     'f="$d/credentials"',
+    // A volume Dave never controls alone could hold a symlink left over from
+    // an earlier, different container. ">" would follow it and write
+    // wherever it points, instead of into this volume, so remove whatever is
+    // there, file or symlink, before creating a fresh regular file.
+    'rm -f -- "$f" || exit $?',
     'printf \'%s\\n\' "$line" > "$f" || exit $?',
     'chmod 600 "$f" || exit $?',
     'line=',

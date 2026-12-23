@@ -10,6 +10,10 @@
 //      configures one (definitions.ts's GIT_CONFIG_* variables) resolves
 //      the exact file this milestone writes, proving the add-on's git
 //      config actually uses this store.
+//   4. A symlink planted at the credentials path, pointing at another file in
+//      the same volume, does not redirect the write: the fill replaces the
+//      symlink with a fresh regular file, and the file the symlink pointed
+//      at is left untouched.
 // It never mounts or reads Dave's real bitbucket-config volume. At the end
 // it removes only its own volume and containers.
 import { execFileSync } from 'node:child_process';
@@ -133,5 +137,45 @@ describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
     // Cleanup left no stray check/fill containers behind.
     const left = docker(['ps', '-aq', '--filter', 'label=acc.kind=bitbucket-volume-check', '--filter', `label=acc.test.owner=${OWNER}`]).trim();
     expect(left).toBe('');
+  }, 120_000);
+
+  it('replaces a dangling symlink planted at the credentials path with a fresh regular file, never writing through it', async () => {
+    // A symlink whose target already exists and holds a bad-shape line would
+    // make the check report "wrong" and block the fill before it starts, so
+    // it would never reach the vulnerable write. A *dangling* symlink (its
+    // target does not exist yet) is the shape that slips past the check: "-e"
+    // in the check script follows the link and reports "missing," exactly
+    // like an empty volume, so the preview finds no problem and the fill
+    // proceeds. Without the fix, ">" would follow the link and create the
+    // real credential file at "escaped-target" instead of "credentials",
+    // leaving "credentials" itself a symlink and the volume in a state ACC
+    // never intended.
+    const stat = (path: string) =>
+      docker([
+        'run', '--rm', '-i', ...LABELS, '--network', 'none', '--user', 'root',
+        '--mount', `type=volume,source=${VOLUME},target=/check,readonly`,
+        IMAGE, 'sh', '-c', `stat -c '%F %a %u' ${path} 2>/dev/null || echo "no such file"`,
+      ]).trim();
+
+    docker([
+      'run', '--rm', '-i', ...LABELS, '--network', 'none', '--user', 'root',
+      '--mount', `type=volume,source=${VOLUME},target=${TARGETS.bitbucket}`,
+      IMAGE, 'sh', '-c', `rm -f ${TARGETS.bitbucket}/credentials ${TARGETS.bitbucket}/escaped-target && ln -s escaped-target ${TARGETS.bitbucket}/credentials`,
+    ]);
+    // The plant worked: a symlink exists, and its target does not yet.
+    expect(stat('/check/credentials')).toContain('symbolic link');
+    expect(stat('/check/escaped-target')).toBe('no such file');
+
+    const preview = await ctx.bitbucketVolume.preview();
+    expect(preview.current.state).toBe('empty');
+    expect(preview.problems).toEqual([]);
+    const { result } = await ctx.bitbucketVolume.fill(preview.planKey);
+    expect(result.ok).toBe(true);
+    expect(result.status.state).toBe('ready');
+
+    // The symlink is gone. The credentials path is now a fresh regular file, mode 600, owned by vscode.
+    expect(stat('/check/credentials')).toBe('regular file 600 1000');
+    // Nothing was ever written at the symlink's old target.
+    expect(stat('/check/escaped-target')).toBe('no such file');
   }, 120_000);
 });
