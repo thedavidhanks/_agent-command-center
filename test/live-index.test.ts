@@ -14,15 +14,17 @@ import { createContext, type AppContext } from '../src/server/context.js';
 const live = process.env.ACC_LIVE === '1';
 
 describe.skipIf(!live)('live indexing of the real workspace', () => {
-  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'acc-live-'));
+  // The temp folder is made inside the test, so a skipped run leaves nothing behind.
+  let dataDir: string | null = null;
   let ctx: AppContext | null = null;
 
   afterAll(() => {
     ctx?.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('finds claude-convos/travel-assistant for "booking assistant"', async () => {
+    dataDir = mkdtempSync(path.join(os.tmpdir(), 'acc-live-'));
     const config = loadConfig({ ...process.env, ACC_DATA_DIR: dataDir });
     expect(config.vertexProjectId, 'ANTHROPIC_VERTEX_PROJECT_ID must be set').toBeTruthy();
     expect(config.hostWorkspaceDir, 'HOST_WORKSPACE_DIR must be set').toBeTruthy();
