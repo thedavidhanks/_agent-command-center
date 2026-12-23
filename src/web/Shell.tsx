@@ -9,7 +9,8 @@ import { SearchIcon } from './components/icons';
 import { Link, navigate, usePathname, useSearch } from './router';
 
 const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
-  { to: '/', label: 'Home', match: (p) => p === '/' || p.startsWith('/projects') || p.startsWith('/tasks') },
+  { to: '/', label: 'Home', match: (p) => p === '/' || (p.startsWith('/projects') && !p.startsWith('/projects/new')) || p.startsWith('/tasks') },
+  { to: '/projects/new', label: 'New project', match: (p) => p.startsWith('/projects/new') },
   { to: '/catalog', label: 'Catalog', match: (p) => p.startsWith('/catalog') },
   { to: '/review', label: 'Review', match: (p) => p.startsWith('/review') },
   { to: '/settings', label: 'Settings', match: (p) => p.startsWith('/settings') },

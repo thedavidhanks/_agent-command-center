@@ -45,6 +45,8 @@ export interface StartForm {
   modelPin?: string | null;
   asanaUrl?: string | null;
   issue?: { number: number; title: string; url?: string | null; body?: string | null } | null;
+  /** The picked Asana task. The server copies its title and notes into the first message (spec section 6.13, item 1.2). */
+  asanaTaskGid?: string | null;
 }
 
 export interface WorkingFolder {

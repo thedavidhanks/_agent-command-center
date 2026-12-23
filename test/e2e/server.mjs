@@ -11,8 +11,13 @@
 //   3. ANTHROPIC_VERTEX_PROJECT_ID is removed, so indexing never calls Claude.
 //   4. The session manager runs the scripted fake query in fake-sdk.mjs, so no
 //      Claude process starts and no model is called.
-//   5. VITEST=1 also makes Asana, SSH, GitHub, and push calls refuse.
+//   5. VITEST=1 also makes Asana, SSH, GitHub, and push calls refuse. The
+//      launcher injects recording fakes for them instead (milestone M13), so
+//      the Phase 3 pages can show a success path. The fakes never reach the
+//      network. The Asana fake answers only GET requests from fixed data.
 //   6. auth.start(), runtime.start(), and indexer.start() are never called.
+//   7. The catalog scans a fixture Claude config folder under ACC_E2E_ROOT,
+//      never Dave's own folder.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -82,6 +87,123 @@ const DESCRIPTIONS = {
   'claude-convos/meal-planner': ['Weekly meal plans and shopping lists for the family.', ['food', 'recipes', 'groceries']],
 };
 
+// ---- A fixture Claude config folder for the catalog (milestone M13) ------------
+const claudeDir = path.join(root, 'claude');
+const writeClaude = (rel, content) => {
+  const p = path.join(claudeDir, rel);
+  mkdirSync(path.dirname(p), { recursive: true });
+  writeFileSync(p, typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+};
+writeClaude('plugins/known_marketplaces.json', {
+  'github-workflows': { source: { source: 'github', repo: 'thedavidhanks/github-workflows' } },
+  impeccable: { source: { source: 'github', repo: 'pbakaus/impeccable' } },
+  'claude-plugins-official': { source: { source: 'github', repo: 'anthropics/claude-plugins-official' } },
+});
+writeClaude('plugins/installed_plugins.json', { version: 2, plugins: {} });
+writeClaude('plugins/marketplaces/github-workflows/.claude-plugin/marketplace.json', {
+  name: 'github-workflows',
+  plugins: [{ name: 'github-workflow', source: './plugins/github-workflow', description: 'Issue, pull request, and roadmap skills in the house format.', version: '1.4.0' }],
+});
+const gw = 'plugins/marketplaces/github-workflows/plugins/github-workflow';
+writeClaude(`${gw}/.claude-plugin/plugin.json`, { name: 'github-workflow', version: '1.4.0', description: 'Issue, pull request, and roadmap skills in the house format.' });
+writeClaude(`${gw}/skills/next-issue/SKILL.md`, '---\nname: next-issue\ndescription: Recommend the single next issue to work on and why.\n---\n');
+writeClaude(`${gw}/skills/open-pull-request/SKILL.md`, '---\nname: open-pull-request\ndescription: Check a branch before it becomes a pull request against the base branch.\n---\n');
+writeClaude(`${gw}/agents/code-writer.md`, '---\nname: code-writer\ndescription: Changes code on an isolated branch and hands it to the test engineer.\nmodel: opus\n---\n');
+writeClaude('plugins/marketplaces/impeccable/.claude-plugin/marketplace.json', { name: 'impeccable', plugins: [{ name: 'impeccable', source: './plugin', version: '4.13.20' }] });
+writeClaude('plugins/marketplaces/impeccable/plugin/.claude-plugin/plugin.json', { name: 'impeccable', description: 'Design, critique, and polish a front end.', version: '4.13.20' });
+writeClaude('plugins/marketplaces/impeccable/plugin/skills/impeccable/SKILL.md', '---\nname: impeccable\ndescription: Design, redesign, critique, audit, or polish a front end.\n---\n');
+writeClaude('plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json', {
+  name: 'claude-plugins-official',
+  plugins: [
+    { name: 'playwright', source: './plugins/playwright', description: 'Browser automation through the Playwright MCP server.', version: '0.2.0' },
+    { name: 'code-review', source: './plugins/code-review', description: 'Review a diff for correctness bugs.', version: '1.0.0' },
+  ],
+});
+const pw = 'plugins/marketplaces/claude-plugins-official/plugins/playwright';
+writeClaude(`${pw}/.claude-plugin/plugin.json`, { name: 'playwright', version: '0.2.0', description: 'Browser automation through the Playwright MCP server.' });
+writeClaude(`${pw}/.mcp.json`, { mcpServers: { playwright: { command: 'npx', args: ['@playwright/mcp@latest'] } } });
+const cr = 'plugins/marketplaces/claude-plugins-official/plugins/code-review';
+writeClaude(`${cr}/.claude-plugin/plugin.json`, { name: 'code-review', version: '1.0.0', description: 'Review a diff for correctness bugs.' });
+writeClaude(`${cr}/skills/code-review/SKILL.md`, '---\nname: code-review\ndescription: Review the current diff for correctness bugs.\n---\n');
+const claudeUserConfig = path.join(claudeDir, '.claude.json');
+writeFileSync(
+  claudeUserConfig,
+  JSON.stringify({
+    mcpServers: {
+      context7: { type: 'http', url: 'https://mcp.context7.com/mcp', headers: { CONTEXT7_API_KEY: 'fixture-not-a-secret' } },
+      'sf-docs': { command: 'npx', args: ['-y', 'sf-docs-mcp'], env: { SF_DOCS_TOKEN: 'fixture-not-a-secret' } },
+    },
+  }),
+);
+
+// ---- Recording fakes for SSH, GitHub, push, and Asana (milestone M13) ------------
+const fakeCalls = [];
+const fakeModes = { sshTest: 'fail' };
+const sshExecutor = {
+  run: async (target, command) => {
+    fakeCalls.push({ kind: 'ssh', host: target.host, user: target.user, command });
+    if (command.includes('ACC_BASE_OK')) {
+      return fakeModes.sshTest === 'ok'
+        ? { code: 0, stdout: 'git version 2.39.2\nACC_BASE_OK\n', stderr: '' }
+        : { code: 255, stdout: '', stderr: 'Permission denied (publickey).' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  },
+};
+const githubExecutor = {
+  run: async (login, argv) => {
+    fakeCalls.push({ kind: 'github', login, argv });
+    return { code: 0, stdout: `https://github.com/${argv[3] ?? ''}\n`, stderr: '' };
+  },
+};
+const pushExecutor = {
+  push: async (req) => {
+    const argv = ['git', 'push', '-u', 'origin', req.branch];
+    fakeCalls.push({ kind: 'push', remoteKind: req.remoteKind, githubLogin: req.githubLogin, argv });
+    return { code: 0, stdout: '', stderr: '', argv };
+  },
+};
+
+const ASANA_USERS = {
+  'asana-test-work-token': {
+    gid: '9001',
+    name: 'David Hanks',
+    email: 'dave@example.invalid',
+    workspaces: [
+      { gid: '1001', name: 'Rice University' },
+      { gid: '1002', name: 'Rice TSS sandbox' },
+    ],
+  },
+  'asana-test-personal-token': { gid: '9002', name: 'David Hanks', email: 'dave@example.invalid', workspaces: [{ gid: '2001', name: 'Home' }] },
+};
+const ASANA_TASKS = [
+  { gid: '5001', name: 'Add grade filters to the climbing log', notes: 'The gym asked for a V-grade filter on the route list.\nKeep the current sort.', due_on: '2027-01-08', workspace: { gid: '1001' } },
+  { gid: '5002', name: 'Fix the broken link report', notes: 'Department admins see a 500 on the report page.', due_on: null, workspace: { gid: '1001' } },
+  { gid: '5003', name: 'Plan the January train trip', notes: 'Chicago to Saint Louis, three days.', due_on: '2027-01-20', workspace: { gid: '2001' } },
+];
+const asanaTask = (t) => ({ ...t, permalink_url: `https://app.asana.com/0/0/${t.gid}`, completed: false });
+/** Answers like Asana's REST API from fixed data. It throws on anything but GET, like the real read-only wrapper. */
+async function asanaFetch(url, init = {}) {
+  if ((init.method ?? 'GET') !== 'GET' || (init.body !== undefined && init.body !== null)) throw new Error('The Asana fake answers only GET.');
+  const token = (init.headers?.Authorization ?? '').replace(/^Bearer /, '');
+  const user = ASANA_USERS[token];
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+  fakeCalls.push({ kind: 'asana', url });
+  if (!user) return reply(401, { errors: [{ message: 'Not Authorized' }] });
+  const u = new URL(url);
+  if (u.pathname.endsWith('/users/me')) return reply(200, { data: user });
+  const one = /\/tasks\/(\d+)$/.exec(u.pathname);
+  if (one) {
+    const t = ASANA_TASKS.find((x) => x.gid === one[1]);
+    return t ? reply(200, { data: { ...asanaTask(t), assignee: { gid: user.gid } } }) : reply(404, { errors: [] });
+  }
+  if (u.pathname.endsWith('/tasks')) {
+    const ws = u.searchParams.get('workspace');
+    return reply(200, { data: ASANA_TASKS.filter((t) => t.workspace.gid === ws).map(asanaTask), next_page: null });
+  }
+  return reply(404, { errors: [] });
+}
+
 // ---- The server ----------------------------------------------------------------
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
@@ -108,6 +230,12 @@ const refuse = async () => {
 };
 const ctx = createContext(config, {
   log: () => {},
+  claudeConfigDir: claudeDir,
+  claudeUserConfigFile: claudeUserConfig,
+  sshExecutor,
+  githubExecutor,
+  pushExecutor,
+  asanaFetch,
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
   sessions: {
@@ -149,6 +277,14 @@ function nextEvent(match, ms = 5000) {
 const resultFor = (id) => (e) => e.type === 'conversation.message' && e.data.conversationId === id && e.data.message.type === 'result';
 
 app.post('/__e2e/alerts', async (req) => ({ alert: ctx.alerts.raise(req.body) }));
+
+/** The commands that the SSH, GitHub, push, and Asana fakes received. */
+app.get('/__e2e/calls', async () => ({ calls: fakeCalls }));
+/** Switches a fake's answer, such as { "sshTest": "ok" }. */
+app.post('/__e2e/fakes', async (req) => {
+  Object.assign(fakeModes, req.body ?? {});
+  return { modes: fakeModes };
+});
 
 let promptSeq = 0;
 

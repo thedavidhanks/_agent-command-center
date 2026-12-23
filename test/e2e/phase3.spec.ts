@@ -1,0 +1,327 @@
+// Browser tests for the Phase 3 pages (milestone M13, spec sections 6.11,
+// 6.12, 6.13 item 1.2, and 6.16 items 4 to 7). The launcher injects recording
+// fakes for SSH, GitHub, push, and Asana (see server.mjs), so no test reaches
+// the network.
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { clearAlerts, expectAccessible, fixtureWorkspace, portOf, projectId, writeFixture } from './helpers.js';
+
+interface FakeCall {
+  kind: string;
+  login?: string;
+  argv?: string[];
+  url?: string;
+}
+
+async function fakeCalls(request: APIRequestContext): Promise<FakeCall[]> {
+  return ((await (await request.get('/__e2e/calls')).json()) as { calls: FakeCall[] }).calls;
+}
+
+/** Saves the work Asana token and workspace, and gives the project the work account. */
+async function connectAsana(request: APIRequestContext, pid: number): Promise<void> {
+  expect((await request.put('/api/settings/asana/work', { data: { token: 'asana-test-work-token' } })).ok()).toBeTruthy();
+  expect((await request.put('/api/settings/asana/work/workspace', { data: { workspaceGid: '1001' } })).ok()).toBeTruthy();
+  expect((await request.patch(`/api/projects/${pid}`, { data: { account: 'work' } })).ok()).toBeTruthy();
+}
+
+async function ensureNasKey(request: APIRequestContext): Promise<void> {
+  const r = await request.get('/api/settings/nas');
+  const { key } = (await r.json()) as { key: { exists: boolean } };
+  if (!key.exists) expect((await request.post('/api/settings/nas/key', { data: {} })).status()).toBe(201);
+}
+
+async function bothSchemes(page: Page, label: string): Promise<void> {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    // Buttons ease their colours for 160 ms. Axe must read the settled colours.
+    await page.waitForTimeout(400);
+    await expectAccessible(page, `${label} in ${scheme} mode`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+test.beforeEach(async ({ request }) => {
+  await clearAlerts(request);
+});
+
+test('Dave approves a catalog plugin and one of its skills', async ({ page }) => {
+  await page.goto('/catalog');
+  const plugin = page.locator('li.strip').filter({ hasText: 'Review a diff for correctness bugs.' });
+  await expect(plugin.locator('.strip-kind')).toHaveText('Unreviewed');
+  await plugin.getByRole('button', { name: 'Approve code-review' }).first().click();
+  await expect(plugin.locator('.strip-kind')).toHaveText('Approved');
+  await expect(page.getByRole('status').filter({ hasText: 'code-review is now approved.' })).toBeVisible();
+
+  await plugin.getByRole('button', { name: 'Show 1 skill' }).click();
+  const skill = plugin.locator('.catalog-child');
+  await expect(skill).toContainText('Review the current diff for correctness bugs.');
+  await skill.getByRole('button', { name: 'Approve code-review' }).click();
+  await expect(skill.locator('.state-tag')).toHaveText('Approved');
+
+  // The review state survives a reload, and the filter narrows the list.
+  await page.reload();
+  await page.getByRole('button', { name: /^Rejected/ }).click();
+  await expect(page.getByText('No item matches the filter.')).toBeVisible();
+  await page.getByRole('button', { name: /^Approved/ }).click();
+  await expect(page.locator('li.strip').filter({ hasText: 'Review a diff for correctness bugs.' }).locator('.strip-kind')).toHaveText('Approved');
+  await page.getByLabel('Kind').selectOption('mcp_server');
+  await page.getByRole('button', { name: /^All/ }).click();
+  await expect(page.getByTestId('catalog-list')).toContainText('context7');
+  await expect(page.getByTestId('catalog-list')).not.toContainText('github-workflow');
+  await page.getByRole('button', { name: 'Rescan' }).click();
+  await expect(page.getByText(/The scan found 0 new items/)).toBeVisible();
+});
+
+test('Dave creates, validates, and deletes a permission bundle', async ({ page }) => {
+  await page.goto('/catalog');
+  const panel = page.getByTestId('bundles-panel');
+  // The built-in bundle is read-only.
+  const trial = panel.getByTestId('bundle-row').filter({ hasText: 'trial-safe' });
+  await expect(trial).toContainText('built in, read-only');
+  await expect(trial.getByRole('button', { name: /Edit|Delete/ })).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'New bundle' }).click();
+  const editor = panel.getByTestId('bundle-editor');
+  await editor.getByLabel('Name').fill('docs-writer');
+  await editor.getByLabel('Allow rules').fill('Read\nEdit(./docs/**)\nbash(ls)\nReed');
+  await expect(editor.getByTestId('rule-check')).toHaveText('1 rule has a problem. Fix it before you save.');
+  await expect(editor).toContainText('The tool name must start with a capital letter');
+  await expect(editor).toContainText('Claude Code has no tool named "Reed"');
+  const save = editor.getByRole('button', { name: 'Create the bundle docs-writer' });
+  await expect(save).toBeDisabled();
+  await expectAccessible(page, 'Catalog with the bundle editor');
+
+  await editor.getByLabel('Allow rules').fill('Read\nEdit(./docs/**)\nBash(ls:*)');
+  await editor.getByLabel('Deny rules').fill('Bash(git push:*)');
+  await expect(editor.getByTestId('rule-check')).toHaveText('Every rule is well formed.');
+  await save.click();
+  await expect(panel.getByRole('status')).toHaveText('ACC created the bundle docs-writer.');
+  const row = panel.getByTestId('bundle-row').filter({ hasText: 'docs-writer' });
+  await expect(row).toContainText('3 allow, 1 deny');
+
+  await row.getByRole('button', { name: 'Delete docs-writer' }).click();
+  await row.getByRole('button', { name: 'Delete the bundle docs-writer' }).click();
+  await expect(panel.getByRole('status')).toHaveText('ACC deleted the bundle docs-writer.');
+  await expect(panel.getByTestId('bundle-row').filter({ hasText: 'docs-writer' })).toHaveCount(0);
+});
+
+test('The new project page previews everything and creates a GitHub project after the repo confirm', async ({ page, request }) => {
+  await page.goto('/');
+  await page.getByRole('main').getByRole('link', { name: 'New project' }).click();
+  await expect(page).toHaveURL(/\/projects\/new$/);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'New project' })).toHaveAttribute('aria-current', 'page');
+
+  await page.getByLabel('Name', { exact: true }).fill('Reading list');
+  await page.getByLabel('Description').fill('Books to read and notes on each one.');
+  // A personal project can't pick the work GitHub, and Salesforce and Bitbucket need work.
+  await expect(page.getByRole('radio', { name: /GitHub work/ })).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: /Bitbucket login/ })).toBeDisabled();
+  await page.getByRole('radio', { name: /GitHub personal/ }).check();
+  await page.getByLabel('Template').selectOption('node');
+  await page.getByRole('checkbox', { name: /impeccable/ }).check();
+  await page.getByRole('checkbox', { name: /read-only/ }).check();
+  await expectAccessible(page, 'New project form');
+  await page.getByTestId('show-preview').click();
+
+  const preview = page.getByTestId('creation-preview');
+  await expect(preview).toContainText('projects/reading-list/CLAUDE.md');
+  await expect(preview.getByLabel('Contents of projects/reading-list/CLAUDE.md')).toContainText('Books to read and notes on each one.');
+  await expect(preview.getByLabel('Contents of projects/reading-list/.claude/settings.json')).toContainText('"impeccable@impeccable": true');
+  await expect(preview).toContainText('git init -b main');
+  await expect(preview).toContainText('gh repo create thedavidhanks/reading-list --private');
+  await expect(preview).toContainText('git push -u origin main');
+  await expect(preview).toContainText('containers/reading-list');
+  await expect(page.getByTestId('creation-warnings')).toContainText('unreviewed');
+
+  const create = page.getByTestId('create-project');
+  await expect(create).toHaveText('Create projects/reading-list: write 3 files, commit, create the private GitHub repo thedavidhanks/reading-list, and push once');
+  await expect(create).toBeDisabled();
+  const confirm = page.getByTestId('github-confirm').getByRole('textbox');
+  await confirm.fill('thedavidhanks/Reading-List');
+  await expect(create).toBeDisabled();
+  await confirm.fill('thedavidhanks/reading-list');
+  await expect(create).toBeEnabled();
+  await bothSchemes(page, 'New project preview');
+  await create.click();
+
+  const result = page.getByTestId('creation-result');
+  await expect(result).toContainText('ACC created projects/reading-list.');
+  await expect(result.locator('.check')).toHaveCount(6);
+  await expect(result.locator('.check--fail')).toHaveCount(0);
+  const calls = await fakeCalls(request);
+  const gh = calls.filter((c) => c.kind === 'github');
+  expect(gh.at(-1)?.login).toBe('thedavidhanks');
+  expect(gh.at(-1)?.argv?.slice(0, 4)).toEqual(['gh', 'repo', 'create', 'thedavidhanks/reading-list']);
+  expect(calls.filter((c) => c.kind === 'push').length).toBeGreaterThan(0);
+  await result.getByRole('link', { name: 'Open the project' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'reading-list' })).toBeVisible();
+});
+
+test('A stale creation plan shows the new preview instead of creating', async ({ page, request, baseURL }) => {
+  await ensureNasKey(request);
+  await page.goto('/projects/new');
+  await page.getByLabel('Name', { exact: true }).fill('Garden journal');
+  await page.getByLabel('Description').fill('Planting dates and harvest notes.');
+  await page.getByTestId('show-preview').click();
+  const create = page.getByTestId('create-project');
+  await expect(create).toHaveText(/^Create projects\/garden-journal: write 3 files, commit, create the NAS repo/);
+  await expect(page.getByTestId('github-confirm')).toHaveCount(0);
+
+  // Someone makes the folder after Dave saw the preview.
+  writeFixture(portOf(baseURL), '_agent-command-center/projects/garden-journal', { 'notes.md': 'made by hand\n' });
+  await create.click();
+  await expect(page.getByTestId('stale-plan')).toBeVisible();
+  await expect(page.getByTestId('creation-problems')).toContainText('The folder projects/garden-journal already exists.');
+  await expect(create).toBeDisabled();
+  expect(existsSync(path.join(fixtureWorkspace(portOf(baseURL)), '_agent-command-center/projects/garden-journal/CLAUDE.md'))).toBe(false);
+});
+
+test('A project settings file change goes through preview and apply, and a stale plan shows the new diff', async ({ page, request, baseURL }) => {
+  const pid = await projectId(request, 'rice-link-shortener');
+  await page.goto(`/projects/${pid}`);
+  await page.getByRole('link', { name: 'Project settings' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings for rice-link-shortener' })).toBeVisible();
+
+  await page.getByLabel('Permission rule for the settings file').fill('Bash(npm test:*)');
+  await page.getByLabel('Permission rule for the settings file').press('Enter');
+  await expect(page.getByText('The change adds the allow rule')).toBeVisible();
+  await page.getByTestId('preview-change').click();
+  const prev = page.getByTestId('settings-preview');
+  await expect(prev).toContainText('ACC adds the allow rule Bash(npm test:*).');
+  await expect(prev.locator('.dl--add').filter({ hasText: '"Bash(npm test:*)"' })).toBeVisible();
+  const apply = page.getByTestId('apply-change');
+  await expect(apply).toHaveText('Apply: write .claude/settings.json');
+  await bothSchemes(page, 'Project settings with a preview');
+  await apply.click();
+  await expect(page.getByTestId('applied-note')).toHaveText('ACC wrote .claude/settings.json.');
+  const file = path.join(fixtureWorkspace(portOf(baseURL)), 'rice-link-shortener/.claude/settings.json');
+  expect(readFileSync(file, 'utf8')).toContain('Bash(npm test:*)');
+  await expect(page.getByRole('checkbox', { name: 'Remove Bash(npm test:*)' })).toBeVisible();
+
+  // A second change goes stale when the file changes after the preview.
+  await page.getByLabel('Permission rule for the settings file').fill('Bash(npm run lint:*)');
+  await page.getByLabel('Permission rule for the settings file').press('Enter');
+  await page.getByTestId('preview-change').click();
+  await expect(page.getByTestId('apply-change')).toBeVisible();
+  writeFixture(portOf(baseURL), 'rice-link-shortener', { '.claude/settings.json': '{\n  "permissions": { "allow": ["Read"] }\n}\n' });
+  await page.getByTestId('apply-change').click();
+  await expect(page.getByTestId('stale-plan')).toBeVisible();
+  await expect(page.getByTestId('settings-preview').locator('.dl--add').filter({ hasText: 'npm run lint' })).toBeVisible();
+  expect(readFileSync(file, 'utf8')).not.toContain('npm run lint');
+  await page.getByTestId('apply-change').click();
+  await expect(page.getByTestId('applied-note')).toHaveText('ACC wrote .claude/settings.json.');
+  const written = readFileSync(file, 'utf8');
+  expect(written).toContain('npm run lint');
+  expect(written).toContain('"Read"');
+});
+
+test('Dave adds an ACC project rule and copies it for CLAUDE.md', async ({ page, request, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const pid = await projectId(request, 'climbing-log');
+  await page.goto(`/projects/${pid}/settings`);
+  const rules = page.getByTestId('rules-section');
+  await expect(rules).toContainText("Sessions that you start in VS Code don't see them");
+  await rules.getByLabel('New rule').fill('Run npm test before you commit.');
+  await rules.getByRole('button', { name: 'Add the rule' }).click();
+  await expect(rules.getByTestId('saved-note')).toHaveText('ACC added the project rule "Run npm test before you commit.".');
+  const row = rules.getByTestId('project-rule').filter({ hasText: 'Run npm test before you commit.' });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'Copy the rule' }).click();
+  await expect(row.getByRole('button', { name: 'Copy the rule' })).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Run npm test before you commit.');
+  await row.getByRole('checkbox').click();
+  await expect(rules.getByTestId('saved-note')).toHaveText('ACC turned off the project rule "Run npm test before you commit.".');
+
+  await expect(page.getByTestId('agents-section')).toContainText('No project agents or skills yet.');
+  // Database-only edits save at once and say what changed.
+  await page.getByTestId('targets-section').getByRole('button', { name: 'Add a target' }).click();
+  await page.getByLabel('Name of target 1').fill('prod');
+  await page.getByRole('button', { name: 'Save the targets' }).click();
+  await expect(page.getByTestId('targets-section').getByTestId('saved-note')).toHaveText(
+    'The production targets changed from no targets to the Salesforce org prod.',
+  );
+});
+
+test('The Asana picker fills the start form and the first message', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await connectAsana(request, pid);
+  await page.goto(`/projects/${pid}`);
+  await page.getByRole('button', { name: 'Pick an Asana task' }).click();
+  const picker = page.getByTestId('asana-picker');
+  await expect(picker).toContainText('Your open Asana tasks in Rice University.');
+  await expect(picker.getByRole('button')).toHaveCount(3);
+  await bothSchemes(page, 'Project page with the Asana picker');
+  await picker.getByRole('button', { name: /Add grade filters to the climbing log/ }).click();
+
+  await expect(page.getByLabel('Name')).toHaveValue('Add grade filters to the climbing log');
+  await expect(page.getByLabel('Description')).toHaveValue('The gym asked for a V-grade filter on the route list.\nKeep the current sort.');
+  await expect(page.getByTestId('asana-picked')).toBeVisible();
+  const preview = page.getByTestId('task-preview');
+  await expect(preview).toContainText('ACC copies the title and notes of the Asana task "Add grade filters to the climbing log"');
+  const seed = page.getByTestId('first-message-seed');
+  await seed.getByText('The first message to the agent').click();
+  await expect(seed.locator('pre')).toContainText('Asana task: https://app.asana.com/0/0/5001');
+  await page.getByTestId('start-task').click();
+  await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  await expect(page.getByLabel('Message to the lead agent')).toHaveValue(/Asana task: https:\/\/app\.asana\.com\/0\/0\/5001/);
+  const calls = await fakeCalls(request);
+  expect(calls.filter((c) => c.kind === 'asana').every((c) => c.url?.startsWith('https://app.asana.com/api/1.0/'))).toBe(true);
+});
+
+test('A project with the account none explains why the Asana picker is empty', async ({ page, request }) => {
+  const pid = await projectId(request, 'employee-portal');
+  await page.goto(`/projects/${pid}`);
+  await page.getByRole('button', { name: 'Pick an Asana task' }).click();
+  await expect(page.getByTestId('asana-error')).toContainText('has the account "none"');
+  await expect(page.getByTestId('asana-error').getByRole('link', { name: 'Set its account in project settings' })).toBeVisible();
+});
+
+test('Settings shows the NAS key, the failed test with setup steps, and the Asana tokens', async ({ page }) => {
+  await page.goto('/settings');
+  const nas = page.getByTestId('nas-section');
+  await expect(nas.getByLabel('Host')).toHaveValue('192.168.1.85');
+  const generate = nas.getByRole('button', { name: 'Generate the key' });
+  if (await generate.isVisible()) await generate.click();
+  await expect(nas.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519 ');
+  await expect(nas.getByRole('button', { name: 'Copy the public key' })).toBeVisible();
+  await nas.getByRole('button', { name: 'Test connection' }).click();
+  const result = nas.getByTestId('nas-test');
+  await expect(result).toContainText('ACC could not sign in to dphanks@192.168.1.85 over SSH.');
+  await expect(result.locator('.setup-steps li').first()).toContainText('Open DSM on the Synology');
+
+  const personal = page.getByTestId('asana-personal');
+  await personal.getByLabel('Personal Asana token').fill('asana-test-personal-token');
+  await personal.getByRole('button', { name: 'Save the token' }).click();
+  await expect(personal.getByRole('status')).toHaveText('ACC saved the token and uses the workspace Home.');
+  // The field never shows the saved token again.
+  await expect(personal.getByLabel('Personal Asana token')).toHaveValue('');
+  await expect(personal).toContainText('token saved');
+  await expect(page.locator('body')).not.toContainText('asana-test-personal-token');
+
+  const work = page.getByTestId('asana-work');
+  await work.getByLabel('Work Asana token').fill('asana-test-work-token');
+  await work.getByRole('button', { name: 'Save the token' }).click();
+  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Rice TSS sandbox' });
+  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Rice TSS sandbox.');
+  await work.getByRole('button', { name: 'Test', exact: true }).click();
+  await expect(work.getByRole('status')).toContainText('David Hanks');
+  await expect(page.getByTestId('github-section')).toContainText('A later milestone adds that status.');
+  await bothSchemes(page, 'Settings with the NAS test');
+  // The test listed the workspaces again, so Dave can switch back here.
+  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Rice University' });
+  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Rice University.');
+});
+
+test('The catalog, new project, and project settings pages pass axe in light and dark mode', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  for (const url of ['/catalog', '/projects/new', `/projects/${pid}/settings`, '/settings']) {
+    await page.goto(url);
+    await expect(page.locator('main h1').first()).toBeVisible();
+    await page.waitForTimeout(300);
+    await bothSchemes(page, url);
+  }
+  await page.goto('/catalog');
+  await page.locator('li.strip').filter({ hasText: 'Issue, pull request' }).getByRole('button', { name: /^Show/ }).click();
+  await bothSchemes(page, 'Catalog with a plugin open');
+});

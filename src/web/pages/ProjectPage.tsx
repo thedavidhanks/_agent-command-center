@@ -3,12 +3,14 @@
 // status and capability check (section 6.4), and room for conversations that
 // later milestones fill.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import type { AsanaTask } from '../../shared/asana';
 import type { BranchList, GitHubIssue, Task, TaskPreview } from '../../shared/tasks';
 import type { CapabilityItem, Project, RuntimeStatus } from '../../shared/types';
 import { api, subscribeEvents } from '../api';
 import { RefreshIcon } from '../components/icons';
 import { localTime, plural } from '../lib/format';
 import { Link, navigate } from '../router';
+import { asanaApi } from '../phase3-api';
 import { saveFirstMessage } from '../sessions/first-message';
 import { ApiError, tasksApi, type StartForm } from '../tasks-api';
 
@@ -36,6 +38,11 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
   const [issue, setIssue] = useState<GitHubIssue | null>(null);
   const [issues, setIssues] = useState<GitHubIssue[] | null>(null);
   const [issueError, setIssueError] = useState<string | null>(null);
+  const [asanaTask, setAsanaTask] = useState<AsanaTask | null>(null);
+  const [asanaTasks, setAsanaTasks] = useState<AsanaTask[] | null>(null);
+  const [asanaWorkspace, setAsanaWorkspace] = useState<string | null>(null);
+  const [asanaError, setAsanaError] = useState<string | null>(null);
+  const [asanaLoading, setAsanaLoading] = useState(false);
   const [branches, setBranches] = useState<BranchList | null>(null);
   const [preview, setPreview] = useState<TaskPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -57,8 +64,9 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
     branch: branchEdited && branch ? branch : null,
     base: base || null,
     modelPin: modelPin || null,
-    asanaUrl: asanaUrl || null,
+    asanaUrl: asanaTask ? null : asanaUrl || null,
     issue: issue ? { number: issue.number, title: issue.title, url: issue.url || null, body: issue.body || null } : null,
+    asanaTaskGid: asanaTask?.gid ?? null,
   };
   const formKey = JSON.stringify(form);
 
@@ -90,7 +98,44 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
 
   const loadIssues = () => {
     setIssueError(null);
-    tasksApi.issues(project.id).then(setIssues, (e: Error) => setIssueError(e.message));
+    setAsanaTasks(null);
+    tasksApi.issues(project.id).then(setIssues, (e: Error) =>
+      setIssueError(
+        e instanceof ApiError && e.status === 503
+          ? `ACC can't list GitHub issues until the project's runtime is ready. ${e.message} Start the container in the Runtime panel, then try again.`
+          : e.message,
+      ),
+    );
+  };
+
+  // Dave's open Asana tasks in the workspace of the project's account (spec section 6.13, item 1.2).
+  const loadAsana = () => {
+    setAsanaError(null);
+    setIssues(null);
+    if (project.account === 'none') {
+      setAsanaError('none');
+      return;
+    }
+    setAsanaLoading(true);
+    asanaApi
+      .projectTasks(project.id)
+      .then(
+        (r) => {
+          setAsanaTasks(r.tasks);
+          setAsanaWorkspace(r.workspace.name || null);
+        },
+        (e: Error) => setAsanaError(e.message),
+      )
+      .finally(() => setAsanaLoading(false));
+  };
+
+  const pickAsana = (t: AsanaTask) => {
+    setAsanaTask(t);
+    setIssue(null);
+    setName(t.name);
+    setDescription(t.notes);
+    setBranchEdited(false);
+    setAsanaTasks(null);
   };
 
   const submit = async (e: FormEvent) => {
@@ -116,15 +161,76 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
     <form className="panel start-form" onSubmit={submit} aria-labelledby={`${id}-title`}>
       <div className="panel-head">
         <h2 id={`${id}-title`}>Start a task</h2>
-        {project.gitRemote?.includes('github.com') && (
-          <div className="panel-tools">
-            <button type="button" className="btn btn-sm" onClick={loadIssues}>
+        <div className="panel-tools">
+          <button type="button" className="btn btn-sm" onClick={loadAsana} disabled={asanaLoading} aria-expanded={asanaTasks !== null}>
+            {asanaLoading ? 'Loading Asana tasks…' : 'Pick an Asana task'}
+          </button>
+          {project.gitRemote?.includes('github.com') && (
+            <button type="button" className="btn btn-sm" onClick={loadIssues} aria-expanded={issues !== null}>
               Pick a GitHub issue
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-      {issueError && <p className="notice">{issueError}</p>}
+      {asanaError && (
+        <p className="notice" role="status" data-testid="asana-error">
+          {asanaError === 'none' ? (
+            <>
+              This project has the account "none", so it has no Asana workspace.{' '}
+              <Link to={`/projects/${project.id}/settings`}>Set its account in project settings</Link>.
+            </>
+          ) : (
+            <>
+              {asanaError}
+              {/settings page/.test(asanaError) && (
+                <>
+                  {' '}
+                  <Link to="/settings">Open Settings</Link>.
+                </>
+              )}
+            </>
+          )}
+        </p>
+      )}
+      {asanaTasks && (
+        <div className="picker" data-testid="asana-picker">
+          <div className="picker-head">
+            <span className="hint">
+              {asanaTasks.length === 0
+                ? `You have no open Asana tasks${asanaWorkspace ? ` in ${asanaWorkspace}` : ''}.`
+                : `Your open Asana tasks${asanaWorkspace ? ` in ${asanaWorkspace}` : ''}. ACC only reads them.`}
+            </span>
+            <button type="button" className="btn btn-sm btn-quiet" onClick={() => setAsanaTasks(null)}>
+              Close the list
+            </button>
+          </div>
+          {asanaTasks.length > 0 && (
+            <ul className="issue-list" aria-label="Open Asana tasks">
+              {asanaTasks.map((t) => (
+                <li key={t.gid}>
+                  <button type="button" className="btn btn-quiet btn-sm picker-row" aria-pressed={asanaTask?.gid === t.gid} onClick={() => pickAsana(t)}>
+                    <span className="picker-title">{t.name}</span>
+                    {t.dueOn && <span className="hint">due {t.dueOn}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {asanaTask && (
+        <p className="hint" data-testid="asana-picked">
+          From the Asana task "{asanaTask.name}". The first message carries its notes and link.{' '}
+          <button type="button" className="link" onClick={() => setAsanaTask(null)}>
+            Clear the Asana task
+          </button>
+        </p>
+      )}
+      {issueError && (
+        <p className="notice" role="status" data-testid="issue-error">
+          {issueError}
+        </p>
+      )}
       {issues && (
         <ul className="issue-list" aria-label="Open GitHub issues">
           {issues.length === 0 && <li className="muted">No open issues.</li>}
@@ -136,6 +242,7 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
                 aria-pressed={issue?.number === i.number}
                 onClick={() => {
                   setIssue(i);
+                  setAsanaTask(null);
                   setName(i.title);
                   setBranchEdited(false);
                 }}
@@ -240,12 +347,14 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
             </label>
             <input id={`${id}-model`} className="mono" value={modelPin} onChange={(e) => setModelPin(e.target.value)} placeholder="claude-opus-5-5" maxLength={100} />
           </div>
-          <div className="field">
-            <label htmlFor={`${id}-asana`}>
-              Asana link <span className="optional">optional</span>
-            </label>
-            <input id={`${id}-asana`} value={asanaUrl} onChange={(e) => setAsanaUrl(e.target.value)} placeholder="https://app.asana.com/…" />
-          </div>
+          {!asanaTask && (
+            <div className="field">
+              <label htmlFor={`${id}-asana`}>
+                Asana link <span className="optional">optional</span>
+              </label>
+              <input id={`${id}-asana`} value={asanaUrl} onChange={(e) => setAsanaUrl(e.target.value)} placeholder="https://app.asana.com/…" />
+            </div>
+          )}
         </div>
       </details>
 
