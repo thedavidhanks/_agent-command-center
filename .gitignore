@@ -1,0 +1,13 @@
+# Projects that the app creates (spec section 6.11). Each one is its own repo.
+projects/
+
+# Dependencies and build output.
+node_modules/
+dist/
+
+# Local Claude Code settings and task worktrees. They never belong in git.
+.claude/settings.local.json
+.claude/worktrees/
+
+# Local secrets.
+.env

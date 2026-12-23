@@ -1,0 +1,145 @@
+// Dev container for Agent Command Center (ACC). Section 7 of
+// docs/superpowers/specs/2026-12-22-agent-command-center-design.md describes it.
+// It follows the pattern in ~/workspace/ML-Trading-System/ml-trader/.devcontainer/.
+//
+// It runs on a Windows host and on a macOS host, including Apple silicon.
+// README.md has the steps for a new machine.
+//
+// The host's home folder is written as ${localEnv:USERPROFILE:/Users/}${localEnv:USER}.
+//   1. On Windows, USERPROFILE holds the home folder, and Windows never sets USER.
+//   2. On macOS, USERPROFILE is unset, so the default "/Users/" applies. USER
+//      holds the account name, and a Mac home folder is /Users/<account name>.
+// The common form ${localEnv:HOME}${localEnv:USERPROFILE} is not used. It
+// breaks on Windows when VS Code starts from Git Bash, because Git Bash sets
+// HOME as well, and the home folder then appears twice in every path.
+{
+	"name": "Agent Command Center",
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
+
+	// /workspace is the folder that holds this clone. With the clone at
+	// ~/workspace/_agent-command-center, /workspace is ~/workspace, so the app
+	// sees all of Dave's projects. The mount follows the clone, so the container
+	// still opens when the clone lives somewhere else.
+	"workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspace,type=bind",
+	"workspaceFolder": "/workspace/${localWorkspaceFolderBasename}",
+
+	// initializeCommand runs on the host before the container is created or
+	// started. A new machine may lack ~/.claude/CLAUDE.md,
+	// ~/.claude/style-examples.md, or ~/.claude/projects, and a bind mount fails
+	// when its source is missing. This command creates whichever of the three is
+	// missing. It never changes an existing file.
+	// The command runs in a short-lived container from the base image, because
+	// the host shell differs: cmd.exe on Windows and /bin/sh on macOS. A command
+	// written as a list runs without any host shell. The base image is needed for
+	// the build anyway, so this step downloads nothing extra.
+	"initializeCommand": [
+		"docker", "run", "--rm", "--network", "none",
+		"--mount", "type=bind,source=${localEnv:USERPROFILE:/Users/}${localEnv:USER},target=/host-home",
+		"mcr.microsoft.com/devcontainers/base:bookworm",
+		"sh", "-c",
+		"mkdir -p /host-home/.claude/projects && for f in CLAUDE.md style-examples.md; do [ -e /host-home/.claude/$f ] || : > /host-home/.claude/$f; done"
+	],
+
+	// Every volume has a fixed name. Every dev container that uses the same names
+	// shares one gcloud login, one gh login, and one Claude state, and a rebuild
+	// keeps all three. Docker creates a missing volume empty on first use.
+	"mounts": [
+		// gcloud and Vertex credentials, shared with Dave's other dev containers.
+		"source=gcloud-config,target=/home/vscode/.config/gcloud,type=volume",
+		// Both GitHub logins (hosts.yml), shared with Dave's other dev containers.
+		"source=gh-config,target=/home/vscode/.config/gh,type=volume",
+		// Claude Code state, shared with Dave's other dev containers. It is not the
+		// host's ~/.claude, because the host stores plugin paths in its own format.
+		"source=claude-code-config,target=/home/vscode/.claude,type=volume",
+		// The development instance's SQLite database (spec section 6.17).
+		"source=acc-data-dev,target=/home/vscode/.local/share/agent-command-center,type=volume",
+		// The SSH key for the NAS.
+		"source=acc-ssh,target=/home/vscode/.ssh,type=volume",
+		// Dave's global Claude instructions and style rules from the host, read-only.
+		"source=${localEnv:USERPROFILE:/Users/}${localEnv:USER}/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly",
+		"source=${localEnv:USERPROFILE:/Users/}${localEnv:USER}/.claude/style-examples.md,target=/home/vscode/.claude/style-examples.md,type=bind,readonly",
+		// The host's Claude conversation records, read-only (spec section 6.15).
+		"source=${localEnv:USERPROFILE:/Users/}${localEnv:USER}/.claude/projects,target=/host/claude-projects,type=bind,readonly"
+	],
+
+	"features": {
+		// Node 22 for the app. Claude Code's feature installs through npm, so it
+		// also needs this feature.
+		"ghcr.io/devcontainers/features/node:2": {
+			"version": "22"
+		},
+		// GitHub CLI, for both GitHub accounts and git credentials.
+		"ghcr.io/devcontainers/features/github-cli:1": {},
+		// Docker CLI on the host's Docker socket. The app finds, starts, and builds
+		// project containers through it. Socket access equals control of the host.
+		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
+		// Claude Code CLI, Anthropic's official feature.
+		"ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
+		// The Dockerfile installs the gcloud CLI. The third-party gcloud feature
+		// calls apt-key, which newer Debian releases removed.
+	},
+
+	// These go in containerEnv, because the VS Code Claude extension does not read
+	// shell startup files. The values after the last colon are defaults that apply
+	// when the host variable is unset.
+	"containerEnv": {
+		// Keep .claude.json inside the claude-code-config volume too.
+		"CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+		"CLAUDE_CODE_USE_VERTEX": "${localEnv:CLAUDE_CODE_USE_VERTEX:1}",
+		"ANTHROPIC_VERTEX_PROJECT_ID": "${localEnv:ANTHROPIC_VERTEX_PROJECT_ID:rice-tti-pocs}",
+		"CLOUD_ML_REGION": "${localEnv:CLOUD_ML_REGION:global}",
+		"ANTHROPIC_MODEL": "claude-opus-5-5",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+		// Host paths for path translation (spec section 6.5). Docker resolves bind
+		// mount sources on the host, so the app must hand Docker host paths.
+		// HOST_WORKSPACE_DIR is the host folder mounted at /workspace. It ends in
+		// "/..", so the app must normalize it first: path.win32 when it starts with
+		// a drive letter, and path.posix otherwise.
+		//   Windows: C:\Users\dave_\workspace\_agent-command-center/..
+		//   macOS:   /Users/<name>/workspace/_agent-command-center/..
+		"HOST_WORKSPACE_DIR": "${localWorkspaceFolder}/..",
+		// The host's home folder: C:\Users\dave_ on Windows, /Users/<name> on macOS.
+		"HOST_USERPROFILE": "${localEnv:USERPROFILE:/Users/}${localEnv:USER}"
+	},
+
+	// remoteEnv applies to the lifecycle scripts and to VS Code terminals. Each
+	// session reads it from the host again, so a test value does not stick to the
+	// container. ACC_SKIP_LOGIN=1 on the host makes login.sh change nothing.
+	"remoteEnv": {
+		"ACC_SKIP_LOGIN": "${localEnv:ACC_SKIP_LOGIN}"
+	},
+
+	// This container runs the development instance, which serves the API and the
+	// built front end on 4318. The daily instance runs as a separate service on
+	// 4317 (spec section 6.17). In development, Vite serves the front end on 5173
+	// and proxies the API.
+	"forwardPorts": [4318, 5173],
+	"portsAttributes": {
+		"4318": { "label": "ACC (development instance)" },
+		"5173": { "label": "Vite dev server" }
+	},
+
+	// post-create.sh sets the git identity and installs the devcontainer CLI.
+	// login.sh runs second. It signs in to both GitHub accounts and to gcloud,
+	// skips any login that already works, and always exits 0. Rerun it by hand
+	// if it could not prompt: bash .devcontainer/login.sh
+	"postCreateCommand": "bash .devcontainer/post-create.sh && bash .devcontainer/login.sh",
+
+	// On every start:
+	//   1. Mark every folder as a safe git directory. The app reads many repos
+	//      that the host user owns, and the container has a single user. The grep
+	//      check prevents duplicate entries in ~/.gitconfig.
+	//   2. Rerun "gh auth setup-git" when gh holds a GitHub login, because
+	//      ~/.gitconfig does not survive a rebuild.
+	"postStartCommand": "git config --global --get-all safe.directory | grep -qxF '*' || git config --global --add safe.directory '*'; if gh auth token --hostname github.com >/dev/null 2>&1; then gh auth setup-git --hostname github.com; fi",
+
+	"customizations": {
+		"vscode": {
+			"extensions": ["anthropic.claude-code"]
+		}
+	},
+
+	"remoteUser": "vscode"
+}

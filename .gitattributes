@@ -1,0 +1,6 @@
+# Shell scripts and the Dockerfile run inside the Linux container. A Windows
+# clone with core.autocrlf=true would otherwise check them out with CRLF line
+# endings, and bash fails on the carriage returns. These rules keep them at LF
+# on every machine.
+*.sh text eol=lf
+Dockerfile text eol=lf
