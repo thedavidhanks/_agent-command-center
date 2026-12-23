@@ -38,7 +38,7 @@ describe('HTTP API', () => {
   it('lists projects', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/projects' });
     const { projects } = res.json() as { projects: Project[] };
-    expect(projects.map((p) => p.relPath)).toContain('claude-convos/travel-assistant');
+    expect(projects.map((p) => p.relPath)).toContain('sample-notes/trip-assistant');
     expect(projects).toHaveLength(7);
   });
 
@@ -51,7 +51,7 @@ describe('HTTP API', () => {
   it('searches', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/search?q=fligh' });
     const { results } = res.json() as { results: SearchResult[] };
-    expect(results[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+    expect(results[0]!.project.relPath).toBe('sample-notes/trip-assistant');
     const empty = await app.inject({ method: 'GET', url: '/api/search' });
     expect(empty.json().results).toEqual([]);
   });

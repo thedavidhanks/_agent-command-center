@@ -62,13 +62,13 @@ home form `${localEnv:USERPROFILE:/Users/}${localEnv:USER}` from spec 7.3.
 4. **Dockerfile-based config (Ran, worked).** A config with
    `build.dockerfile`, JSONC comments, a trailing comma, and a read-only bind
    of `<home>/.claude/CLAUDE.md` built and mounted correctly. Docker Desktop
-   accepted the mixed-slash source `C:\Users\dave_/.claude/CLAUDE.md`.
+   accepted the mixed-slash source `C:\Users\example/.claude/CLAUDE.md`.
 
 ### The command that worked
 
 ```sh
-HOST_USERPROFILE='C:\Users\dave_' node docs/spikes/scripts/devcontainer-up-host.mjs \
-  /workspace/<project> 'c:\Users\dave_\workspace\<project>'
+HOST_USERPROFILE='C:\Users\example' node docs/spikes/scripts/devcontainer-up-host.mjs \
+  /workspace/<project> 'c:\Users\example\workspace\<project>'
 ```
 
 The script then runs this CLI command:
@@ -78,8 +78,8 @@ devcontainer up \
   --workspace-folder /workspace/<project> \
   --override-config /tmp/acc-override-XXXX/devcontainer.json \
   --mount-workspace-git-root false \
-  --id-label 'devcontainer.local_folder=c:\Users\dave_\workspace\<project>' \
-  --id-label 'devcontainer.config_file=c:\Users\dave_\workspace\<project>\.devcontainer\devcontainer.json'
+  --id-label 'devcontainer.local_folder=c:\Users\example\workspace\<project>' \
+  --id-label 'devcontainer.config_file=c:\Users\example\workspace\<project>\.devcontainer\devcontainer.json'
 ```
 
 The script does these things to the config before it writes the override:
@@ -110,7 +110,7 @@ The script does these things to the config before it writes the override:
    one will be inferred from the --workspace-folder path"). ACC must
    therefore always pass both labels.
 3. VS Code writes a lowercase drive letter, for example
-   `c:\Users\dave_\workspace\_agent-command-center` (Ran, `docker inspect`).
+   `c:\Users\example\workspace\_agent-command-center` (Ran, `docker inspect`).
    ACC's label lookup must compare Windows paths case-insensitively and
    normalize slashes.
 4. VS Code finds an existing container by these two labels (Memory). The
@@ -124,7 +124,7 @@ The script does these things to the config before it writes the override:
    except a `workspaceMount` in the override.
 2. `${localEnv:HOME}` resolved to `/home/vscode` unless the CLI's `HOME` was
    changed.
-3. The spec 7.3 home form resolved to `C:\Users\dave_vscode` when `USER` was
+3. The spec 7.3 home form resolved to `C:\Users\examplevscode` when `USER` was
    left set to the container's `vscode`. ACC must unset `USER` when it
    emulates a Windows host.
 4. Setting the CLI's own `HOME` to a Windows path is a bad idea. The docker
@@ -373,7 +373,7 @@ session's records landed in the container at
 
 ## Spike 5: Vertex model IDs (spec 11.15)
 
-**Result: these IDs answered in `rice-tti-pocs`, region `global` (Ran,
+**Result: these IDs answered in `your-gcp-project`, region `global` (Ran,
 `rawPredict` with `max_tokens: 5`).**
 
 | ID | Result |
@@ -431,7 +431,7 @@ get the same error.
 The images also showed a problem for capability check item 2 in spec 6.4
 (Ran, `devcontainer.metadata` labels). Eleven of Dave's repo dev containers
 use `remoteUser: node`, whose home is `/home/node`. They include
-`meal-planner` and `employee-portal`. All of them fail the check, so ACC will
+`chore-planner` and `demo-app`. All of them fail the check, so ACC will
 offer each one an ACC container. The runtime manager can list them from the
 `devcontainer.metadata` labels on Dave's machine.
 
@@ -512,7 +512,7 @@ this container, so the agent could not read its code or test a link.
 1. Open a folder in a dev container:
    `vscode://vscode-remote/dev-container+<hex>/<folder in container>`.
    `<hex>` is the UTF-8 hex of the host folder path, for example of
-   `c:\Users\dave_\workspace\employee-portal` (Read,
+   `c:\Users\example\workspace\demo-app` (Read,
    microsoft/vscode-remote-release issue 2133). Newer versions also accept
    the hex of a JSON object such as
    `{"hostPath":"<host path>","configFile":{"$mid":1,"path":"<config path>","scheme":"file"}}`

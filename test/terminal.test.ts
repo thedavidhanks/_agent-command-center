@@ -35,10 +35,10 @@ const LOGIN = { personal: 'octo-home', work: 'octo-office' };
 const cid = (n: number) => `${'f00d'.repeat(15)}${String(n).padStart(4, '0')}`;
 
 const RT_ACC: TerminalRuntime = {
-  name: 'acc-dev-meal-planner',
+  name: 'acc-dev-chore-planner',
   containerId: cid(1),
   user: 'vscode',
-  cwd: '/workspaces/meal-planner',
+  cwd: '/workspaces/chore-planner',
   volumes: { gcloud: VOL.gcloud, gh: VOL.personal },
 };
 const RT_REPO: TerminalRuntime = {
@@ -181,7 +181,7 @@ describe('terminal requests and targets', () => {
     ];
     const r = resolverWith({ alertList: list });
     await expect(r.resolve({ purpose: 'signin-alert', id: '99' })).rejects.toThrow('no longer open');
-    await expect(r.resolve({ purpose: 'signin-alert', id: 'acc-dev-meal-planner' })).rejects.toThrow('not valid');
+    await expect(r.resolve({ purpose: 'signin-alert', id: 'acc-dev-chore-planner' })).rejects.toThrow('not valid');
     await expect(r.resolve({ purpose: 'signin-alert', id: '1' })).rejects.toThrow(/vsc-unknown is not running, or ACC does not know it/);
     await expect(r.resolve({ purpose: 'signin-alert', id: '2' })).rejects.toThrow('no longer open');
     await expect(r.resolve({ purpose: 'signin-alert', id: '3' })).rejects.toThrow('no sign-in');

@@ -21,9 +21,9 @@ const TEST_OWNER_MAP: Record<string, 'personal' | 'work'> = { 'octo-personal': '
 /** The folders that the standard fixture workspace holds as projects. */
 export const STANDARD_PROJECTS = [
   'alpha',
-  'claude-convos',
-  'claude-convos/meal-planner',
-  'claude-convos/travel-assistant',
+  'sample-notes',
+  'sample-notes/chore-planner',
+  'sample-notes/trip-assistant',
   '_agent-command-center',
   '_agent-command-center/projects/made',
   'deep/a/b',

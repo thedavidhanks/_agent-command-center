@@ -131,14 +131,14 @@ describe('alert wiring', () => {
   });
 
   it('turns prompt events into alerts and resolves them when answered', () => {
-    const projectId = insertProject(ctx.db, 'claude-convos/meal-planner');
+    const projectId = insertProject(ctx.db, 'sample-notes/chore-planner');
     const conv = insertConversation(ctx.db, projectId);
     const promptId = insertPrompt(ctx.db, conv, projectId, 'question');
     ctx.bus.publish('prompt.created', { promptId, conversationId: conv, projectId, kind: 'question', helpersActive: false, summary: 'Which flight?' });
     const alert = ctx.alerts.findOpen(`prompt:${promptId}`)!;
     expect(alert).toMatchObject({
       kind: 'question',
-      title: 'Question from claude-convos/meal-planner',
+      title: 'Question from sample-notes/chore-planner',
       body: 'Which flight?',
       promptId,
       conversationId: conv,
@@ -201,7 +201,7 @@ describe('alert wiring', () => {
     ctx.bus.publish('task.done', { taskId: 4, projectId: 1, title: 'Fix login' });
     expect(ctx.alerts.findOpen('task-done:4')).toMatchObject({ kind: 'task_done', title: 'Task finished: Fix login' });
 
-    const projectId = insertProject(ctx.db, 'employee-portal');
+    const projectId = insertProject(ctx.db, 'demo-app');
     ctx.db.prepare('UPDATE projects SET container_choice_pending = 1 WHERE id = ?').run(projectId);
     ctx.bus.publish('project.updated', { projectId });
     expect(ctx.alerts.findOpen(`container-choice:${projectId}`)).toMatchObject({ kind: 'container_choice', projectId });

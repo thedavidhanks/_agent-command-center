@@ -12,8 +12,8 @@ test('Home lists the fixture projects grouped by folder', async ({ page }) => {
   const rows = page.getByTestId('project-row');
   await expect(rows).toHaveCount(6);
   await expect(page.getByRole('link', { name: 'climbing-log' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'travel-assistant' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /claude-convos/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'trip-assistant' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /sample-notes/ })).toBeVisible();
   await expect(page.getByText('A small web app that tracks climbing routes')).toBeVisible();
 });
 
@@ -23,7 +23,7 @@ test('Search narrows the projects', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Search projects' }).fill('itinerary');
   const results = page.getByTestId('search-results').getByTestId('project-row');
   await expect(results).toHaveCount(1);
-  await expect(results.first()).toContainText('claude-convos/travel-assistant');
+  await expect(results.first()).toContainText('sample-notes/trip-assistant');
   await expect(page).toHaveURL(/\?q=itinerary$/);
   // "/" focuses the search bar, and Escape clears it.
   await page.getByRole('searchbox', { name: 'Search projects' }).press('Escape');
@@ -44,15 +44,15 @@ test('A seeded alert appears in the list, the header count, and the tab title', 
 
 test('Later moves an alert to the Later group and out of the count and the tab title', async ({ page, request }) => {
   await seedAlert(request, { kind: 'task_done', title: 'Finished: add grade filters' });
-  await seedAlert(request, { kind: 'container_choice', title: 'employee-portal has its own dev container now' });
+  await seedAlert(request, { kind: 'container_choice', title: 'demo-app has its own dev container now' });
   await page.goto('/');
   await expect(page).toHaveTitle('(2) Agent Command Center');
   const list = page.getByTestId('needs-you-list');
   // The order follows spec section 6.9: a container choice comes before a finished task.
-  await expect(list.getByTestId('alert-strip').first()).toContainText('employee-portal has its own dev container now');
+  await expect(list.getByTestId('alert-strip').first()).toContainText('demo-app has its own dev container now');
   // The first alert is open, so its Later button is visible.
   await list.getByRole('button', { name: /^Later/ }).click();
-  await expect(page.getByTestId('later-list')).toContainText('employee-portal has its own dev container now');
+  await expect(page.getByTestId('later-list')).toContainText('demo-app has its own dev container now');
   await expect(list.getByTestId('alert-strip')).toHaveCount(1);
   await expect(page.getByTestId('header-count')).toHaveText('1 needs you, 1 later');
   await expect(page).toHaveTitle('(1) Agent Command Center');

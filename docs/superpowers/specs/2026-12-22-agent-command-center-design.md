@@ -2175,24 +2175,46 @@ which names the work that added it.
 135. Section 10, item 7, points here for the complete list of real detail
      that the public repo still carries. The coordinator of the 2026-12-23
      build left every item below in place.
-     1. `src/server/hook/install.ts` sets a constant, `DEFAULT_WINDOWS_HOME`,
-        to Dave's real Windows user folder. That line is code which runs, not
-        a comment.
-     2. Comments in `src/server/paths.ts` and
-        `src/server/history/vscode-links.ts` also show that folder.
-     3. `.devcontainer/devcontainer.json` shows that folder, and it also
-        shows Dave's real Vertex project.
-     4. `deploy/.env.example` and `docs/spikes/scripts/devcontainer-up-host.mjs`
-        show that folder as well.
-     5. `docs/build/DAILY.md`, `docs/build/DEVELOPING.md`, and
-        `docs/spikes/2026-12-23-phase2-spikes.md` show that folder too.
-     6. About 15 files under `test/` show that folder, among them
-        `test/helpers/fixture.ts` and `test/paths.test.ts`.
-     7. `.devcontainer/login.sh`, `CLAUDE.md`, `README.md`, and
-        `docs/spikes/2026-12-23-phase2-spikes.md` show Dave's real Vertex
-        project, beyond the devcontainer file named in item 3.
-     8. `.claude/settings.json`, `.devcontainer/login.sh`, and `README.md`
-        show Dave's real GitHub and Google accounts.
+
+     Dave decided on 2026-12-23 at 22:45 UTC, with his answer "2A," that ACC
+     should replace his real personal details with placeholders in the files
+     that the build had created. A later milestone carried out that decision
+     inside that milestone's own scope. The list below now marks each
+     sub-item as resolved, as partly resolved, or as still real, so the list
+     stays accurate after that milestone's change.
+
+     1. This sub-item is resolved. `src/server/hook/install.ts` no longer
+        sets its `DEFAULT_WINDOWS_HOME` constant to Dave's real Windows user
+        folder. The constant now holds a marked placeholder,
+        `C:\Users\<your account>`, in the same style as the macOS
+        placeholder beside it. The function that reads this constant already
+        prefers the real `HOST_USERPROFILE` value when the host looks like
+        Windows, so Dave's own install result stays the same.
+     2. This sub-item is resolved. The comments in `src/server/paths.ts` and
+        `src/server/history/vscode-links.ts` now show a placeholder folder
+        instead of Dave's real one.
+     3. This sub-item is not resolved. `.devcontainer/devcontainer.json`
+        still shows Dave's real Windows user folder, and it also still shows
+        his real Vertex project. Dave owns this file, so only Dave can
+        approve a change to it.
+     4. This sub-item is resolved. `deploy/.env.example` and
+        `docs/spikes/scripts/devcontainer-up-host.mjs` now show a
+        placeholder folder instead of Dave's real one.
+     5. This sub-item is resolved. `docs/build/DAILY.md`,
+        `docs/build/DEVELOPING.md`, and
+        `docs/spikes/2026-12-23-phase2-spikes.md` now show a placeholder
+        folder instead of Dave's real one.
+     6. This sub-item is resolved. The roughly 15 files under `test/` that
+        showed Dave's real folder, among them `test/helpers/fixture.ts` and
+        `test/paths.test.ts`, now show a placeholder folder instead.
+     7. This sub-item is partly resolved. `docs/spikes/2026-12-23-phase2-spikes.md`
+        now shows a placeholder Vertex project instead of Dave's real one.
+        `.devcontainer/login.sh`, `CLAUDE.md`, and `README.md` still show
+        Dave's real Vertex project, beyond the devcontainer file named in
+        sub-item 3. Dave owns all three of those files.
+     8. This sub-item is not resolved. `.claude/settings.json`,
+        `.devcontainer/login.sh`, and `README.md` still show Dave's real
+        GitHub and Google accounts. Dave owns all three files.
      9. Dave decided on 2026-12-23 that `.devcontainer/post-create.sh` must
         not hard-code his commit name and email. The script now reads
         `GIT_USER_NAME` and `GIT_USER_EMAIL` from the repo root's
@@ -2201,25 +2223,30 @@ which names the work that added it.
         those keys with placeholder values only. The real commit name and
         email which the script used to hard-code still remain in this
         repo's git history.
-     10. About 30 files under `test/`, plus `src/web/PRODUCT.md`,
-         `src/shared/types.ts`, `src/server/auth/runtime-exec.ts`,
-         `.devcontainer/devcontainer.json`, and
-         `docs/spikes/2026-12-23-phase2-spikes.md`, use some of Dave's real
-         project names.
-     11. CLAUDE.md names Dave's real Vertex project. CLAUDE.md names no real
-         account and no real project name. This design spec names Dave's
-         real accounts, his real Vertex project, his real project names,
-         his real Windows user folder, and his real commit name and email,
-         throughout its own narrative text, because it records the design
-         and the build as they actually happened.
-     12. Several files under `test/` use a short macOS-style username in a
-         path. Nobody has confirmed whether that username is the real
-         account on Dave's MacBook. Those files are
-         `test/claude-records.test.ts`, `test/history.test.ts`,
+     10. This sub-item is mostly resolved. The roughly 30 files under
+         `test/` that used some of Dave's real project names now use
+         synthetic names instead. `src/web/PRODUCT.md`, `src/shared/types.ts`,
+         `src/server/auth/runtime-exec.ts`, and
+         `docs/spikes/2026-12-23-phase2-spikes.md` also now use synthetic
+         names. `.devcontainer/devcontainer.json` still uses one of Dave's
+         real project names. Dave owns that file.
+     11. This sub-item is not resolved. CLAUDE.md names Dave's real Vertex
+         project. CLAUDE.md names no real account and no real project name.
+         This design spec names Dave's real accounts, his real Vertex
+         project, his real project names, his real Windows user folder, and
+         his real commit name and email, throughout its own narrative text,
+         because it records the design and the build as they actually
+         happened.
+     12. This sub-item is resolved by a confirmation, not by a code change.
+         Several files under `test/` use a short macOS-style username in a
+         path. Dave confirmed on 2026-12-23 that this username is not the
+         real account on his MacBook, so those paths expose nothing. Those
+         files are `test/claude-records.test.ts`, `test/history.test.ts`,
          `test/paths.test.ts`, `test/runtime-acc-container.test.ts`, and
          `test/runtime-devcontainer.test.ts`.
 
-     Dave has not decided whether to replace any of it.
+     Dave has not decided whether to replace the detail that sub-items 3, 7,
+     8, and 11 still name as real.
 136. Section 6.20, item 11, describes the order in which a session picks its
      lead model. That order, including a project's pin winning over the
      provider's model, is the builder's call. Dave has not decided on it.

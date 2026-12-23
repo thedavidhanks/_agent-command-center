@@ -35,7 +35,7 @@ export function encodeFolderPath(folder: string): string {
 
 /**
  * The path part of a VS Code file URI for a host path.
- * `c:\Users\dave_\x` becomes `/c:/Users/dave_/x`, and a POSIX path stays as it is.
+ * `c:\Users\example\x` becomes `/c:/Users/example/x`, and a POSIX path stays as it is.
  */
 export function hostPathToUriPath(hostPath: string): string {
   const m = /^([A-Za-z]):[\\/]*(.*)$/.exec(hostPath);

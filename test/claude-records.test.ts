@@ -12,14 +12,14 @@ import path from 'node:path';
 
 describe('encodeRecordFolderName', () => {
   it('turns every character that is not a letter or digit into a dash', () => {
-    expect(encodeRecordFolderName('c:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant')).toBe(
-      'c--Users-dave--workspace-claude-convos-travel-assistant',
+    expect(encodeRecordFolderName('c:\\Users\\example\\workspace\\sample-notes\\trip-assistant')).toBe(
+      'c--Users-example-workspace-sample-notes-trip-assistant',
     );
-    expect(encodeRecordFolderName('c:\\Users\\dave_\\workspace\\_agent-command-center')).toBe(
-      'c--Users-dave--workspace--agent-command-center',
+    expect(encodeRecordFolderName('c:\\Users\\example\\workspace\\_agent-command-center')).toBe(
+      'c--Users-example-workspace--agent-command-center',
     );
-    expect(encodeRecordFolderName('/Users/dave/workspace/claude-convos/travel-assistant')).toBe(
-      '-Users-dave-workspace-claude-convos-travel-assistant',
+    expect(encodeRecordFolderName('/Users/dave/workspace/sample-notes/trip-assistant')).toBe(
+      '-Users-dave-workspace-sample-notes-trip-assistant',
     );
     expect(encodeRecordFolderName('/a.b c')).toBe('-a-b-c');
   });
@@ -31,28 +31,28 @@ describe('RecordFolderIndex', () => {
 
   it('matches folder names without regard to case and confirms the cwd', () => {
     f = makeFixture();
-    const host = 'c:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant';
-    f.record('C--Users-dave--workspace-claude-convos-travel-assistant', 'a.jsonl', host);
+    const host = 'c:\\Users\\example\\workspace\\sample-notes\\trip-assistant';
+    f.record('C--Users-example-workspace-sample-notes-trip-assistant', 'a.jsonl', host);
     const index = new RecordFolderIndex(f.records);
-    expect(index.candidates(host)).toEqual(['C--Users-dave--workspace-claude-convos-travel-assistant']);
+    expect(index.candidates(host)).toEqual(['C--Users-example-workspace-sample-notes-trip-assistant']);
     expect(index.confirmedFolders(host)).toHaveLength(1);
     // The cwd's drive letter case differs from the host path, which is fine.
-    expect(index.confirmedFolders('C:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant')).toHaveLength(1);
+    expect(index.confirmedFolders('C:\\Users\\example\\workspace\\sample-notes\\trip-assistant')).toHaveLength(1);
   });
 
   it('rejects a name collision whose cwd is a different path', () => {
     f = makeFixture();
-    // "claude_convos" and "claude-convos" encode to the same folder name.
+    // "sample_notes" and "sample-notes" encode to the same folder name.
     f.record(
-      'c--Users-dave--workspace-claude-convos-travel-assistant',
+      'c--Users-example-workspace-sample-notes-trip-assistant',
       'a.jsonl',
-      'c:\\Users\\dave_\\workspace\\claude_convos\\travel-assistant',
+      'c:\\Users\\example\\workspace\\sample_notes\\trip-assistant',
     );
     const index = new RecordFolderIndex(f.records);
-    const host = 'c:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant';
+    const host = 'c:\\Users\\example\\workspace\\sample-notes\\trip-assistant';
     expect(index.candidates(host)).toHaveLength(1);
     expect(index.confirmedFolders(host)).toEqual([]);
-    expect(index.confirmedFolders('c:\\Users\\dave_\\workspace\\claude_convos\\travel-assistant')).toHaveLength(1);
+    expect(index.confirmedFolders('c:\\Users\\example\\workspace\\sample_notes\\trip-assistant')).toHaveLength(1);
   });
 
   it('rejects a folder whose records carry no cwd', () => {

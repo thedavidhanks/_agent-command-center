@@ -44,8 +44,8 @@ export function normalizeHostPath(raw: string): string {
 
 /**
  * Normalizes HOST_WORKSPACE_DIR. A value such as
- * "c:\Users\dave_\workspace\_agent-command-center/.." becomes
- * "c:\Users\dave_\workspace".
+ * "c:\Users\example\workspace\_agent-command-center/.." becomes
+ * "c:\Users\example\workspace".
  */
 export function normalizeHostWorkspaceDir(raw: string): HostRoot {
   const trimmed = raw.trim();

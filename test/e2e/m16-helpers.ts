@@ -49,7 +49,7 @@ export async function seedPageReviews(request: APIRequestContext, tag: string): 
   const excluded = await seedUsage(request, [
     { ...base, relPath: 'climbing-log', description: `Review with local edits ${tag}`, prompt: `Review the unsaved filter page (${tag}).`, dirty: true, outcome: 'used', agoMs: 9_000 },
     { ...base, relPath: 'climbing-log', description: `Review from before M14 ${tag}`, prompt: `Review the old landing page (${tag}).`, commit: null, outcome: 'used', agoMs: 8_000 },
-    { ...base, relPath: 'claude-convos/meal-planner', description: `Review the shopping list ${tag}`, prompt: `Review the shopping list page (${tag}).`, commit: null, outcome: 'used', agoMs: 7_000 },
+    { ...base, relPath: 'sample-notes/chore-planner', description: `Review the shopping list ${tag}`, prompt: `Review the shopping list page (${tag}).`, commit: null, outcome: 'used', agoMs: 7_000 },
   ]);
   return { usable, excluded };
 }

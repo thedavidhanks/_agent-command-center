@@ -55,12 +55,12 @@ describe('milestone M17 runtime and project gaps', () => {
 
   describe('the container choice flag', () => {
     it('raises the flag when an ACC project gains a dev container and clears it when the dev container goes away', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       expect(ctx.store.get(pid)!.containerChoicePending).toBe(false);
-      f.write('claude-convos/.devcontainer/devcontainer.json', '{}');
+      f.write('sample-notes/.devcontainer/devcontainer.json', '{}');
       await ctx.indexer.run('test');
       expect(ctx.store.get(pid)!.containerChoicePending).toBe(true);
-      rmSync(path.join(f.workspace, 'claude-convos/.devcontainer'), { recursive: true });
+      rmSync(path.join(f.workspace, 'sample-notes/.devcontainer'), { recursive: true });
       await ctx.indexer.run('test');
       expect(ctx.store.get(pid)!.containerChoicePending).toBe(false);
       expect((await ctx.runtime.status(pid)).choicePending).toBe(false);
@@ -73,14 +73,14 @@ describe('milestone M17 runtime and project gaps', () => {
         State: { Running: true, Status: 'running', StartedAt: '2026-12-20T00:00:00Z' },
         Config: {
           Labels: {
-            'devcontainer.local_folder': 'c:\\Users\\dave_\\workspace\\alpha',
+            'devcontainer.local_folder': 'c:\\Users\\example\\workspace\\alpha',
             'devcontainer.metadata': JSON.stringify([{ remoteUser: 'node' }]),
           },
           Env: [],
           User: 'root',
           Image: 'vsc-alpha',
         },
-        Mounts: [{ Type: 'bind', Source: 'c:\\Users\\dave_\\workspace\\alpha', Destination: '/workspaces/alpha', RW: true }],
+        Mounts: [{ Type: 'bind', Source: 'c:\\Users\\example\\workspace\\alpha', Destination: '/workspaces/alpha', RW: true }],
         probe: { home: '/home/node' },
       });
       const check = await app.inject({ method: 'POST', url: `/api/projects/${pid}/runtime/capability` });
@@ -100,17 +100,17 @@ describe('milestone M17 runtime and project gaps', () => {
 
   describe('the ACC container preview', () => {
     it('describes the container that a switch would use and starts nothing', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       ctx.store.patch(pid, { account: 'personal' });
       const res = await app.inject({ method: 'GET', url: `/api/projects/${pid}/runtime/acc-preview` });
       expect(res.statusCode).toBe(200);
       const p = res.json().preview as AccSwitchPreview;
-      expect(p.containerName).toBe('acc-dev-claude-convos');
-      expect(p.workspaceFolder).toBe('/workspaces/claude-convos');
+      expect(p.containerName).toBe('acc-dev-sample-notes');
+      expect(p.workspaceFolder).toBe('/workspaces/sample-notes');
       expect(p.sentences[0]).toMatch(/changes no file in the repo/);
       expect(p.sentences.join(' ')).toMatch(/gh-config-personal/);
       expect(p.sentences.join(' ')).toMatch(/hides 2 nested project folders/);
-      expect(p.mounts.some((m) => m.target === '/workspaces/claude-convos' && m.type === 'bind')).toBe(true);
+      expect(p.mounts.some((m) => m.target === '/workspaces/sample-notes' && m.type === 'bind')).toBe(true);
       expect(p.envNames).toContain('CLAUDE_CONFIG_DIR');
       expect(JSON.stringify(p)).not.toMatch(/"value"/);
       expect(runCommands()).toEqual([]);
@@ -118,7 +118,7 @@ describe('milestone M17 runtime and project gaps', () => {
     });
 
     it('says when the project has no GitHub account', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       ctx.store.patch(pid, { account: 'none' });
       const p = (await app.inject({ method: 'GET', url: `/api/projects/${pid}/runtime/acc-preview` })).json().preview as AccSwitchPreview;
       expect(p.sentences.join(' ')).toMatch(/no GitHub login volume/);
@@ -129,28 +129,28 @@ describe('milestone M17 runtime and project gaps', () => {
     const put = (pid: number, payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: `/api/projects/${pid}/runtime/definition`, payload });
 
     it('previews with a key, refuses a confirm without one, and writes only with the current key', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       const first = await put(pid, { template: 'node', addons: ['playwright'] });
       const plan = first.json().preview as DefinitionPlan;
       expect(first.json().written).toBe(false);
-      expect(plan.relFolder).toBe('containers/claude-convos');
-      expect(plan.files.map((x) => x.relPath)).toEqual(['containers/claude-convos/Dockerfile', 'containers/claude-convos/definition.json']);
+      expect(plan.relFolder).toBe('containers/sample-notes');
+      expect(plan.files.map((x) => x.relPath)).toEqual(['containers/sample-notes/Dockerfile', 'containers/sample-notes/definition.json']);
       expect(plan.files.every((x) => !x.existed && x.before === null && x.changed)).toBe(true);
       expect(plan.planKey).toMatch(/^[0-9a-f]{16}$/);
 
       const noKey = await put(pid, { template: 'node', addons: ['playwright'], confirm: true });
       expect(noKey.statusCode).toBe(400);
-      expect(existsSync(path.join(defsDir, 'claude-convos'))).toBe(false);
+      expect(existsSync(path.join(defsDir, 'sample-notes'))).toBe(false);
 
       const otherChoice = await put(pid, { template: 'python', addons: [], confirm: true, planKey: plan.planKey });
       expect(otherChoice.statusCode).toBe(409);
       expect(otherChoice.json().preview.files[0].content).toContain('Template: Python');
-      expect(existsSync(path.join(defsDir, 'claude-convos'))).toBe(false);
+      expect(existsSync(path.join(defsDir, 'sample-notes'))).toBe(false);
 
       const ok = await put(pid, { template: 'node', addons: ['playwright'], confirm: true, planKey: plan.planKey });
       expect(ok.statusCode).toBe(200);
       expect(ok.json().written).toBe(true);
-      expect(readFileSync(path.join(defsDir, 'claude-convos', 'Dockerfile'), 'utf8')).toContain('Template: Node');
+      expect(readFileSync(path.join(defsDir, 'sample-notes', 'Dockerfile'), 'utf8')).toContain('Template: Node');
 
       const again = (await put(pid, { template: 'node', addons: ['playwright'] })).json().preview as DefinitionPlan;
       expect(again.changed).toBe(false);
@@ -158,22 +158,22 @@ describe('milestone M17 runtime and project gaps', () => {
     });
 
     it('answers 409 with the new preview when a file changed on disk after the preview', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       const plan = (await put(pid, { template: 'python', addons: [] })).json().preview as DefinitionPlan;
-      mkdirSync(path.join(defsDir, 'claude-convos'), { recursive: true });
-      writeFileSync(path.join(defsDir, 'claude-convos', 'Dockerfile'), '# edited by hand\n');
+      mkdirSync(path.join(defsDir, 'sample-notes'), { recursive: true });
+      writeFileSync(path.join(defsDir, 'sample-notes', 'Dockerfile'), '# edited by hand\n');
       const stale = await put(pid, { template: 'python', addons: [], confirm: true, planKey: plan.planKey });
       expect(stale.statusCode).toBe(409);
       const fresh = stale.json().preview as DefinitionPlan;
       expect(fresh.planKey).not.toBe(plan.planKey);
       expect(fresh.files[0]).toMatchObject({ existed: true, before: '# edited by hand\n', changed: true });
-      expect(readFileSync(path.join(defsDir, 'claude-convos', 'Dockerfile'), 'utf8')).toBe('# edited by hand\n');
+      expect(readFileSync(path.join(defsDir, 'sample-notes', 'Dockerfile'), 'utf8')).toBe('# edited by hand\n');
       const ok = await put(pid, { template: 'python', addons: [], confirm: true, planKey: fresh.planKey });
       expect(ok.json().written).toBe(true);
     });
 
     it('keeps the work-account rule', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       ctx.store.patch(pid, { account: 'personal' });
       expect((await put(pid, { template: null, addons: ['bitbucket'] })).statusCode).toBe(400);
       ctx.store.patch(pid, { account: 'work' });
@@ -273,10 +273,10 @@ describe('milestone M17 runtime and project gaps', () => {
         primaryApiKey: 'fixture-api-key',
       });
 
-      f.write('claude-convos/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'github-workflow@github-workflows': true, 'absent@example-market': true } }));
-      f.write('claude-convos/.mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'npx', args: ['docs-mcp'] } } }));
-      f.write('claude-convos/.claude/skills/tidy/SKILL.md', '---\nname: tidy\n---\n');
-      projectMap = { '/workspaces/claude-convos': path.join(f.workspace, 'claude-convos') };
+      f.write('sample-notes/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'github-workflow@github-workflows': true, 'absent@example-market': true } }));
+      f.write('sample-notes/.mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'npx', args: ['docs-mcp'] } } }));
+      f.write('sample-notes/.claude/skills/tidy/SKILL.md', '---\nname: tidy\n---\n');
+      projectMap = { '/workspaces/sample-notes': path.join(f.workspace, 'sample-notes') };
       fake.onExec = (_c, argv) => (argv[0] === 'sh' && (argv[2] === READ_SCRIPT || argv[2] === PLUGIN_SCRIPT) ? localExec(argv) : undefined);
     });
 
@@ -292,7 +292,7 @@ describe('milestone M17 runtime and project gaps', () => {
     };
 
     it('answers with a message and starts nothing when no runtime runs', async () => {
-      const r = await read(id('claude-convos'));
+      const r = await read(id('sample-notes'));
       expect(r.running).toBe(false);
       expect(r.message).toMatch(/not running/);
       expect(r.message).toMatch(/does not start it/);
@@ -303,20 +303,20 @@ describe('milestone M17 runtime and project gaps', () => {
     });
 
     it('reads the running runtime with docker exec -i and marks the differences', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       await ctx.runtime.ensureRunning(pid);
       const before = runCommands().length;
       const r = await read(pid);
       expect(runCommands().length).toBe(before);
       expect(r.running).toBe(true);
       expect(r.error).toBeNull();
-      expect(r.container).toMatchObject({ name: 'acc-dev-claude-convos', kind: 'acc', remoteUser: 'vscode' });
+      expect(r.container).toMatchObject({ name: 'acc-dev-sample-notes', kind: 'acc', remoteUser: 'vscode' });
 
       // Both reads went through docker exec -i, and the values came as positional arguments.
       const execs = fake.calls.filter((c) => c.args[0] === 'exec');
       expect(execs.slice(-2).every((c) => c.args[1] === '-i')).toBe(true);
       expect(execCalls[0]!.slice(0, 4)).toEqual(['sh', '-c', READ_SCRIPT, 'acc-setup']);
-      expect(execCalls[0]![5]).toBe('/workspaces/claude-convos');
+      expect(execCalls[0]![5]).toBe('/workspaces/sample-notes');
       expect(execCalls[1]!.slice(0, 4)).toEqual(['sh', '-c', PLUGIN_SCRIPT, 'acc-plugins']);
       expect(execCalls[1]).toContain('/home/vscode/.claude/plugins/cache/gw/1.0.0');
 
@@ -351,11 +351,11 @@ describe('milestone M17 runtime and project gaps', () => {
     });
 
     it('marks a project file that the runtime sees differently', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       await ctx.runtime.ensureRunning(pid);
       const copy = path.join(f.root, 'runtime-copy');
       writeJson(path.join(copy, '.claude/settings.json'), { enabledPlugins: { 'github-workflow@github-workflows': false } });
-      projectMap = { '/workspaces/claude-convos': copy };
+      projectMap = { '/workspaces/sample-notes': copy };
       const r = await read(pid);
       const sentences = r.differences.map((d) => d.sentence);
       expect(sentences).toContain('The runtime reads a different .claude/settings.json than the project folder holds.');
@@ -365,7 +365,7 @@ describe('milestone M17 runtime and project gaps', () => {
     });
 
     it('reports a read that did not finish', async () => {
-      const pid = id('claude-convos');
+      const pid = id('sample-notes');
       await ctx.runtime.ensureRunning(pid);
       fake.onExec = (_c, argv) => (argv[2] === READ_SCRIPT ? { code: 126, stdout: '', stderr: 'sh: not found' } : undefined);
       const r = await read(pid);

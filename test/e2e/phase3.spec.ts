@@ -270,7 +270,7 @@ test('The Asana picker fills the start form and the first message', async ({ pag
 });
 
 test('A project with the account none explains why the Asana picker is empty', async ({ page, request }) => {
-  const pid = await projectId(request, 'employee-portal');
+  const pid = await projectId(request, 'demo-app');
   await page.goto(`/projects/${pid}`);
   await page.getByRole('button', { name: 'Pick an Asana task' }).click();
   await expect(page.getByTestId('asana-error')).toContainText('has the account "none"');

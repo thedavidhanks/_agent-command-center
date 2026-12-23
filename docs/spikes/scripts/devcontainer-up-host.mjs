@@ -7,7 +7,7 @@
 //   node devcontainer-up-host.mjs <container path of project> <host path of project> [--host-home <path>] [--dry-run] [extra devcontainer args...]
 //
 // Environment:
-//   HOST_USERPROFILE  Host home on Windows, for example C:\Users\dave_.
+//   HOST_USERPROFILE  Host home on Windows, for example C:\Users\example.
 //   HOST_USER         Host account on macOS. Used only when HOST_USERPROFILE is unset.
 //
 // What it does:

@@ -34,8 +34,8 @@ test('capture every page', async ({ page, request, baseURL }) => {
   mkdirSync(OUT, { recursive: true });
   await clearAlerts(request);
   const climbing = await projectId(request, 'climbing-log');
-  const portal = await projectId(request, 'employee-portal');
-  const travel = await projectId(request, 'claude-convos/travel-assistant');
+  const portal = await projectId(request, 'demo-app');
+  const travel = await projectId(request, 'sample-notes/trip-assistant');
 
   const task = await startTask(request, climbing, 'Add grade filters', { doneCriteria: 'The route list filters by V grade and keeps its sort.' });
   const port = portOf(baseURL);
@@ -51,7 +51,7 @@ test('capture every page', async ({ page, request, baseURL }) => {
     body: 'Vertex calls fail until you sign in again. One sign-in fixes every runtime that shares the gcloud-config volume.',
     fixCommand: 'gcloud auth login --update-adc',
     runtimeId: 'acc-dev-climbing-log',
-    meta: { runtimes: ['acc-dev-climbing-log', 'acc-dev-travel-assistant', 'employee-portal'] },
+    meta: { runtimes: ['acc-dev-climbing-log', 'acc-dev-trip-assistant', 'demo-app'] },
   });
   await seedPrompt(request, {
     projectId: climbing,
@@ -82,8 +82,8 @@ test('capture every page', async ({ page, request, baseURL }) => {
     input: { command: 'npm run lint -- --fix', description: 'Fix lint errors' },
     helpersActive: true,
   });
-  await seedAlert(request, { kind: 'runtime_failed', title: 'The employee-portal dev container failed to start', projectId: portal, body: 'The config uses Docker Compose. Open it once in VS Code, and ACC attaches to it after that.' });
-  await seedAlert(request, { kind: 'container_choice', title: 'employee-portal now has its own dev container', projectId: portal });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'The demo-app dev container failed to start', projectId: portal, body: 'The config uses Docker Compose. Open it once in VS Code, and ACC attaches to it after that.' });
+  await seedAlert(request, { kind: 'container_choice', title: 'demo-app now has its own dev container', projectId: portal });
   const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: tidy the README', projectId: travel });
   await request.post(`/api/alerts/${later}/later`);
   await seedAlert(request, { kind: 'task_done', title: 'Finished: print the Chicago itinerary', projectId: travel });
@@ -168,7 +168,7 @@ test('capture the review, hook, and history pages', async ({ page, request }) =>
   mkdirSync(OUT, { recursive: true });
   await clearAlerts(request);
   const climbing = await projectId(request, 'climbing-log');
-  const meal = await projectId(request, 'claude-convos/meal-planner');
+  const meal = await projectId(request, 'sample-notes/chore-planner');
   const task = await startTask(request, climbing, 'Filter routes by wall');
   const { conversation } = (await (await request.post('/__e2e/conversation', { data: { projectId: climbing, taskId: task.id } })).json()) as { conversation: { id: number } };
   const messages = (await (await request.get(`/api/conversations/${conversation.id}/messages`)).json()) as { messages: { id: number; origin: string }[] };

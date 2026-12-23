@@ -213,7 +213,7 @@ describe('session manager', () => {
   });
 
   it('rejects a task from another project', () => {
-    const other = ctx.store.getByRelPath('claude-convos')!.id;
+    const other = ctx.store.getByRelPath('sample-notes')!.id;
     const t = ctx.db.prepare("INSERT INTO tasks (project_id, title, created_at, updated_at) VALUES (?, 'x', 'now', 'now')").run(other);
     expect(() => ctx.sessions.create({ projectId: alphaId, taskId: Number(t.lastInsertRowid) })).toThrow(/Task not found/);
   });

@@ -26,7 +26,7 @@ describe('loadConfig', () => {
       ACC_DATA_DIR: '/tmp/x',
       ACC_WORKSPACE_DIR: '/tmp/ws/',
       HOST_WORKSPACE_DIR: 'c:\\w\\acc/..',
-      HOST_USERPROFILE: 'C:\\Users\\dave_',
+      HOST_USERPROFILE: 'C:\\Users\\example',
       ANTHROPIC_VERTEX_PROJECT_ID: 'p',
       CLOUD_ML_REGION: 'us-east5',
     });
@@ -36,7 +36,7 @@ describe('loadConfig', () => {
       workspaceDir: '/tmp/ws',
       accRepoDir: '/tmp/ws/_agent-command-center',
       hostWorkspaceDir: 'c:\\w\\acc/..',
-      hostUserProfile: 'C:\\Users\\dave_',
+      hostUserProfile: 'C:\\Users\\example',
       vertexProjectId: 'p',
       vertexRegion: 'us-east5',
     });

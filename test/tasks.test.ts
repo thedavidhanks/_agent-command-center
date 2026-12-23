@@ -117,7 +117,7 @@ async function setup(runtimeGitVersion: string | null = 'git version 2.56.1'): P
   g.initRepo(projDir, { 'CLAUDE.md': '# Proj\n', 'src/app.ts': 'export const v = 1;\n' });
   g.addBareOrigin(projDir, path.join(f.root, 'remotes', 'proj.git'));
   f.write('notes/todo.md', 'notes');
-  f.record('c--Users-dave--workspace-notes', 'n.jsonl', `${HOST_ROOT}\\notes`);
+  f.record('c--Users-example-workspace-notes', 'n.jsonl', `${HOST_ROOT}\\notes`);
   const ghDir = path.join(f.workspace, 'ghproj');
   g.initRepo(ghDir, { 'CLAUDE.md': '# GH\n' });
   g.git(ghDir, 'remote', 'add', 'origin', 'https://github.com/example/ghproj.git');

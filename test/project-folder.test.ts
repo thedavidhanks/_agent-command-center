@@ -30,14 +30,14 @@ describe('inspectProjectFolder', () => {
     });
 
   it('reads the kind of each folder', () => {
-    const kinds = ['alpha', 'claude-convos', 'claude-convos/meal-planner', 'claude-convos/travel-assistant', '_agent-command-center', '_agent-command-center/projects/made', 'deep/a/b'].map(
+    const kinds = ['alpha', 'sample-notes', 'sample-notes/chore-planner', 'sample-notes/trip-assistant', '_agent-command-center', '_agent-command-center/projects/made', 'deep/a/b'].map(
       (rel) => `${rel}:${inspect(rel).kind}`,
     );
     expect(kinds).toEqual([
       'alpha:repo',
-      'claude-convos:repo',
-      'claude-convos/meal-planner:repo',
-      'claude-convos/travel-assistant:topic',
+      'sample-notes:repo',
+      'sample-notes/chore-planner:repo',
+      'sample-notes/trip-assistant:topic',
       '_agent-command-center:repo',
       '_agent-command-center/projects/made:created',
       'deep/a/b:repo',
@@ -64,14 +64,14 @@ describe('inspectProjectFolder', () => {
   });
 
   it('calls a folder with no Claude files and no git a topic, and finds its records', () => {
-    const travel = inspect('claude-convos/travel-assistant');
+    const travel = inspect('sample-notes/trip-assistant');
     expect(travel.kind).toBe('topic');
     expect(travel.hasClaudeFiles).toBe(false);
     expect(travel.hasGit).toBe(false);
     expect(travel.gitRemote).toBeNull();
     expect(travel.recordFolders).toHaveLength(1);
-    expect(inspect('claude-convos/no-records').kind).toBe('topic');
-    expect(inspect('claude-convos/no-records').recordFolders).toEqual([]);
+    expect(inspect('sample-notes/no-records').kind).toBe('topic');
+    expect(inspect('sample-notes/no-records').recordFolders).toEqual([]);
   });
 
   it('counts a git folder without Claude files as a repo', () => {
@@ -91,15 +91,15 @@ describe('inspectProjectFolder', () => {
   });
 
   it('has no host path and no records when HOST_WORKSPACE_DIR is unset', () => {
-    const travel = inspect('claude-convos/travel-assistant', null);
+    const travel = inspect('sample-notes/trip-assistant', null);
     expect(travel.hostPath).toBeNull();
     expect(travel.recordFolders).toEqual([]);
   });
 
   it('ignores records whose cwd names another folder', () => {
-    f.write('claude-convos/other_x/notes.md', 'x');
-    f.record('c--Users-dave--workspace-claude-convos-other-x', 'b.jsonl', `${HOST_ROOT}\\claude-convos\\other-x`);
-    expect(inspect('claude-convos/other_x').recordFolders).toEqual([]);
+    f.write('sample-notes/other_x/notes.md', 'x');
+    f.record('c--Users-example-workspace-sample-notes-other-x', 'b.jsonl', `${HOST_ROOT}\\sample-notes\\other-x`);
+    expect(inspect('sample-notes/other_x').recordFolders).toEqual([]);
   });
 
   it('refuses the workspace root and a folder outside the workspace', () => {
@@ -138,11 +138,11 @@ describe('resolveWorkspacePath', () => {
 
   it('accepts a Windows host path under HOST_WORKSPACE_DIR', () => {
     expect(ok(add(`${HOST_ROOT}\\alpha`))).toEqual({ ok: true, containerPath: alphaPath(), relPath: 'alpha' });
-    expect(ok(add(`${HOST_ROOT}\\claude-convos\\meal-planner`)).relPath).toBe('claude-convos/meal-planner');
+    expect(ok(add(`${HOST_ROOT}\\sample-notes\\chore-planner`)).relPath).toBe('sample-notes/chore-planner');
   });
 
   it('refuses a Windows host path outside HOST_WORKSPACE_DIR', () => {
-    expect(problem(add('c:\\Users\\dave_\\Documents\\alpha'))).toMatch(/outside the workspace/);
+    expect(problem(add('c:\\Users\\example\\Documents\\alpha'))).toMatch(/outside the workspace/);
   });
 
   it('refuses a Windows host path when HOST_WORKSPACE_DIR is unset', () => {
@@ -151,11 +151,11 @@ describe('resolveWorkspacePath', () => {
 
   it('counts a relative path from the workspace', () => {
     expect(ok(add('alpha'))).toEqual({ ok: true, containerPath: alphaPath(), relPath: 'alpha' });
-    expect(ok(add('./claude-convos/meal-planner')).relPath).toBe('claude-convos/meal-planner');
+    expect(ok(add('./sample-notes/chore-planner')).relPath).toBe('sample-notes/chore-planner');
   });
 
   it('refuses ".." anywhere in the path', () => {
-    expect(problem(add('alpha/../claude-convos'))).toMatch(/\.\./);
+    expect(problem(add('alpha/../sample-notes'))).toMatch(/\.\./);
     expect(problem(add(`${f.workspace}/../workspace/alpha`))).toMatch(/\.\./);
     expect(problem(add(`${HOST_ROOT}\\..\\alpha`))).toMatch(/\.\./);
   });
