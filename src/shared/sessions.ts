@@ -89,6 +89,18 @@ export interface Prompt {
   answer: PromptAnswer | null;
   createdAt: string;
   answeredAt: string | null;
+  /** Details of a prompt from the outside-session hook (spec section 6.7, items 7 and 8). Null for ACC prompts. */
+  outside?: OutsidePromptInfo | null;
+}
+
+/** Where an outside-session prompt came from (spec section 6.7, items 7, 8, and 15). */
+export interface OutsidePromptInfo {
+  sessionId: string | null;
+  cwd: string | null;
+  transcriptPath: string | null;
+  location: 'container' | 'host' | null;
+  /** The container's name, when the hook ran in a container that the app found. */
+  container: string | null;
 }
 
 /**

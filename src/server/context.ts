@@ -26,6 +26,8 @@ import { GhIssueSource, type CommandExecutor } from './tasks/issues.js';
 import type { RuntimeGitProbe } from './tasks/runtime-git.js';
 import { TaskService } from './tasks/service.js';
 import { TaskStore } from './tasks/store.js';
+import { createHookService, type HookService } from './hook/index.js';
+import type { HookServiceOptions } from './hook/service.js';
 
 export interface AppContext {
   config: Config;
@@ -49,6 +51,8 @@ export interface AppContext {
   /** Sign-in settings, the auth monitor, and reminders (milestone M4). */
   auth: AuthModule;
   clock: Clock;
+  /** The outside-session hook (milestone M10). */
+  hook: HookService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -78,6 +82,10 @@ export interface ContextOptions {
   runtimeExec?: RuntimeExec;
   /** Lists running runtimes. Milestone M2 provides the real one. */
   runtimeSource?: RuntimeSource;
+  /** Overrides hook options, such as a temp settings folder or a fake container lookup, for tests (milestone M10). */
+  hook?: Partial<Omit<HookServiceOptions, 'db' | 'broker' | 'mapper'>> & {
+    inspect?: (ref: string) => Promise<import('./runtime/docker.js').ContainerInfo | null>;
+  };
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -185,6 +193,19 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     ...opts.sessions,
   });
   sessions.init();
+  // The outside-session hook (spec section 6.7, items 6 to 15). It finds a
+  // hook's container through M2's Docker wrapper.
+  const { inspect: hookInspect, ...hookOverrides } = opts.hook ?? {};
+  const hook = createHookService({
+    config,
+    db,
+    broker,
+    projects: store,
+    translator,
+    inspect: hookInspect ?? (dockerEnabled ? (ref) => runtime.docker.inspect(ref) : null),
+    overrides: hookOverrides,
+    log: opts.log,
+  });
 
   return {
     config,
@@ -203,7 +224,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     alerts,
     auth,
     clock,
+    hook,
     async close() {
+      hook.stop();
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();

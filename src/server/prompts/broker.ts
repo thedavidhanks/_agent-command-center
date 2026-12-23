@@ -31,6 +31,26 @@ export interface PromptRequest {
   signal?: AbortSignal;
 }
 
+/** A prompt from the outside-session hook (spec section 6.7, items 7 to 9). */
+export interface OutsidePromptRequest {
+  projectId: number | null;
+  toolName: string;
+  input: Record<string, unknown>;
+  suggestions?: unknown[];
+  agentId?: string | null;
+  sessionId: string;
+  cwd: string | null;
+  transcriptPath: string | null;
+  location: 'container' | 'host';
+  container?: string | null;
+}
+
+/**
+ * Called when Dave answers an outside prompt. The hook module hands the
+ * result to the waiting hook (spec section 6.7, item 10).
+ */
+export type OutsideAnswerListener = (promptId: number, result: PermissionResult) => void;
+
 interface PromptRow {
   id: number;
   source: 'acc' | 'outside';
@@ -48,6 +68,11 @@ interface PromptRow {
   answer_json: string | null;
   created_at: string;
   answered_at: string | null;
+  outside_session_id?: string | null;
+  outside_cwd?: string | null;
+  transcript_path?: string | null;
+  outside_location?: string | null;
+  outside_container?: string | null;
 }
 
 interface Pending {
@@ -86,6 +111,7 @@ const now = () => new Date().toISOString();
 export class PromptBroker {
   private readonly pending = new Map<number, Pending>();
   private listener: OpenPromptsListener | null = null;
+  private outsideListener: OutsideAnswerListener | null = null;
 
   constructor(
     private readonly db: Db,
@@ -94,6 +120,72 @@ export class PromptBroker {
 
   setOpenPromptsListener(listener: OpenPromptsListener): void {
     this.listener = listener;
+  }
+
+  setOutsideAnswerListener(listener: OutsideAnswerListener): void {
+    this.outsideListener = listener;
+  }
+
+  /**
+   * Stores a prompt from the outside-session hook and publishes
+   * prompt.created with source "outside", so the "needs you" list labels it
+   * "started in VS Code" (spec section 6.7, items 7 to 9). Returns its ID.
+   */
+  requestOutside(req: OutsidePromptRequest): number {
+    const kind: PromptKind = req.toolName === 'AskUserQuestion' ? 'question' : 'permission';
+    const r = this.db
+      .prepare(
+        `INSERT INTO prompts (source, kind, project_id, conversation_id, outside_session_id, outside_cwd, transcript_path,
+           outside_location, outside_container, tool_name, agent_id, input_json, suggestions_json, status, created_at)
+         VALUES ('outside', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      )
+      .run(
+        kind,
+        req.projectId,
+        req.sessionId,
+        req.cwd,
+        req.transcriptPath,
+        req.location,
+        req.container ?? null,
+        req.toolName,
+        req.agentId ?? null,
+        JSON.stringify(req.input ?? {}),
+        JSON.stringify(req.suggestions ?? []),
+        now(),
+      );
+    const promptId = Number(r.lastInsertRowid);
+    this.bus.publish('prompt.created', {
+      promptId,
+      conversationId: null,
+      projectId: req.projectId,
+      kind,
+      helpersActive: false,
+      source: 'outside',
+      summary: promptSummary(req.toolName, req.input ?? {}),
+      toolName: req.toolName,
+    });
+    return promptId;
+  }
+
+  /**
+   * Ends an open outside prompt that the hook gave up on (spec section 6.7,
+   * item 11).
+   *   1. closed_elsewhere means Dave answered or closed the dialog in VS Code.
+   *      The prompt is settled, so its alert resolves.
+   *   2. answer_in_vscode means the dialog may still be open but no hook
+   *      waits for it. The alert stays and gets the "answer in VS Code" label.
+   * Returns false when the prompt was not an open outside prompt.
+   */
+  closeOutside(promptId: number, status: 'closed_elsewhere' | 'answer_in_vscode'): boolean {
+    const row = this.row(promptId);
+    if (!row || row.source !== 'outside' || row.status !== 'open') return false;
+    if (status === 'closed_elsewhere') return this.settle(promptId, 'closed_elsewhere', null);
+    const r = this.db
+      .prepare("UPDATE prompts SET status = 'answer_in_vscode', answered_at = ? WHERE id = ? AND status = 'open'")
+      .run(now(), promptId);
+    if (r.changes === 0) return false;
+    this.bus.publish('prompt.updated', { promptId, answerInVscode: true });
+    return true;
   }
 
   /**
@@ -158,7 +250,14 @@ export class PromptBroker {
     const row = this.row(promptId);
     if (!row) throw new BrokerError(404, 'Prompt not found');
     if (row.status !== 'open') throw new BrokerError(409, `The prompt is already ${row.status}`);
-    if (row.source !== 'acc') throw new BrokerError(409, 'Outside-session prompts are answered through the hook, which a later milestone builds');
+    if (row.source === 'outside') {
+      // The hook module holds the waiting hook (spec section 6.7, item 10).
+      if (!this.outsideListener) throw new BrokerError(409, 'The outside-session hook is not connected to this app');
+      const { result, status } = this.decide(row, JSON.parse(row.input_json) as Record<string, unknown>, answer);
+      this.settle(promptId, status, answer);
+      this.outsideListener(promptId, result);
+      return this.get(promptId)!;
+    }
     const pending = this.pending.get(promptId);
     if (!pending) {
       this.settle(promptId, 'cancelled', null);
@@ -263,7 +362,9 @@ export class PromptBroker {
     }
     if (answer.decision === 'allow_always') {
       const rules = this.alwaysRules(row, input, answer.rule);
-      for (const r of rules) this.addPermissionRule(row.project_id!, 'allow', formatRule(r), 'prompt');
+      // An outside session is not an ACC session, so its "allow always"
+      // reaches only that session and stores no ACC project rule.
+      if (row.source === 'acc') for (const r of rules) this.addPermissionRule(row.project_id!, 'allow', formatRule(r), 'prompt');
       // The rule reaches the running session only. A destination such as
       // localSettings would write the project's files (spec 6.7, item 3).
       const update: PermissionUpdate = { type: 'addRules', rules, behavior: 'allow', destination: 'session' };
@@ -384,5 +485,15 @@ function toPrompt(r: PromptRow): Prompt {
     answer: r.answer_json ? (JSON.parse(r.answer_json) as PromptAnswer) : null,
     createdAt: r.created_at,
     answeredAt: r.answered_at,
+    outside:
+      r.source === 'outside'
+        ? {
+            sessionId: r.outside_session_id ?? null,
+            cwd: r.outside_cwd ?? null,
+            transcriptPath: r.transcript_path ?? null,
+            location: r.outside_location === 'host' || r.outside_location === 'container' ? r.outside_location : null,
+            container: r.outside_container ?? null,
+          }
+        : null,
   };
 }

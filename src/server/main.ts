@@ -40,6 +40,8 @@ async function main(): Promise<void> {
   ctx.runtime.start();
   // Auth checks every 15 minutes and sign-in reminders (spec section 6.8).
   ctx.auth.start();
+  // Labels outside prompts whose hook stopped calling (spec section 6.7, item 11).
+  ctx.hook.start();
 }
 
 main().catch((err: unknown) => {
