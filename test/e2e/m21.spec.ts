@@ -131,6 +131,95 @@ test('a sign-in alert opens a terminal, the sign-in finishes, and ACC records th
   await noOpenTerminals(request);
 });
 
+// Milestone M26: a successful sign-in (exit code 0) counts down and closes
+// itself. The first test uses Playwright's clock to jump past the 5-second
+// countdown instead of waiting for it in real time. Pausing the clock before
+// the exit broke both focus handling and axe's own internal timers, so the
+// other tests here use short real waits instead, well inside the 5-second
+// window or just past it.
+test('a successful sign-in closes itself after the countdown, and focus lands where Close puts it', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  await open.click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await page.clock.install();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('ok');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 0');
+  await expect(panel.getByTestId('terminal-countdown')).toHaveText('Closing in 5 seconds');
+  await expect(page.getByTestId('terminal-autoclose-announcer')).toHaveText(
+    'This terminal will close itself in 5 seconds. Select Keep it open to stay open.',
+  );
+  // Jumps the clock past the countdown instead of waiting out the real 5 seconds.
+  await page.clock.fastForward(6000);
+  await expect(panel).toHaveCount(0);
+  // The countdown closes exactly as the Close button does, so focus returns to the opener.
+  await expect(open).toBeFocused();
+  await noOpenTerminals(request);
+});
+
+test('Keep it open cancels the countdown, and the terminal stays open until Dave closes it', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  // Focus stays in the terminal up to the exit, as it does after Dave opens one.
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('ok');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 0');
+  const keepOpen = panel.getByTestId('terminal-keep-open');
+  // Focus was inside the terminal when the countdown started, so it moves to Keep it open.
+  await expect(keepOpen).toBeFocused();
+  await keepOpen.click();
+  await expect(panel.getByTestId('terminal-autoclose')).toHaveCount(0);
+  // Clicking Keep it open cancels the real timer, so a wait past the countdown's
+  // length proves it, rather than racing a mocked clock against it.
+  await page.waitForTimeout(6000);
+  await expect(panel).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Close the terminal' }).click();
+  await noOpenTerminals(request);
+});
+
+test('a failed sign-in never starts the auto-close countdown', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await page.keyboard.type('nope');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 1');
+  await expect(panel.getByTestId('terminal-autoclose')).toHaveCount(0);
+  // No countdown ever starts, so there is nothing for a wait to race against.
+  await page.waitForTimeout(1000);
+  await expect(panel).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Close the terminal' }).click();
+});
+
+test('axe passes while the auto-close countdown shows, in light and dark mode', async ({ page, request }) => {
+  await googleAlert(request);
+  await page.goto('/');
+  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  const panel = page.getByTestId('terminal-panel');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('ok');
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 0');
+  await expect(panel.getByTestId('terminal-countdown')).toHaveText('Closing in 5 seconds');
+  // Runs well inside the 5-second countdown, so axe reads the panel before it closes itself.
+  await bothSchemes(page, 'The terminal panel during the auto-close countdown');
+  await shoot(page, panel, 'm26-terminal-autoclose');
+  await panel.getByTestId('terminal-keep-open').click();
+  await panel.getByRole('button', { name: 'Close the terminal' }).click();
+  await noOpenTerminals(request);
+});
+
 test('Escape leaves the terminal, and the keyboard can reach the rest of the page', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');

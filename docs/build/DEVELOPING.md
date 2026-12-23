@@ -2511,6 +2511,10 @@ A terminal captures keys, so these rules keep the keyboard free.
    The fake TTY prints a scripted sign-in prompt and echoes what the test types. A line "ok" exits with code 0, and any other line exits with code 1.
    `POST /__e2e/terminal-runtimes` sets the running runtimes and reports how many terminals are open.
 
+### Closing itself after a sign-in (milestone M26)
+
+Dave decided on 2026-12-23, through his UI review, that the panel should close itself once a sign-in finishes. `TerminalPanel.tsx` now starts a 5-second countdown only when the command exits with code 0. Any other end of the session, such as a non-zero exit, an error, or a disconnect, leaves the panel open so Dave can read it. The panel shows the running countdown as plain text and a "Keep it open" button that cancels it; a separate, visually hidden live region announces the countdown once when it starts, so screen readers never hear every second tick by. When the countdown reaches zero, the panel calls the same `onClose` handler that the Close button calls, so focus lands exactly where Close already puts it. If focus sits inside the terminal when the countdown starts, it moves to "Keep it open" at once, because the terminal stops taking input the moment the command ends and a keyboard or screen reader user would otherwise have no quick way to reach the one control that matters before the panel vanishes. The pure helpers live in `terminal-logic.ts` (`autoClosesOn`, `countdownLabel`, `countdownAnnouncement`), and `test/e2e/m21.spec.ts` covers a successful auto-close, Keep it open, a failed sign-in that never starts the countdown, and axe in light and dark mode while the countdown shows.
+
 ## Volume projects get task branches (milestone M22)
 
 Dave decided on 2026-12-23 that a volume project's tasks get a branch and a

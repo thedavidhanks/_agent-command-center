@@ -148,3 +148,21 @@ export function keepTail(buffer: string, chunk: string, max = 16_384): string {
   const next = buffer + chunk;
   return next.length > max ? next.slice(next.length - max) : next;
 }
+
+/** How long the panel waits before it closes itself after a successful sign-in (milestone M26). */
+export const AUTOCLOSE_SECONDS = 5;
+
+/** True only for a clean exit, so an error, a non-zero exit, or a disconnect never auto-closes the panel. */
+export function autoClosesOn(p: TerminalPhase): boolean {
+  return p.kind === 'ended' && p.code === 0;
+}
+
+/** The visible, ticking line under the terminal while the countdown runs. It is not itself a live region, so it does not announce every second. */
+export function countdownLabel(secondsLeft: number): string {
+  return `Closing in ${secondsLeft} second${secondsLeft === 1 ? '' : 's'}`;
+}
+
+/** The sentence a polite live region announces once, when the countdown starts. */
+export function countdownAnnouncement(seconds: number): string {
+  return `This terminal will close itself in ${seconds} seconds. Select Keep it open to stay open.`;
+}
