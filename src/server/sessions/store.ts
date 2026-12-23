@@ -11,6 +11,7 @@ import type {
   MessageOrigin,
   ModelUsageTotals,
 } from '../../shared/sessions.js';
+import { salesforceProductionOrgs } from '../project-settings/targets.js';
 
 interface ConversationRow {
   id: number;
@@ -410,13 +411,8 @@ export class ConversationsStore {
         }
       | undefined;
     if (!r) return null;
-    let targets: string[] = [];
-    try {
-      const v = JSON.parse(r.production_targets_json) as unknown;
-      if (Array.isArray(v)) targets = v.filter((x): x is string => typeof x === 'string');
-    } catch {
-      targets = [];
-    }
+    // The settings page stores { kind, value, note } objects (milestone M9).
+    const targets = salesforceProductionOrgs(r.production_targets_json);
     return {
       id: r.id,
       name: r.name,

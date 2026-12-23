@@ -106,10 +106,15 @@ Each test builds its own temp folder under the system temp folder.
    16. `auth/` holds the sign-in settings, the auth monitor, the scheduled reminders, and their routes (spec section 6.8).
    17. `sessions/` runs conversations (spec section 6.6). Its parts are listed below.
    18. `prompts/` holds the prompt broker and the baseline deny check (spec section 6.7).
+   19. `catalog/` holds the catalog scanner, the catalog store, permission bundles, and rule validation (spec section 6.12).
+   20. `creation/` holds project creation, the NAS key and settings, and the SSH, GitHub, and push executors (spec section 6.11).
+   21. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
+   22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
    `tasks.ts` defines the task, git, and worktree types and adds the task events.
+   `catalog.ts`, `creation.ts`, and `asana.ts` hold the Phase 3 types for the browser.
 3. `src/web/` holds the React front end.
    1. `router.tsx` is a minimal History API router. `Routes.tsx` picks the page.
    2. `ProjectPage.tsx` serves `/projects/:id`. `TaskPage.tsx` serves `/tasks/:id`.
@@ -303,6 +308,7 @@ These limits remain.
 4. Never edit a migration that has shipped. Add a new one with the next number.
 5. `001_core.sql` creates the core tables from spec section 6.18.
    `005_tasks.sql` adds task columns for the work mode, worktree, links, and runtime git version.
+   `006_phase3.sql` adds catalog items, permission bundles with the seeded "read-only" and "trial-safe" bundles, and project creation records.
    `004_alerts.sql` adds the runtime, helper state, details, and opened time to the alerts table.
    Later milestones add catalog items, permission bundles, warning signs,
    findings, applied changes, agent suggestions, and trials.
@@ -497,7 +503,9 @@ These findings come from Docker client 29.10.2 against Docker Desktop 29.8.1 on 
 1. `GET /api/projects/:id/tasks` lists the project's tasks.
 2. `POST /api/projects/:id/tasks/preview` returns what the start button will do.
    The body holds `name`, and optionally `description`, `doneCriteria`, `mode`,
-   `branch`, `base`, `modelPin`, `asanaUrl`, and `issue`.
+   `branch`, `base`, `modelPin`, `asanaUrl`, `issue`, and `asanaTaskGid`.
+   An `asanaTaskGid` copies the Asana task's title and notes into the first-message seed (spec section 6.13, item 1.2).
+   The preview then also returns `asanaTask` and `firstMessageSeed`.
 3. `POST /api/projects/:id/tasks` starts the task. The body is the preview body plus
    the preview's `planKey`. The server plans again and answers 409 with the new preview
    when the plan differs from the one that Dave saw.
@@ -763,3 +771,149 @@ It checks these things.
 
 Use `--skip-build` to reuse an image, `--keep` to leave everything running, and `--cleanup-only` to remove what a kept run left.
 
+
+## Phase 3: catalog, bundles, creation, project settings, and Asana (milestone M9)
+
+### Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACC_CLAUDE_CONFIG_DIR` | `CLAUDE_CONFIG_DIR`, then `/home/vscode/.claude` | The Claude config folder that the catalog scans. The catalog reads `.claude.json` in the same folder for user-level MCP servers. |
+| `ACC_SSH_DIR` | `/home/vscode/.ssh` | The folder for ACC's NAS key. In ACC's container it is the `acc-ssh` volume (spec section 6.11, item 5). |
+
+Under Vitest, the context uses safe defaults unless a test injects its own values.
+
+1. The catalog scans an empty folder in the test's data folder.
+2. The NAS key goes to `<data dir>/ssh`.
+3. The SSH, GitHub, and push executors refuse every call.
+4. The Asana fetch refuses every call.
+
+### Safety rules in code
+
+1. ACC writes a project file outside `projects/` only through `POST .../settings/apply`.
+   The apply call must carry the plan key of a preview of the same change.
+   ACC plans again from the files on disk and answers 409 with the new preview when anything changed (CLAUDE.md rule 2).
+2. A settings write refuses any path whose real location leaves the project folder, such as a `.claude` link.
+3. ACC never writes `.claude/settings.local.json`.
+4. Creation writes only inside `projects/<slug>/`.
+   It writes `containers/<slug>/` through the runtime manager's `setDefinition`, after the creation preview showed the files.
+5. A GitHub repo needs its own confirmation.
+   The create call must send `confirmGitHubRepo` with the exact `owner/name` from the preview (spec section 6.11, item 5).
+6. A project can use only its own account's GitHub login. A personal project can't pick the work GitHub remote.
+7. ACC pushes once, to send a created project's first commit. It never pushes on a schedule (spec section 6.11, item 7).
+8. ACC's own container runs the NAS command, `gh repo create`, and the first push.
+   For GitHub, it reads only the chosen account's token with `gh auth token --user <login>` and passes it as `GH_TOKEN`.
+   The token never appears on a command line or in a log.
+9. The catalog stores only the names of an MCP server's env variables and headers, never their values.
+   A created project's `.mcp.json` gets `${NAME}` placeholders instead.
+10. The Asana client can send only GET requests. Its fetch wrapper throws before the network for any other method or any body (CLAUDE.md rule 7).
+11. Asana tokens live in `<data dir>/asana-tokens.json` with mode 600, never in SQLite (spec section 6.10, item 9). No route returns a token.
+
+### Catalog and bundles API (spec section 6.12, items 1 to 3)
+
+1. `GET /api/catalog` lists catalog items with `{ items, lastScan }`.
+   It scans first when the table is empty and no scan has run in this process.
+   The optional query fields are `kind`, `state`, `plugin` (a plugin key), `q`, and `includeMissing=1`.
+   Items that the last scan no longer found are left out unless `includeMissing=1` is set.
+   The list is ordered by kind, then by plugin, then by name.
+2. `POST /api/catalog/scan` scans the Claude config folder now and returns `{ result }`.
+   The result holds `scannedAt`, `added`, `updated`, `missing`, `seededApproved`, and `warnings`.
+3. The first scan that finds the `github-workflow` or `impeccable` plugin approves it (spec section 6.12, item 2).
+   A later rescan never changes a review state.
+4. `GET /api/catalog/:id` returns `{ item, children }`.
+   For a plugin, `children` holds the plugin's skills, agents, and MCP servers.
+5. `PUT /api/catalog/:id/review` takes `{ state, note? }` and returns `{ item }`.
+   The state is `unreviewed`, `approved`, or `rejected`.
+   A missing note keeps the current note. A `null` note clears it.
+6. `GET /api/bundles` returns `{ bundles }`, ordered by name.
+7. `GET /api/bundles/:id` returns `{ bundle }`.
+8. `POST /api/bundles` takes `{ name, description?, allow?, deny? }` and returns 201 with `{ bundle }`.
+   A bad rule gives a 400 response with `{ error, problems }`, and `problems` lists every bad rule.
+   A name that another bundle already uses, in any letter case, gives a 409 response.
+9. `PATCH /api/bundles/:id` takes any of `name`, `description`, `allow`, and `deny`, and returns `{ bundle }`.
+   Renaming a built-in bundle gives a 409 response.
+   Dave can still edit the rules and description of a built-in bundle.
+10. `DELETE /api/bundles/:id` returns `{ deleted: true }`.
+    Deleting a built-in bundle such as "trial-safe" gives a 409 response.
+11. `POST /api/bundles/validate` takes `{ allow, deny }` and returns `{ problems, warnings, normalized: { allow, deny } }`.
+12. The bus carries `catalog.scanned`, `catalog.reviewed`, and `bundle.changed`.
+
+### Project creation API (spec section 6.11)
+
+1. `POST /api/creation/preview` takes the creation form and returns `{ preview }`. It writes nothing.
+   1. The form holds `name`, `slug` (optional), `description`, `instructions`, `kind` (`code` or `topic`), and `account` (`personal` or `work`).
+   2. It also holds `remote` (`nas`, `github-personal`, or `github-work`), `template` (`none`, `node`, `python`, or `salesforce`), and `addons`.
+   3. It also holds `catalogItems` (catalog keys) and `bundles` (names or IDs).
+   4. The preview lists every file with its contents, every git command, the remote and its commands, the push, and the container definition.
+   5. It also holds `enabledPlugins`, `mcpServers`, the merged `permissions`, plain-English `actions`, `warnings`, `problems`, and `planKey`.
+2. Only approved catalog items may be chosen. A skill, an agent, or a plugin's MCP server enables its plugin, and that plugin must be approved too.
+   A user-level MCP server goes into `.mcp.json`.
+3. The Salesforce template and the Bitbucket add-on need a work project (spec section 6.4, item 5).
+4. `POST /api/creation` takes the form plus `planKey`, and `confirmGitHubRepo` for a GitHub remote.
+   1. It answers 409 with `{ error, preview }` when the preview has problems or the plan changed.
+   2. It answers 400 when a GitHub remote lacks the matching `confirmGitHubRepo`.
+   3. Otherwise it answers 201 with `{ result, preview }`. It answers 500 when the files or the first commit failed.
+   4. `result` holds `creationId`, `status` (`created`, `partial`, or `failed`), `projectId`, `folder`, `remoteUrl`, and `steps`.
+   5. Each step is `files`, `git`, `remote`, `push`, `index`, or `definition`, with `ok` and a full-sentence `message`.
+   6. A failed remote or push leaves a `partial` project with its files and first commit. The push is skipped when the remote failed.
+5. Creation writes `CLAUDE.md`, `.claude/settings.json`, `.gitignore`, and `.mcp.json` when MCP servers were chosen. It writes no `.devcontainer/`.
+6. The repo gets a local `user.name` and `user.email` for the account (spec section 2, item 5) and one commit on `main`.
+7. A NAS remote is `ssh://<user>@<host>[:<port>]<base>/<slug>.git`. The NAS command stops when that folder exists.
+8. `GET /api/creation` lists creation records, newest first.
+9. The bus carries `project.created`.
+
+### NAS settings API (spec section 6.11, item 5)
+
+1. `GET /api/settings/nas` returns `{ settings, key }`.
+   The settings default to host `192.168.1.85`, user `dphanks`, port 22, and base path `/volume1/Backup/git-workspace`.
+   `key` holds `exists`, `privateKeyPath`, `publicKey`, and `fingerprint`. The private key never leaves the server.
+2. `PUT /api/settings/nas` changes `host`, `user`, `port`, or `basePath`. Values that could break an SSH command give a 400 response.
+3. `POST /api/settings/nas/key` generates an ed25519 key and answers 201 with `{ key }`.
+   An existing key gives a 409 response unless the body is `{ "replace": true }`.
+   ACC writes the key with Node's crypto in OpenSSH's format, so it needs no `ssh-keygen`.
+4. `POST /api/settings/nas/test` signs in over SSH and checks git and the base path.
+   It returns `{ result }` with `ok`, `message`, `gitVersion`, `basePathExists`, and `setupSteps`.
+   A failed test lists the steps to enable SSH and the Git Server package on the Synology.
+
+### Project settings API (spec section 6.12, items 4 and 5)
+
+1. `GET /api/projects/:id/settings` returns `{ settings }`.
+   1. It holds the parsed `.claude/settings.json`, `.claude/settings.local.json` (read-only), `.mcp.json`, and `CLAUDE.md`.
+   2. It holds the installed plugins with their skills and agents, the project's own skills and agents, and the MCP servers.
+   3. It holds the permissions, the provider, the account, the GitHub login, the remote, and the runtime choice.
+   4. It holds ACC's project rules, project permission rules, production targets, and the creation record.
+   5. The page does not read the running runtime's effective setup yet.
+2. `POST /api/projects/:id/settings/preview` takes a change and returns `{ preview }`. It writes nothing.
+   1. The change may hold `enablePlugins`, `disablePlugins`, `addBundles`, `addAllow`, `addDeny`, `removeAllow`, `removeDeny`, `addMcpServers`, `removeMcpServers`, and `claudeMd` (the full new text).
+   2. The preview holds `description` (one sentence per change), `files` (each with `path`, `existed`, `before`, `after`, and a unified `diff`), `warnings`, `problems`, and `planKey`.
+   3. Only approved catalog items can be added. Other keys in `settings.json` stay as they are.
+3. `POST /api/projects/:id/settings/apply` takes the same change plus `planKey` and returns `{ preview, written }`.
+   It answers 409 with `{ error, preview }` when a file changed since the preview or the preview has problems.
+4. These calls change only ACC's database. Each one returns `changes`, a list of `{ field, before, after }`.
+   1. `PUT /api/projects/:id/settings/account` takes `{ account }`.
+   2. `PUT /api/projects/:id/settings/provider` takes `{ provider }`. It is null for the default, or `{ kind: "vertex", projectId?, region?, model? }`.
+   3. `PUT /api/projects/:id/settings/production-targets` takes `{ targets }`. Each target is `{ kind, value, note? }`, and the kind is `salesforce-org` or `other`.
+   4. `GET` and `POST /api/projects/:id/settings/rules` list and add ACC project rules. `PATCH` and `DELETE` on `.../rules/:ruleId` change and remove one.
+   5. `GET` and `POST /api/projects/:id/settings/permission-rules` list and add project permission rules with `{ behavior, rule }`. `DELETE` on `.../permission-rules/:ruleId` removes one.
+5. The bus carries `project.settings_changed` and `project.updated`.
+
+### Asana API (spec section 6.10, items 8 to 10)
+
+1. `GET /api/settings/asana` returns `{ accounts }`. Each account status holds `account`, `configured`, `workspaceGid`, `workspaceName`, `savedAt`, and `lastTest`. No status holds a token.
+2. `PUT /api/settings/asana/:account` with `{ token, workspaceGid? }` saves the token and tests it. It returns `{ account, workspaces }`.
+   ACC picks the workspace itself when the user has exactly one. Otherwise Dave picks one from `workspaces`.
+3. `PUT /api/settings/asana/:account/workspace` with `{ workspaceGid }` stores the workspace.
+4. `POST /api/settings/asana/:account/test` returns `{ ok, userName, workspaces, message }`.
+5. `DELETE /api/settings/asana/:account` removes the token and returns `{ removed: true }`.
+6. `GET /api/asana/tasks?account=work|personal` and `GET /api/projects/:id/asana/tasks` return `{ tasks, workspace }`.
+   Each task is `{ gid, name, notes, url, dueOn, workspaceGid }`. A project uses the workspace of its account.
+7. A project with the account "none" gets a 400 response. A missing token or workspace, or a refused token, gets a 409 response.
+   A task that the token can't see gets a 404 response. ACC answers 503 when Asana fails or can't be reached.
+
+### Tests
+
+1. `test/catalog.test.ts` covers the scanner, the seed, review states, bundles, and rule validation.
+2. `test/creation.test.ts` covers the creation preview, the plan key, the files, the commit identity, the NAS and GitHub commands, the push, and the NAS key.
+3. `test/project-settings.test.ts` covers the settings view, preview and apply, the 409 for a stale plan, and the database-only settings.
+4. `test/asana.test.ts` covers the GET-only client, the token file, and the task start from an Asana task.
+5. Every test uses fixture folders in the system temp folder and fake executors. No test reaches SSH, GitHub, Asana, or a push.

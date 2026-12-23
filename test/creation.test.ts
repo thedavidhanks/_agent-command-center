@@ -1,0 +1,442 @@
+// Tests for project creation and the NAS settings (spec section 6.11). Every
+// folder is a fixture under the system temp folder. SSH, GitHub, and push
+// run through fakes that record their commands.
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { buildApp } from '../src/server/app.js';
+import { createContext, type AppContext } from '../src/server/context.js';
+import type { ExecResult, GitHubExecutor, PushExecutor, PushRequest, SshExecutor, SshTarget } from '../src/server/creation/executors.js';
+import { generateOpenSshEd25519 } from '../src/server/creation/nas.js';
+import { proposeSlug } from '../src/server/creation/service.js';
+import type { CreationForm, CreationPreview, CreationResult } from '../src/shared/creation.js';
+import { buildClaudeConfig, FAKE_MCP_SECRET } from './helpers/catalog-fixture.js';
+import { FakeDescriber } from './helpers/fake-describer.js';
+import { makeFixture, type Fixture } from './helpers/fixture.js';
+import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
+
+class FakeSsh implements SshExecutor {
+  calls: { target: SshTarget; command: string }[] = [];
+  result: ExecResult = { code: 0, stdout: '', stderr: '' };
+  async run(target: SshTarget, command: string): Promise<ExecResult> {
+    this.calls.push({ target, command });
+    return this.result;
+  }
+}
+class FakeGitHub implements GitHubExecutor {
+  calls: { login: string; argv: string[] }[] = [];
+  async run(login: string, argv: string[]): Promise<ExecResult> {
+    this.calls.push({ login, argv });
+    return { code: 0, stdout: '', stderr: '' };
+  }
+}
+class FakePush implements PushExecutor {
+  calls: PushRequest[] = [];
+  async push(req: PushRequest) {
+    this.calls.push(req);
+    return { code: 0, stdout: '', stderr: '', argv: ['git', 'push', '-u', 'origin', req.branch] };
+  }
+}
+
+interface Env {
+  f: Fixture;
+  g: GitFixture;
+  ctx: AppContext;
+  app: FastifyInstance;
+  ssh: FakeSsh;
+  github: FakeGitHub;
+  push: FakePush;
+  accRepo: string;
+}
+
+const envs: Env[] = [];
+afterEach(async () => {
+  for (const e of envs.splice(0)) {
+    await e.app.close();
+    await e.ctx.close();
+    e.f.cleanup();
+  }
+});
+
+async function setup(): Promise<Env> {
+  const f = makeFixture();
+  const g = makeGitFixture(f.root);
+  f.write('_agent-command-center/CLAUDE.md', '# ACC\n');
+  const claude = buildClaudeConfig(f.root);
+  const ssh = new FakeSsh();
+  const github = new FakeGitHub();
+  const push = new FakePush();
+  const ctx = createContext(f.config, {
+    describer: new FakeDescriber(),
+    gitRunner: g.runner,
+    claudeConfigDir: claude.dir,
+    claudeUserConfigFile: claude.userConfigFile,
+    sshExecutor: ssh,
+    githubExecutor: github,
+    pushExecutor: push,
+  });
+  const app = await buildApp(ctx);
+  ctx.catalog.scan();
+  ctx.nas.generateKey();
+  const env = { f, g, ctx, app, ssh, github, push, accRepo: f.config.accRepoDir };
+  envs.push(env);
+  return env;
+}
+
+function key(e: Env, k: string): string {
+  const item = e.ctx.catalog.list({ includeMissing: true }).find((i) => i.key === k);
+  if (!item) throw new Error(`no catalog item ${k}`);
+  return item.key;
+}
+
+function approve(e: Env, k: string): void {
+  const item = e.ctx.catalog.list({ includeMissing: true }).find((i) => i.key === k)!;
+  e.ctx.catalog.setReview(item.id, 'approved');
+}
+
+/** Every file under a folder, relative to it, with its modification time. */
+function snapshot(root: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (dir: string) => {
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, d.name);
+      if (d.isDirectory()) walk(p);
+      else out.set(path.relative(root, p), statSync(p).mtimeMs);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function changedFiles(before: Map<string, number>, after: Map<string, number>): string[] {
+  return [...after.entries()].filter(([p, m]) => before.get(p) !== m).map(([p]) => p).sort();
+}
+
+const baseForm: CreationForm = {
+  name: 'Garden Notes',
+  description: 'Notes about the vegetable garden.',
+  instructions: 'Keep entries short.',
+  kind: 'code',
+  account: 'personal',
+  remote: 'nas',
+  template: 'none',
+  addons: [],
+  catalogItems: ['github-workflow@github-workflows'],
+  bundles: ['read-only'],
+};
+
+async function previewVia(e: Env, form: CreationForm): Promise<CreationPreview> {
+  const res = await e.app.inject({ method: 'POST', url: '/api/creation/preview', payload: form });
+  expect(res.statusCode).toBe(200);
+  return res.json().preview as CreationPreview;
+}
+
+describe('project creation preview', () => {
+  it('lists every file, command, and remote and writes nothing', async () => {
+    const e = await setup();
+    const before = snapshot(e.f.workspace);
+    const preview = await previewVia(e, baseForm);
+    expect(preview.problems).toEqual([]);
+    expect(preview.slug).toBe('garden-notes');
+    expect(preview.files.map((f) => f.path)).toEqual([
+      'projects/garden-notes/CLAUDE.md',
+      'projects/garden-notes/.claude/settings.json',
+      'projects/garden-notes/.gitignore',
+    ]);
+    expect(preview.files.every((f) => typeof f.content === 'string' && f.content.length > 0)).toBe(true);
+    expect(preview.files.some((f) => f.path.includes('.devcontainer'))).toBe(false);
+    expect(preview.remote.url).toBe('ssh://dphanks@192.168.1.85/volume1/Backup/git-workspace/garden-notes.git');
+    expect(preview.gitCommands.map((c) => c.argv.join(' '))).toEqual([
+      'git init -b main',
+      'git config user.name David Hanks',
+      'git config user.email dphanks@gmail.com',
+      'git add -A',
+      'git commit -m Create Garden Notes with Agent Command Center',
+    ]);
+    expect(preview.push.argv).toEqual(['git', 'push', '-u', 'origin', 'main']);
+    expect(preview.definition).toBeNull();
+    expect(snapshot(e.f.workspace)).toEqual(before);
+    expect(existsSync(path.join(e.accRepo, 'projects'))).toBe(false);
+    expect(e.ssh.calls).toEqual([]);
+    expect(e.push.calls).toEqual([]);
+  });
+
+  it('proposes a slug from the name', () => {
+    expect(proposeSlug('Café Menu Planner!')).toBe('cafe-menu-planner');
+    expect(proposeSlug('???')).toBe('project');
+  });
+
+  it('refuses unreviewed and rejected catalog items', async () => {
+    const e = await setup();
+    const risky = key(e, 'risky@other-market');
+    let preview = await previewVia(e, { ...baseForm, catalogItems: [risky] });
+    expect(preview.problems.join(' ')).toMatch(/unreviewed/);
+
+    const item = e.ctx.catalog.list().find((i) => i.key === risky)!;
+    e.ctx.catalog.setReview(item.id, 'rejected');
+    preview = await previewVia(e, { ...baseForm, catalogItems: [risky] });
+    expect(preview.problems.join(' ')).toMatch(/rejected/);
+
+    // An approved skill inside an unapproved plugin is still refused.
+    const wipe = key(e, 'risky@other-market/skill/wipe');
+    approve(e, wipe);
+    preview = await previewVia(e, { ...baseForm, catalogItems: [wipe] });
+    expect(preview.problems.join(' ')).toMatch(/needs its plugin/);
+
+    const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...baseForm, catalogItems: [risky], planKey: preview.planKey } });
+    expect(res.statusCode).toBe(409);
+    expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
+  });
+
+  it('allows the Salesforce template only for work projects', async () => {
+    const e = await setup();
+    const personal = await previewVia(e, { ...baseForm, template: 'salesforce' });
+    expect(personal.problems.join(' ')).toMatch(/Only work projects/);
+    const work = await previewVia(e, { ...baseForm, account: 'work', template: 'salesforce', addons: ['bitbucket'] });
+    expect(work.problems).toEqual([]);
+    expect(work.definition!.folder).toBe('containers/garden-notes');
+    expect(work.definition!.files.map((f) => f.path)).toEqual(['containers/garden-notes/Dockerfile', 'containers/garden-notes/definition.json']);
+  });
+
+  it('refuses a GitHub remote of the other account', async () => {
+    const e = await setup();
+    const preview = await previewVia(e, { ...baseForm, remote: 'github-work' });
+    expect(preview.problems.join(' ')).toMatch(/can't use the work GitHub account/);
+  });
+
+  it('needs a NAS key before a NAS remote', async () => {
+    const e = await setup();
+    const keyPath = e.ctx.nas.keyPath();
+    execFileSync('rm', ['-f', keyPath, `${keyPath}.pub`]);
+    const preview = await previewVia(e, baseForm);
+    expect(preview.problems.join(' ')).toMatch(/no NAS key/);
+  });
+});
+
+describe('project creation', () => {
+  it('answers 409 for a stale plan key and writes nothing', async () => {
+    const e = await setup();
+    const before = snapshot(e.f.workspace);
+    const preview = await previewVia(e, baseForm);
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/creation',
+      payload: { ...baseForm, description: 'A different description.', planKey: preview.planKey },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().preview.planKey).not.toBe(preview.planKey);
+    expect(snapshot(e.f.workspace)).toEqual(before);
+    expect(e.ssh.calls).toEqual([]);
+  });
+
+  it('writes the files, commits as the account, creates the NAS repo, pushes, and indexes', async () => {
+    const e = await setup();
+    const docs = key(e, 'mcp/user/docs');
+    approve(e, docs);
+    approve(e, 'github-workflow@github-workflows/skill/next-issue');
+    const form: CreationForm = { ...baseForm, account: 'work', template: 'node', catalogItems: ['github-workflow@github-workflows/skill/next-issue', docs] };
+    const before = snapshot(e.f.workspace);
+    const preview = await previewVia(e, form);
+    expect(preview.problems).toEqual([]);
+    expect(preview.warnings.join(' ')).toMatch(/DOCS_API_KEY/);
+
+    const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...form, planKey: preview.planKey } });
+    expect(res.statusCode).toBe(201);
+    const result = res.json().result as CreationResult;
+    expect(result.steps.filter((s) => !s.ok)).toEqual([]);
+    expect(result.status).toBe('created');
+
+    const dir = path.join(e.accRepo, 'projects', 'garden-notes');
+    // Files match the preview exactly.
+    for (const file of preview.files) expect(readFileSync(path.join(e.accRepo, file.path), 'utf8')).toBe(file.content);
+    const settings = JSON.parse(readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+    expect(settings.enabledPlugins).toEqual({ 'github-workflow@github-workflows': true });
+    expect(settings.extraKnownMarketplaces).toEqual({
+      'github-workflows': { source: { source: 'github', repo: 'thedavidhanks/github-workflows' } },
+    });
+    expect(settings.env).toEqual({ CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs', CLOUD_ML_REGION: 'global' });
+    expect(settings.model).toBe('claude-opus-5-5');
+    expect(settings.permissions.allow).toContain('Bash(git status:*)');
+    expect(settings.permissions.deny).toContain('Edit');
+    const mcp = JSON.parse(readFileSync(path.join(dir, '.mcp.json'), 'utf8'));
+    expect(mcp.mcpServers.docs).toEqual({ command: 'npx', args: ['-y', 'docs-mcp'], env: { DOCS_API_KEY: '${DOCS_API_KEY}' } });
+    expect(readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8')).toMatch(/^# Garden Notes\n\nNotes about the vegetable garden\.\n\n## Instructions\n\nKeep entries short\./);
+    expect(existsSync(path.join(dir, '.devcontainer'))).toBe(false);
+
+    // Git: one commit with the work identity, set in the local config.
+    expect(e.g.git(dir, 'log', '--format=%an <%ae>|%cn <%ce>|%s')).toBe(
+      'David Hanks <dh55@rice.edu>|David Hanks <dh55@rice.edu>|Create Garden Notes with Agent Command Center',
+    );
+    expect(e.g.git(dir, 'config', '--local', 'user.email')).toBe('dh55@rice.edu');
+    expect(e.g.git(dir, 'branch', '--show-current')).toBe('main');
+    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('ssh://dphanks@192.168.1.85/volume1/Backup/git-workspace/garden-notes.git');
+    expect(e.g.git(dir, 'status', '--porcelain')).toBe('');
+
+    // The NAS executor got exactly one command, and the push executor one push.
+    expect(e.ssh.calls).toHaveLength(1);
+    expect(e.ssh.calls[0]!.target).toEqual({ host: '192.168.1.85', user: 'dphanks', port: 22, keyPath: e.ctx.nas.keyPath() });
+    expect(e.ssh.calls[0]!.command).toBe(
+      'if test -e /volume1/Backup/git-workspace/garden-notes.git; then echo "ACC: /volume1/Backup/git-workspace/garden-notes.git already exists." >&2; exit 3; fi && ' +
+        'mkdir -p /volume1/Backup/git-workspace && git init --bare -q /volume1/Backup/git-workspace/garden-notes.git && ' +
+        'git --git-dir=/volume1/Backup/git-workspace/garden-notes.git symbolic-ref HEAD refs/heads/main',
+    );
+    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'nas', branch: 'main', githubLogin: null, sshKeyPath: e.ctx.nas.keyPath() }]);
+    expect(e.github.calls).toEqual([]);
+
+    // The project is indexed as a created project with the form's account.
+    const project = e.ctx.store.getByRelPath('_agent-command-center/projects/garden-notes')!;
+    expect(project).toBeTruthy();
+    expect(result.projectId).toBe(project.id);
+    expect(project.kind).toBe('created');
+    expect(project.slug).toBe('garden-notes');
+    expect(project.account).toBe('work');
+    expect(project.description).toBe('Notes about the vegetable garden.');
+
+    // The definition went through the runtime manager.
+    expect(readFileSync(path.join(e.accRepo, 'containers/garden-notes/Dockerfile'), 'utf8')).toBe(preview.definition!.files[0]!.content);
+
+    // Only projects/garden-notes/ and containers/garden-notes/ changed in the workspace.
+    const changed = changedFiles(before, snapshot(e.f.workspace));
+    expect(changed.every((p) => p.startsWith('_agent-command-center/projects/garden-notes/') || p.startsWith('_agent-command-center/containers/garden-notes/'))).toBe(true);
+
+    // The secret from Dave's MCP config reached no file, response, or database.
+    const all = [res.body, ...changed.map((p) => readFileSync(path.join(e.f.workspace, p)).toString('latin1'))];
+    for (const file of readdirSync(e.f.dataDir)) {
+      const p = path.join(e.f.dataDir, file);
+      if (statSync(p).isFile()) all.push(readFileSync(p).toString('latin1'));
+    }
+    expect(all.some((t) => t.includes(FAKE_MCP_SECRET))).toBe(false);
+
+    // A second creation with the same name is refused.
+    const again = await previewVia(e, form);
+    expect(again.problems.join(' ')).toMatch(/already exists/);
+    const list = await e.app.inject({ method: 'GET', url: '/api/creation' });
+    expect(list.json().creations[0]).toMatchObject({ slug: 'garden-notes', status: 'created', remoteKind: 'nas' });
+  });
+
+  it('creates a GitHub repo only with its own confirmation', async () => {
+    const e = await setup();
+    const form: CreationForm = { ...baseForm, remote: 'github-personal' };
+    const preview = await previewVia(e, form);
+    expect(preview.remote.githubRepo).toBe('thedavidhanks/garden-notes');
+
+    const noConfirm = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...form, planKey: preview.planKey } });
+    expect(noConfirm.statusCode).toBe(400);
+    expect(noConfirm.json().error).toMatch(/needs its own confirmation/);
+    expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
+    expect(e.github.calls).toEqual([]);
+
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/creation',
+      payload: { ...form, planKey: preview.planKey, confirmGitHubRepo: 'thedavidhanks/garden-notes' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(e.github.calls).toEqual([
+      {
+        login: 'thedavidhanks',
+        argv: ['gh', 'repo', 'create', 'thedavidhanks/garden-notes', '--private', '--description', 'Notes about the vegetable garden.'],
+      },
+    ]);
+    const dir = path.join(e.accRepo, 'projects', 'garden-notes');
+    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('https://github.com/thedavidhanks/garden-notes.git');
+    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'github', branch: 'main', githubLogin: 'thedavidhanks', sshKeyPath: null }]);
+    expect(e.ssh.calls).toEqual([]);
+  });
+
+  it('reports a partial creation when the NAS refuses, and skips the push', async () => {
+    const e = await setup();
+    e.ssh.result = { code: 3, stdout: '', stderr: 'ACC: /volume1/Backup/git-workspace/garden-notes.git already exists.\n' };
+    const preview = await previewVia(e, baseForm);
+    const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...baseForm, planKey: preview.planKey } });
+    expect(res.statusCode).toBe(201);
+    const result = res.json().result as CreationResult;
+    expect(result.status).toBe('partial');
+    expect(result.steps.find((s) => s.step === 'remote')).toMatchObject({ ok: false });
+    expect(result.steps.find((s) => s.step === 'remote')!.message).toMatch(/already exists/);
+    expect(e.push.calls).toEqual([]);
+    const dir = path.join(e.accRepo, 'projects', 'garden-notes');
+    expect(e.g.git(dir, 'remote')).toBe('');
+    expect(result.projectId).not.toBeNull();
+  });
+
+  it('uses refusing executors under test when none is injected', async () => {
+    const f = makeFixture();
+    const ctx = createContext(f.config, { describer: new FakeDescriber() });
+    try {
+      await expect(ctx.creation['deps'].ssh.run({ host: 'h', user: 'u', port: 22, keyPath: '/k' }, 'true')).rejects.toThrow(/turned off in tests/);
+      await expect(ctx.creation['deps'].github.run('thedavidhanks', ['gh', 'repo', 'list'])).rejects.toThrow(/turned off in tests/);
+      expect(ctx.nas.sshDir.startsWith(f.root)).toBe(true);
+    } finally {
+      await ctx.close();
+      f.cleanup();
+    }
+  });
+});
+
+describe('NAS settings and key', () => {
+  it('defaults to the meal-planner values and validates changes', async () => {
+    const e = await setup();
+    const res = await e.app.inject({ method: 'GET', url: '/api/settings/nas' });
+    expect(res.json().settings).toEqual({ host: '192.168.1.85', user: 'dphanks', port: 22, basePath: '/volume1/Backup/git-workspace' });
+    const bad = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { basePath: '/volume1/../etc' } });
+    expect(bad.statusCode).toBe(400);
+    const bad2 = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { host: 'nas; rm -rf /' } });
+    expect(bad2.statusCode).toBe(400);
+    const ok = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { host: 'nas.local', port: 2222 } });
+    expect(ok.json().settings).toMatchObject({ host: 'nas.local', port: 2222 });
+    const preview = await previewVia(e, baseForm);
+    expect(preview.remote.url).toBe('ssh://dphanks@nas.local:2222/volume1/Backup/git-workspace/garden-notes.git');
+  });
+
+  it('generates an ed25519 key in the temp SSH folder that ssh-keygen accepts', async () => {
+    const e = await setup();
+    const status = e.ctx.nas.keyStatus();
+    expect(status.exists).toBe(true);
+    expect(status.privateKeyPath.startsWith(e.f.root)).toBe(true);
+    expect(statSync(status.privateKeyPath).mode & 0o777).toBe(0o600);
+    expect(status.publicKey).toMatch(/^ssh-ed25519 [A-Za-z0-9+/=]+ agent-command-center$/);
+    expect(status.fingerprint).toMatch(/^SHA256:/);
+    const derived = execFileSync('ssh-keygen', ['-y', '-f', status.privateKeyPath], { encoding: 'utf8' }).trim();
+    expect(derived.split(' ').slice(0, 2)).toEqual(status.publicKey!.split(' ').slice(0, 2));
+    const fp = execFileSync('ssh-keygen', ['-l', '-f', `${status.privateKeyPath}.pub`], { encoding: 'utf8' });
+    expect(fp).toContain(status.fingerprint!);
+
+    const again = await e.app.inject({ method: 'POST', url: '/api/settings/nas/key', payload: {} });
+    expect(again.statusCode).toBe(409);
+    const replaced = await e.app.inject({ method: 'POST', url: '/api/settings/nas/key', payload: { replace: true } });
+    expect(replaced.statusCode).toBe(201);
+    expect(replaced.json().key.publicKey).not.toBe(status.publicKey);
+    // The private key never leaves the server.
+    expect(replaced.body).not.toContain('PRIVATE KEY');
+  });
+
+  it('pads the private section to a multiple of eight bytes', () => {
+    for (const comment of ['', 'a', 'agent-command-center', 'x'.repeat(13)]) {
+      const { privateKey } = generateOpenSshEd25519(comment);
+      expect(privateKey.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----\n')).toBe(true);
+    }
+  });
+
+  it('tests the connection and returns Synology setup steps when it fails', async () => {
+    const e = await setup();
+    e.ssh.result = { code: 255, stdout: '', stderr: 'Permission denied (publickey).' };
+    let res = await e.app.inject({ method: 'POST', url: '/api/settings/nas/test' });
+    let result = res.json().result;
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/could not sign in/);
+    expect(result.setupSteps.join(' ')).toMatch(/Enable SSH service/);
+    expect(result.setupSteps.join(' ')).toMatch(/Git Server/);
+    expect(result.setupSteps.join(' ')).toContain(e.ctx.nas.keyStatus().publicKey!);
+
+    e.ssh.result = { code: 0, stdout: 'git version 2.39.1\nACC_BASE_OK\n', stderr: '' };
+    res = await e.app.inject({ method: 'POST', url: '/api/settings/nas/test' });
+    result = res.json().result;
+    expect(result).toMatchObject({ ok: true, gitVersion: '2.39.1', basePathExists: true, setupSteps: [] });
+    expect(e.ssh.calls.at(-1)!.command).toBe(
+      'git --version && if test -d /volume1/Backup/git-workspace; then echo ACC_BASE_OK; else echo ACC_BASE_MISSING; fi',
+    );
+  });
+});

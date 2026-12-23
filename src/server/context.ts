@@ -17,6 +17,7 @@ import type { RuntimeManagerOptions } from './runtime/manager.js';
 import { RuntimeMonitorAdapter, RuntimeTaskAdapter, connectRuntimeEvents } from './runtime/adapters.js';
 import { disabledDockerRunner } from './runtime/command.js';
 import { Settings } from './settings.js';
+import path from 'node:path';
 import { PromptBroker } from './prompts/broker.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { adaptRuntimeManager } from './sessions/runtime-port.js';
@@ -26,6 +27,23 @@ import { GhIssueSource, type CommandExecutor } from './tasks/issues.js';
 import type { RuntimeGitProbe } from './tasks/runtime-git.js';
 import { TaskService } from './tasks/service.js';
 import { TaskStore } from './tasks/store.js';
+import { AsanaService } from './asana/service.js';
+import type { FetchLike } from './asana/client.js';
+import { CatalogService } from './catalog/service.js';
+import {
+  GhCliExecutor,
+  GitPushExecutor,
+  OpenSshExecutor,
+  refusingGitHub,
+  refusingPush,
+  refusingSsh,
+  type GitHubExecutor,
+  type PushExecutor,
+  type SshExecutor,
+} from './creation/executors.js';
+import { NasService } from './creation/nas.js';
+import { CreationService } from './creation/service.js';
+import { ProjectSettingsService } from './project-settings/service.js';
 
 export interface AppContext {
   config: Config;
@@ -49,6 +67,16 @@ export interface AppContext {
   /** Sign-in settings, the auth monitor, and reminders (milestone M4). */
   auth: AuthModule;
   clock: Clock;
+  /** The plugin, skill, agent, and MCP server catalog, plus permission bundles (milestone M9). */
+  catalog: CatalogService;
+  /** The read-only Asana client and its token file (milestone M9). */
+  asana: AsanaService;
+  /** NAS settings, ACC's SSH key, and the connection test (milestone M9). */
+  nas: NasService;
+  /** Project creation (milestone M9). */
+  creation: CreationService;
+  /** The project settings page (milestone M9). */
+  projectSettings: ProjectSettingsService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -78,6 +106,20 @@ export interface ContextOptions {
   runtimeExec?: RuntimeExec;
   /** Lists running runtimes. Milestone M2 provides the real one. */
   runtimeSource?: RuntimeSource;
+  /** Replaces fetch for the Asana client, for tests (milestone M9). Under Vitest the default refuses every call. */
+  asanaFetch?: FetchLike;
+  /** The Claude config folder that the catalog scans (milestone M9). */
+  claudeConfigDir?: string;
+  /** The user-level Claude config file with mcpServers (milestone M9). */
+  claudeUserConfigFile?: string | null;
+  /** Runs SSH on the NAS (milestone M9). Under Vitest the default refuses every call. */
+  sshExecutor?: SshExecutor;
+  /** Runs gh as one account (milestone M9). Under Vitest the default refuses every call. */
+  githubExecutor?: GitHubExecutor;
+  /** Pushes the first commit of a created project (milestone M9). Under Vitest the default refuses every call. */
+  pushExecutor?: PushExecutor;
+  /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
+  sshDir?: string;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -127,6 +169,26 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   const runtimeTasks = new RuntimeTaskAdapter(runtime);
 
   const git = new GitService(opts.gitRunner ?? new ExecGitRunner());
+  // Tests never reach Asana unless they inject a fetch (milestone M9).
+  const refusingFetch: FetchLike = async () => {
+    throw new Error('Tests must inject asanaFetch. ACC never calls Asana from a test.');
+  };
+  const asana = new AsanaService({
+    dataDir: config.dataDir,
+    fetch: opts.asanaFetch ?? (process.env.VITEST ? refusingFetch : fetch),
+    projects: store,
+    log: opts.log,
+  });
+  const claudeConfigDir =
+    opts.claudeConfigDir ?? (process.env.VITEST ? path.join(config.dataDir, 'no-claude-config') : claudeConfigDirFromEnv());
+  const catalog = new CatalogService({
+    db,
+    bus,
+    claudeConfigDir,
+    userConfigFile:
+      opts.claudeUserConfigFile !== undefined ? opts.claudeUserConfigFile : path.join(claudeConfigDir, '.claude.json'),
+    log: opts.log,
+  });
   const tasks = new TaskService({
     store,
     tasks: new TaskStore(db),
@@ -134,6 +196,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bus,
     runtimeGit: opts.runtimeGit ?? runtimeTasks,
     issues: new GhIssueSource(opts.commandExecutor ?? runtimeTasks),
+    asana,
   });
   const clock = opts.clock ?? systemClock;
   const alerts = new AlertService({ db, bus, clock, log: opts.log });
@@ -147,6 +210,32 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     runtimes: opts.runtimeSource ?? runtimeMonitor,
     log: opts.log,
   });
+  // Milestone M9: creation, the NAS, and project settings. Tests never reach
+  // SSH, GitHub, or a push unless they inject an executor.
+  const underTest = Boolean(process.env.VITEST);
+  const ssh = opts.sshExecutor ?? (underTest ? refusingSsh : new OpenSshExecutor());
+  const nas = new NasService({
+    settings,
+    sshDir: opts.sshDir ?? (underTest ? path.join(config.dataDir, 'ssh') : process.env.ACC_SSH_DIR?.trim() || '/home/vscode/.ssh'),
+    ssh,
+  });
+  const creation = new CreationService({
+    db,
+    bus,
+    config,
+    settings,
+    catalog,
+    runtime,
+    indexer,
+    store,
+    git: opts.gitRunner ?? new ExecGitRunner(),
+    nas,
+    ssh,
+    github: opts.githubExecutor ?? (underTest ? refusingGitHub : new GhCliExecutor()),
+    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor()),
+    log: opts.log,
+  });
+  const projectSettings = new ProjectSettingsService({ db, bus, store, catalog });
   const disconnectAlerts = connectAlertEvents({
     bus,
     alerts,
@@ -203,6 +292,11 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     alerts,
     auth,
     clock,
+    catalog,
+    asana,
+    nas,
+    creation,
+    projectSettings,
     async close() {
       indexer.stop();
       runtime.stopTimers();
@@ -213,4 +307,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       db.close();
     },
   };
+}
+
+/**
+ * The Claude config folder that the catalog reads (spec section 6.12, item 1).
+ * ACC_CLAUDE_CONFIG_DIR wins, then CLAUDE_CONFIG_DIR, then /home/vscode/.claude,
+ * where ACC's container mounts the claude-code-config volume.
+ */
+function claudeConfigDirFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ACC_CLAUDE_CONFIG_DIR?.trim() || env.CLAUDE_CONFIG_DIR?.trim() || '/home/vscode/.claude';
 }
