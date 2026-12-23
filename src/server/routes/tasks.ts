@@ -16,6 +16,7 @@ const startProps = {
   description: nullableText(20000),
   doneCriteria: nullableText(4000),
   asanaUrl: nullableText(500),
+  asanaTaskGid: nullableText(30),
   modelPin: nullableText(100),
   mode: { type: 'string', enum: ['worktree', 'main_checkout'] },
   branch: nullableText(100),

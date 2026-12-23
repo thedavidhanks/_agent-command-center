@@ -23,11 +23,13 @@ import type {
   TreeResult,
   WorktreeInfo,
 } from '../../shared/tasks.js';
+import type { AsanaTask } from '../../shared/asana.js';
 import type { Project } from '../../shared/types.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
 import { parseGitVersion, supportsRelativeWorktrees, type GitService } from '../git/service.js';
 import { assertBranchName, assertRef } from '../git/validate.js';
+import { UnavailableAsanaSource, type AsanaTaskSource } from './asana-source.js';
 import { proposeBranchName, uniqueBranchName } from './branch-name.js';
 import type { IssueSource } from './issues.js';
 import type { RuntimeGitProbe } from './runtime-git.js';
@@ -51,6 +53,8 @@ export interface TaskStartInput {
   doneCriteria?: string | null;
   issue?: IssueRef | null;
   asanaUrl?: string | null;
+  /** The gid of an open Asana task that Dave picked (spec 6.13, item 1.2). */
+  asanaTaskGid?: string | null;
   modelPin?: string | null;
   /** "worktree" (the default) or "main_checkout" (spec 6.13, item 10). */
   mode?: 'worktree' | 'main_checkout';
@@ -88,6 +92,8 @@ export interface TaskServiceDeps {
   bus: EventBus;
   runtimeGit: RuntimeGitProbe;
   issues: IssueSource;
+  /** Reads Asana tasks for the start form (spec 6.13, item 1.2). Without it, an Asana task can't start. */
+  asana?: AsanaTaskSource;
 }
 
 interface Plan {
@@ -96,8 +102,12 @@ interface Plan {
   worktreeAbs: string | null;
   createBranch: boolean;
   runtimeGitVersion: string | null;
+  /** The task name, which is the Asana task's title when Dave left the name empty. */
+  name: string | null;
+  asanaTask: AsanaTask | null;
 }
 
+const ASANA_GID = /^[0-9]{1,30}$/;
 const MODEL_PIN = /^[A-Za-z0-9._@:/-]{1,100}$/;
 
 function cleanText(v: string | null | undefined, max: number, what: string): string | null {
@@ -138,6 +148,28 @@ function cleanIssue(issue: IssueRef | null | undefined): IssueRef | null {
   };
 }
 
+/**
+ * Builds the text that seeds a task's first message (spec section 6.13, item
+ * 1.2). The text holds the title, then the description, then the done
+ * criteria, then the Asana link. The session manager sends it as the first
+ * message, and the preview shows it.
+ */
+export function firstMessageSeed(input: {
+  name: string;
+  description?: string | null;
+  doneCriteria?: string | null;
+  asanaUrl?: string | null;
+}): string {
+  const parts = [input.name.trim()];
+  const description = input.description?.trim();
+  const done = input.doneCriteria?.trim();
+  const url = input.asanaUrl?.trim();
+  if (description) parts.push(description);
+  if (done) parts.push(`What done looks like:\n${done}`);
+  if (url) parts.push(`Asana task: ${url}`);
+  return parts.join('\n\n');
+}
+
 function planKeyOf(p: Omit<TaskPreview, 'planKey' | 'actions' | 'problems' | 'accGitVersion' | 'runtimeGitVersion'>): string {
   const material = JSON.stringify([
     p.mode,
@@ -154,8 +186,11 @@ function planKeyOf(p: Omit<TaskPreview, 'planKey' | 'actions' | 'problems' | 'ac
 
 export class TaskService {
   private readonly locks = new Map<number, Promise<unknown>>();
+  private readonly asana: AsanaTaskSource;
 
-  constructor(private readonly deps: TaskServiceDeps) {}
+  constructor(private readonly deps: TaskServiceDeps) {
+    this.asana = deps.asana ?? new UnavailableAsanaSource();
+  }
 
   /** Runs fn after every earlier call for the same project finished. */
   private async withProjectLock<T>(projectId: number, fn: () => Promise<T>): Promise<T> {
@@ -211,9 +246,38 @@ export class TaskService {
     const actions: string[] = [];
     const accVersion = await git.version();
     const accGitVersion = accVersion?.raw ?? null;
-    const name = cleanText(input.name, 200, 'task name');
-    if (!name) problems.push('The task needs a name.');
+    let name = cleanText(input.name, 200, 'task name');
     const issue = cleanIssue(input.issue);
+
+    // An Asana task fills in the name when Dave left it empty (spec 6.13, item 1.2).
+    // ACC only reads the Asana task (spec 6.10, item 10).
+    let asanaTask: AsanaTask | null = null;
+    const asanaGid = cleanText(input.asanaTaskGid, 30, 'Asana task ID');
+    if (asanaGid !== null) {
+      if (!ASANA_GID.test(asanaGid)) throw new InvalidInputError('The Asana task ID must contain only digits.');
+      if (issue) throw new InvalidInputError('Pick either a GitHub issue or an Asana task, not both.');
+      try {
+        asanaTask = await this.asana.getTaskForProject(project, asanaGid);
+      } catch (err) {
+        problems.push(`ACC could not read the Asana task. ${(err as Error).message}`);
+      }
+    }
+    if (!name && asanaTask) name = asanaTask.name.trim().slice(0, 200).trim() || null;
+    if (!name) problems.push('The task needs a name.');
+    if (asanaTask) {
+      actions.push(
+        `ACC copies the title and notes of the Asana task "${asanaTask.name.trim()}" into the first message and stores a link to it. ACC does not change the Asana task.`,
+      );
+    }
+    const description = cleanText(input.description, 20000, 'description') ?? issue?.body ?? (asanaTask?.notes.trim() || null);
+    const seed = name
+      ? firstMessageSeed({
+          name,
+          description,
+          doneCriteria: cleanText(input.doneCriteria, 4000, 'done criteria'),
+          asanaUrl: asanaTask ? asanaTask.url || null : cleanUrl(input.asanaUrl, 'Asana link'),
+        })
+      : null;
 
     const base = {
       branch: null as string | null,
@@ -234,11 +298,15 @@ export class TaskService {
           actions,
           problems,
           planKey: planKeyOf(fields),
+          asanaTask: asanaTask ? { gid: asanaTask.gid, name: asanaTask.name, url: asanaTask.url } : null,
+          firstMessageSeed: seed,
         },
         projectDir: dir,
         worktreeAbs: rest.worktreeAbs ?? null,
         createBranch: rest.createBranch ?? false,
         runtimeGitVersion: rest.runtimeGitVersion ?? null,
+        name,
+        asanaTask,
       };
     };
 
@@ -393,15 +461,18 @@ export class TaskService {
       }
 
       const issue = cleanIssue(input.issue);
+      const asanaTask = plan.asanaTask;
       const task = this.deps.tasks.insert({
         projectId,
-        name: cleanText(input.name, 200, 'task name')!,
-        description: cleanText(input.description, 20000, 'description') ?? issue?.body ?? null,
+        name: plan.name!,
+        description:
+          cleanText(input.description, 20000, 'description') ?? issue?.body ?? (asanaTask?.notes.trim() || null),
         doneCriteria: cleanText(input.doneCriteria, 4000, 'done criteria'),
-        source: issue ? 'github_issue' : 'manual',
+        source: issue ? 'github_issue' : asanaTask ? 'asana' : 'manual',
+        sourceRef: asanaTask?.gid ?? null,
         issueNumber: issue?.number ?? null,
         issueUrl: issue?.url ?? null,
-        asanaUrl: cleanUrl(input.asanaUrl, 'Asana link'),
+        asanaUrl: asanaTask?.url ? asanaTask.url : cleanUrl(input.asanaUrl, 'Asana link'),
         mode: p.mode,
         branch: p.branch,
         baseBranch: p.base,

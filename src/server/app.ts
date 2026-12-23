@@ -25,6 +25,10 @@ import { runtimeRoutes, type RuntimeManager } from './runtime/index.js';
 import { taskRoutes } from './routes/tasks.js';
 import type { TaskService } from './tasks/service.js';
 import type { Settings } from './settings.js';
+import { asanaRoutes } from './asana/routes.js';
+import type { AsanaService } from './asana/service.js';
+import { catalogRoutes } from './catalog/routes.js';
+import type { CatalogService } from './catalog/service.js';
 
 export interface AppDeps {
   config: Config;
@@ -38,6 +42,9 @@ export interface AppDeps {
   alerts: AlertService;
   auth: AuthModule;
   clock?: Clock;
+  /** Milestone M9. Optional, so older callers still build an app. */
+  catalog?: CatalogService;
+  asana?: AsanaService;
   logger?: boolean;
 }
 
@@ -58,6 +65,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(taskRoutes, { tasks: deps.tasks });
   await app.register(alertRoutes, { alerts: deps.alerts });
   await app.register(signinRoutes, { auth: deps.auth, clock: deps.clock });
+  if (deps.catalog) await app.register(catalogRoutes, { catalog: deps.catalog });
+  if (deps.asana) await app.register(asanaRoutes, { asana: deps.asana });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

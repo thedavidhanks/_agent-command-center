@@ -58,6 +58,8 @@ export interface NewTask {
   description: string | null;
   doneCriteria: string | null;
   source: TaskSource;
+  /** The Asana task's gid for an "asana" task. A "github_issue" task stores its issue number instead. */
+  sourceRef?: string | null;
   issueNumber: number | null;
   issueUrl: string | null;
   asanaUrl: string | null;
@@ -117,7 +119,12 @@ export class TaskStore {
       )
       .run({
         ...t,
-        sourceRef: t.source === 'github_issue' && t.issueNumber !== null ? String(t.issueNumber) : null,
+        sourceRef:
+          t.source === 'github_issue' && t.issueNumber !== null
+            ? String(t.issueNumber)
+            : t.source === 'asana'
+              ? (t.sourceRef ?? null)
+              : null,
         sourceUrl: t.source === 'github_issue' ? t.issueUrl : t.source === 'asana' ? t.asanaUrl : null,
         inMain: t.mode === 'main_checkout' ? 1 : 0,
         worktreeRelative: t.worktreeRelative ? 1 : 0,
