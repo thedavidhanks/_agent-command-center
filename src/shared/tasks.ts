@@ -26,7 +26,7 @@ export interface Task {
   source: TaskSource;
   issueNumber: number | null;
   issueUrl: string | null;
-  /** A link only. The Asana picker arrives in Phase 3. */
+  /** The link to the task's Asana task. Dave can paste it or pick the Asana task (spec section 6.13, item 1.2). */
   asanaUrl: string | null;
   mode: TaskMode;
   branch: string | null;
@@ -75,6 +75,10 @@ export interface TaskPreview {
   problems: string[];
   /** A fingerprint of the plan. Creating a task needs the key of the preview that Dave saw. */
   planKey: string;
+  /** The Asana task that Dave picked, or null (spec section 6.13, item 1.2). */
+  asanaTask?: { gid: string; name: string; url: string } | null;
+  /** The text that seeds the task's first message, or null when the task has no name yet. */
+  firstMessageSeed?: string | null;
 }
 
 export type ChangeStatus =

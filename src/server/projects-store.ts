@@ -178,7 +178,9 @@ export class ProjectsStore {
           const runtime: RuntimeChoice = d.kind !== 'created' && d.hasDevcontainer ? 'devcontainer' : 'acc';
           const info = insert.run({
             ...base,
-            slug: this.uniqueSlug(d.relPath),
+            // A created project keeps its folder name as its slug, so projects/<slug>/
+            // and containers/<slug>/ match (spec sections 6.4 and 6.11).
+            slug: this.uniqueSlug(d.kind === 'created' ? d.relPath.slice(d.relPath.lastIndexOf('/') + 1) : d.relPath),
             account: inferAccount(d.gitRemote, ownerMap),
             runtime,
           });
