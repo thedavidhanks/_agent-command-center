@@ -57,6 +57,13 @@ describe('session manager', () => {
     await open();
     await addProjects(ctx, STANDARD_PROJECTS);
     alphaId = ctx.store.getByRelPath('alpha')!.id;
+    // A synthetic, non-placeholder identity, so a session gets a real commit
+    // identity by default (milestone M23, upgrade safety). A dedicated test
+    // below restores the placeholder to prove ACC omits it instead.
+    ctx.settings.set('accounts.identities', {
+      personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
+      work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+    });
   });
 
   afterEach(async () => {
@@ -115,12 +122,26 @@ describe('session manager', () => {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
       ACC_MANAGED: '1',
       GH_TOKEN: TOKEN,
-      GIT_AUTHOR_NAME: 'Your Name',
-      GIT_AUTHOR_EMAIL: 'you@example.com',
-      GIT_COMMITTER_EMAIL: 'you@example.com',
+      GIT_AUTHOR_NAME: 'Jane Example',
+      GIT_AUTHOR_EMAIL: 'jane@example.com',
+      GIT_COMMITTER_EMAIL: 'jane@example.com',
     });
     expect(o.env!.PATH).toBeUndefined();
     expect(o.env!.HOME).toBeUndefined();
+  });
+
+  it('omits the commit identity and notes why while the account still has the placeholder (milestone M23, upgrade safety)', async () => {
+    ctx.settings.set('accounts.identities', {
+      ...ctx.settings.get('accounts.identities'),
+      personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
+    });
+    const { id, q } = await start();
+    expect(q.options.env!.GIT_AUTHOR_NAME).toBeUndefined();
+    expect(q.options.env!.GIT_AUTHOR_EMAIL).toBeUndefined();
+    expect(q.options.env!.GIT_COMMITTER_NAME).toBeUndefined();
+    expect(q.options.env!.GIT_COMMITTER_EMAIL).toBeUndefined();
+    const notes = ctx.sessions.messages(id).filter((m) => m.origin === 'acc' && m.type === 'acc_note');
+    expect(JSON.stringify(notes)).toContain('placeholder commit name and email');
   });
 
   const insertTask = (relative = 0) =>

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { Account } from '../../shared/types.js';
 import type { Instance } from '../config.js';
 import { hostFlavorOf, normalizeHostPath } from '../paths.js';
+import { isPlaceholderLogin } from '../settings.js';
 import { LABELS, TARGETS, VSCODE_USER, ghVolumeFor, type VolumeNames } from './constants.js';
 import { hashText, requiresWorkAccount, type Definition } from './definitions.js';
 
@@ -180,10 +181,17 @@ export function planAccContainer(input: AccContainerInput): AccContainerPlan {
   };
   if (project.account !== 'none') {
     const id = input.identities[project.account];
-    env.GIT_AUTHOR_NAME = id.name;
-    env.GIT_AUTHOR_EMAIL = id.email;
-    env.GIT_COMMITTER_NAME = id.name;
-    env.GIT_COMMITTER_EMAIL = id.email;
+    if (isPlaceholderLogin(id.login)) {
+      // ACC never bakes a commit identity it knows is fake into a container
+      // (milestone M23, upgrade safety). Without these variables, git itself
+      // refuses a commit with its own "Please tell me who you are" message.
+      notes.push(`The ${project.account} account still has the placeholder commit name and email, so the container gets no commit identity. A commit will refuse until Dave sets the real identity on the Settings page, under Accounts, or in the private defaults file.`);
+    } else {
+      env.GIT_AUTHOR_NAME = id.name;
+      env.GIT_AUTHOR_EMAIL = id.email;
+      env.GIT_COMMITTER_NAME = id.name;
+      env.GIT_COMMITTER_EMAIL = id.email;
+    }
   }
 
   const labelsBase: Record<string, string> = {

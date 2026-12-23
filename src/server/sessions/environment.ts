@@ -5,6 +5,7 @@
 // would leak unrelated variables into the project's container (spike
 // section 3).
 import type { Account } from '../../shared/types.js';
+import { isPlaceholderLogin } from '../settings.js';
 import type { RuntimeHandle } from './runtime-port.js';
 
 /** A project's model provider (spec section 6.14, item 1). */
@@ -53,6 +54,13 @@ export interface SessionEnv {
   providerModel: string | null;
   /** Where the provider came from, for the conversation's record. */
   providerSource: 'project' | 'container' | 'default';
+  /**
+   * True when ACC left out the commit identity because the account's
+   * identity is still the ship-time placeholder (milestone M23, upgrade
+   * safety). Without GIT_AUTHOR_NAME and friends, git itself refuses a
+   * commit instead of ACC quietly handing the agent a fake name and email.
+   */
+  identityOmitted: boolean;
 }
 
 /** Maps `opus`, `sonnet`, or `haiku` to the configured ID. Other values pass through. */
@@ -99,15 +107,23 @@ export function buildSessionEnv(input: SessionEnvInput): SessionEnv {
   // Claude Code then reports when a turn is truly over, helpers included.
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = '1';
 
+  let identityOmitted = false;
   if (input.account !== 'none' && input.identity) {
     if (input.ghToken) env.GH_TOKEN = input.ghToken;
-    env.GIT_AUTHOR_NAME = input.identity.name;
-    env.GIT_AUTHOR_EMAIL = input.identity.email;
-    env.GIT_COMMITTER_NAME = input.identity.name;
-    env.GIT_COMMITTER_EMAIL = input.identity.email;
+    if (isPlaceholderLogin(input.identity.login)) {
+      // ACC never hands the agent a commit identity it knows is fake (milestone
+      // M23, upgrade safety). git itself refuses a commit without one, with
+      // its own "Please tell me who you are" message.
+      identityOmitted = true;
+    } else {
+      env.GIT_AUTHOR_NAME = input.identity.name;
+      env.GIT_AUTHOR_EMAIL = input.identity.email;
+      env.GIT_COMMITTER_NAME = input.identity.name;
+      env.GIT_COMMITTER_EMAIL = input.identity.email;
+    }
   }
 
-  return { env, providerModel, providerSource };
+  return { env, providerModel, providerSource, identityOmitted };
 }
 
 /** Parses a project's provider_json column. Returns null when it is empty or malformed. */

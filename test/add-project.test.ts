@@ -378,6 +378,16 @@ describe('adding by git origin', () => {
     expect(body.preview.credentials).toMatch(/octo-home-2/);
     expect(e.docker.volumes.size).toBe(0);
   });
+
+  it('refuses to clone with GitHub while the account still has the placeholder login (milestone M23, upgrade safety)', async () => {
+    const e = await setup();
+    e.ctx.settings.set('accounts.identities', { ...IDENTITIES, personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' } });
+    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
+    expect(preview.problems.join(' ')).toMatch(/needs the real personal GitHub login/);
+    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, account: 'personal', planKey: preview.planKey } });
+    expect(res.statusCode).toBe(409);
+    expect(e.tokenLogins).toEqual([]);
+  });
 });
 
 describe('removing a project', () => {

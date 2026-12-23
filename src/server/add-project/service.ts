@@ -39,7 +39,7 @@ import type { PathTranslator } from '../paths.js';
 import { inspectProjectFolder, resolveWorkspacePath, type ProjectFacts } from '../project-folder.js';
 import { remoteOwner, volumeWorkFolder, type ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
-import type { Settings } from '../settings.js';
+import { isPlaceholderLogin, type Settings } from '../settings.js';
 import { cloneFolderName, parseCloneUrl, providerOf, type ParsedCloneUrl } from './clone-url.js';
 import { PROJECT_MOUNT, projectVolumeName, volumeProjectFacts, type CloneSecret, type ProjectVolumes } from './volumes.js';
 
@@ -255,6 +255,10 @@ export class AddProjectService {
       const login = this.d.settings.get('accounts.identities')[account]?.login;
       if (!login) {
         problems.push(`The ${account} account has no GitHub login on the settings page.`);
+        return none;
+      }
+      if (isPlaceholderLogin(login)) {
+        problems.push(`Cloning with GitHub needs the real ${account} GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
         return none;
       }
       return {

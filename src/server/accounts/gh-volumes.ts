@@ -43,6 +43,7 @@ import { ConflictError, InvalidInputError } from '../git/errors.js';
 import { LABELS, TARGETS, VSCODE_USER } from '../runtime/constants.js';
 import type { Docker } from '../runtime/docker.js';
 import { firstLine } from '../runtime/docker.js';
+import { isPlaceholderLogin } from '../settings.js';
 
 /** Reads one login's token from ACC's own shared gh login. The token stays in memory. */
 export type TokenReader = (login: string) => Promise<string>;
@@ -461,6 +462,9 @@ export class GhVolumeService {
     const warnings: string[] = [];
     if (!login) problems.push(`The ${account} account has no GitHub login in ACC's settings.`);
     else if (!GITHUB_LOGIN.test(login)) problems.push(`The ${account} login "${login}" is not a valid GitHub login.`);
+    else if (isPlaceholderLogin(login)) {
+      problems.push(`Filling ${volume} needs the real ${account} GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
+    }
     if (login && otherLogin && same(login, otherLogin)) problems.push('The personal and work accounts name the same GitHub login. Each volume must hold its own account.');
     if (current.state === 'wrong' || current.state === 'mixed' || current.state === 'error') problems.push(current.message);
     if (current.state === 'unknown') problems.push(`Build the ${this.o.image} image first. ACC needs it to check and fill the volume.`);

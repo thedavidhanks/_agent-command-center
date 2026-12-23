@@ -95,6 +95,14 @@ async function setup(): Promise<Env> {
   // Every NAS action needs a trusted host key (milestone M23). Tests that
   // exercise the "not trusted yet" and "changed" cases remove or change it.
   await ctx.nas.trustHostKey();
+  // A synthetic, non-placeholder identity for each account (milestone M23,
+  // upgrade safety). Creation now refuses while an account's identity is
+  // still the ship-time placeholder; a dedicated test below restores the
+  // placeholder to prove that refusal.
+  ctx.settings.set('accounts.identities', {
+    personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
+    work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+  });
   const env = { f, g, ctx, app, ssh, github, push, hostKeyScanner, accRepo: f.config.accRepoDir };
   envs.push(env);
   return env;
@@ -165,8 +173,8 @@ describe('project creation preview', () => {
     expect(preview.remote.url).toBe('ssh://your-nas-user@your-nas-host/volume1/git-workspace/garden-notes.git');
     expect(preview.gitCommands.map((c) => c.argv.join(' '))).toEqual([
       'git init -b main',
-      'git config user.name Your Name',
-      'git config user.email you@example.com',
+      'git config user.name Jane Example',
+      'git config user.email jane@example.com',
       'git add -A',
       'git commit -m Create Garden Notes with Agent Command Center',
     ]);
@@ -282,9 +290,9 @@ describe('project creation', () => {
 
     // Git: one commit with the work identity, set in the local config.
     expect(e.g.git(dir, 'log', '--format=%an <%ae>|%cn <%ce>|%s')).toBe(
-      'Your Name <you@work.example>|Your Name <you@work.example>|Create Garden Notes with Agent Command Center',
+      'Jane Example <jane@work.example>|Jane Example <jane@work.example>|Create Garden Notes with Agent Command Center',
     );
-    expect(e.g.git(dir, 'config', '--local', 'user.email')).toBe('you@work.example');
+    expect(e.g.git(dir, 'config', '--local', 'user.email')).toBe('jane@work.example');
     expect(e.g.git(dir, 'branch', '--show-current')).toBe('main');
     expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('ssh://your-nas-user@your-nas-host/volume1/git-workspace/garden-notes.git');
     expect(e.g.git(dir, 'status', '--porcelain')).toBe('');
@@ -335,7 +343,7 @@ describe('project creation', () => {
     const e = await setup();
     const form: CreationForm = { ...baseForm, remote: 'github-personal' };
     const preview = await previewVia(e, form);
-    expect(preview.remote.githubRepo).toBe('your-personal-login/garden-notes');
+    expect(preview.remote.githubRepo).toBe('octo-personal/garden-notes');
 
     const noConfirm = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...form, planKey: preview.planKey } });
     expect(noConfirm.statusCode).toBe(400);
@@ -346,19 +354,43 @@ describe('project creation', () => {
     const res = await e.app.inject({
       method: 'POST',
       url: '/api/creation',
-      payload: { ...form, planKey: preview.planKey, confirmGitHubRepo: 'your-personal-login/garden-notes' },
+      payload: { ...form, planKey: preview.planKey, confirmGitHubRepo: 'octo-personal/garden-notes' },
     });
     expect(res.statusCode).toBe(201);
     expect(e.github.calls).toEqual([
       {
-        login: 'your-personal-login',
-        argv: ['gh', 'repo', 'create', 'your-personal-login/garden-notes', '--private', '--description', 'Notes about the vegetable garden.'],
+        login: 'octo-personal',
+        argv: ['gh', 'repo', 'create', 'octo-personal/garden-notes', '--private', '--description', 'Notes about the vegetable garden.'],
       },
     ]);
     const dir = path.join(e.accRepo, 'projects', 'garden-notes');
-    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('https://github.com/your-personal-login/garden-notes.git');
-    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'github', branch: 'main', githubLogin: 'your-personal-login', sshKeyPath: null }]);
+    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('https://github.com/octo-personal/garden-notes.git');
+    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'github', branch: 'main', githubLogin: 'octo-personal', sshKeyPath: null }]);
     expect(e.ssh.calls).toEqual([]);
+  });
+
+  it('refuses to create a project while the account still has the placeholder identity (milestone M23, upgrade safety)', async () => {
+    const e = await setup();
+    // No private defaults and no saved identity, so the personal account still has the ship-time placeholder.
+    e.ctx.settings.set('accounts.identities', {
+      ...e.ctx.settings.get('accounts.identities'),
+      personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
+    });
+    const preview = await previewVia(e, baseForm);
+    expect(preview.problems.join(' ')).toMatch(/needs the real personal commit identity/);
+    const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...baseForm, planKey: preview.planKey } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/needs the real personal commit identity/);
+    expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
+
+    // A GitHub remote with a placeholder login is refused the same way, even with a real commit identity.
+    e.ctx.settings.set('accounts.identities', {
+      ...e.ctx.settings.get('accounts.identities'),
+      personal: { login: 'your-personal-login', name: 'Jane Example', email: 'jane@example.com' },
+    });
+    const ghPreview = await previewVia(e, { ...baseForm, remote: 'github-personal' });
+    expect(ghPreview.problems.join(' ')).toMatch(/needs the real GitHub login/);
+    expect(e.github.calls).toEqual([]);
   });
 
   it('reports a partial creation when the NAS refuses, and skips the push', async () => {

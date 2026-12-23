@@ -86,6 +86,12 @@ async function setup(): Promise<Env> {
   const app = await buildApp(ctx);
   ctx.catalog.scan();
   ctx.nas.generateKey();
+  // A synthetic, non-placeholder identity, so creation's commit-identity
+  // check (milestone M23, upgrade safety) does not refuse these tests.
+  ctx.settings.set('accounts.identities', {
+    personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
+    work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+  });
   const env = { f, ctx, app, bb, push };
   envs.push(env);
   return env;

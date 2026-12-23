@@ -43,7 +43,7 @@ import { PathTranslator } from '../paths.js';
 import { inspectProjectFolder } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
-import type { Settings } from '../settings.js';
+import { isPlaceholderLogin, type Settings } from '../settings.js';
 import { shellQuote, type GitHubExecutor, type PushExecutor, type SshExecutor } from './executors.js';
 import { validateNasSettings, type NasService } from './nas.js';
 import { resolveSelection } from './selection.js';
@@ -148,6 +148,15 @@ export class CreationService {
     if (form.kind !== 'code' && form.kind !== 'topic') problems.push('The kind must be "code" or "topic".');
     const account = form.account === 'work' ? 'work' : 'personal';
     if (form.account !== 'personal' && form.account !== 'work') problems.push('The account must be "personal" or "work".');
+    // Every project gets a local git identity from this account, whatever its
+    // remote is (spec section 12, item 70, upgrade safety). A placeholder
+    // identity would commit as "Your Name <you@example.com>".
+    const accountIdentity = this.deps.settings.get('accounts.identities')[account];
+    if (isPlaceholderLogin(accountIdentity.login)) {
+      problems.push(
+        `Creating a project needs the real ${account} commit identity, not the placeholder name and email. Set it on the Settings page, under Accounts, or in the private defaults file.`,
+      );
+    }
 
     let remote: 'nas' | 'github' | 'bitbucket' = 'nas';
     let githubLogin: string | null = null;
@@ -323,6 +332,9 @@ export class CreationService {
     }
     if (f.remote === 'github') {
       const login = f.githubLogin!;
+      if (isPlaceholderLogin(login)) {
+        problems.push(`Creating a GitHub repo needs the real GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
+      }
       const repo = `${login}/${f.slug}`;
       const argv = ['gh', 'repo', 'create', repo, '--private'];
       const desc = f.description.replace(/\s+/g, ' ').slice(0, 300);

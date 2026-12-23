@@ -163,10 +163,16 @@ which values that matter — the two identities, the NAS host and user when some
 project uses a NAS (`ssh://`) remote, and the Vertex project ID — are still the
 ship-time placeholder; Settings and Home both show its `messages` in a banner
 when `hasWarning` is true, so an instance upgraded from before this milestone
-does not silently run on fake values. `ghAsAccount()` in
-`src/server/runtime/adapters.ts` calls `requireRealLogin()` before it ever
-hands a login to `gh`, and refuses with a clear `UnavailableError` instead of
-running `gh` as a login that was never signed in.
+does not silently run on fake values. Every consumer of `accounts.identities`
+that would hand a placeholder login or a placeholder commit name and email to
+a real action refuses instead of running with the fake value: `gh` for a
+running task or session, creation's `gh repo create` and its `git config
+user.name`/`user.email`, and cloning a project by its GitHub origin. A session
+or an ACC container gets no `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` at all while
+an account's identity is still the placeholder, so a commit refuses with
+git's own "Please tell me who you are" instead of committing as "Your Name
+<you@example.com>". See "Accounts, the owner map, and the placeholder
+warning" below for the full list and the reasoning behind each decision.
 
 ## Layout
 
@@ -2204,7 +2210,14 @@ The runtime manager also builds the image the first time it starts an ACC contai
 3. `PUT /api/settings/accounts/owner-map` replaces the whole map. Each key must look like a GitHub or Bitbucket owner, and each value must be `personal` or `work`.
 4. `GET /api/settings/placeholders` returns `PlaceholderWarnings`: which of the two identities, the NAS host and user, and the Vertex project ID are still placeholders, whether any project actually uses a NAS (`ssh://`) remote, full-sentence `messages`, and `hasWarning`. The NAS lines only appear when some project uses a NAS remote, since an instance that never uses the NAS has nothing to fix there.
 5. Settings and Home both call this route and show its `messages` in a banner (`PlaceholderWarning` in `src/web/pages/PlaceholderWarning.tsx`) whenever `hasWarning` is true, so an instance upgraded from before this milestone does not silently keep running on fake values. The banner also says where to fix each one: the Settings page's Accounts or NAS sections, or the private defaults file.
-6. `requireRealLogin()` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues, so ACC refuses with a clear message instead of running `gh` as a login nobody signed in as. Creation's one-time `gh repo create` step and local git commit identity do not call it, because an already-committed Part A test proves those paths work correctly with the shipped placeholders, and this milestone did not change that contract.
+6. Every consumer of `accounts.identities` was checked against the question "would this use a placeholder login or a placeholder commit name or email as if it were real." A consumer that only reads the identity for display, or that compares it against something else, needs no refusal. A consumer that would hand the placeholder to `gh`, to a `git config` or `git commit`, or to a clone does.
+   1. `requireRealLogin()` in `src/server/accounts/identity-settings.ts` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues.
+   2. `src/server/creation/service.ts`'s `normalize()` refuses to preview or create a project at all while the chosen account's identity is still the placeholder, because every creation runs `git config user.name` and `user.email` from it regardless of the remote. Its `planRemote()` also refuses a GitHub remote whose login is still the placeholder, which also catches the `gh repo create` step.
+   3. `src/server/add-project/service.ts`'s `credentials()` refuses to clone with GitHub while the account's login is still the placeholder, instead of asking `this.d.ghToken()` for a token that login was never signed in with.
+   4. `src/server/accounts/gh-volumes.ts`'s `preview()` adds a problem, which blocks the fill, when the account's login is still the placeholder, instead of trying to read that login's token from ACC's own shared GitHub login.
+   5. `src/server/sessions/environment.ts`'s `buildSessionEnv()` and `src/server/runtime/acc-container.ts` both leave out `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` while the account's identity is still the placeholder, and say why in a conversation note or a container-plan note. ACC does not refuse to start the session or the container over this, because most sessions never commit, and because git itself already refuses a commit with no author identity set, with its own "Please tell me who you are" message. The push after creation needs no separate check, because creation's own refusal already stops it from running.
+   6. `src/server/add-project/service.ts`'s `accountOfOwner()`, `src/server/project-settings/service.ts`'s `githubLogin` view field, `src/server/runtime/manager.ts`'s `githubLogins` capability check, and the terminal and GitHub-volume status routes all only read or compare a login. None of them perform an action with it, so none of them refuse.
+   7. The tests that exercise creation, adding a project by git origin, a session's environment, and an ACC container's plan now seed a synthetic, non-placeholder identity such as `octo-personal` and `Jane Example <jane@example.com>` first, and a dedicated test in each area restores the placeholder to prove the refusal.
 
 ### Project skills in sessions (spec section 6.19, item 13.3, and section 11, item 17)
 

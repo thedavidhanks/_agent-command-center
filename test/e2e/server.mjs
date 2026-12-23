@@ -706,7 +706,7 @@ ctx.settings.set('accounts.identities', {
 // M23) stays off the page in every browser test except the one that tests it.
 ctx.settings.set('sessions.defaultProvider', {
   ...ctx.settings.get('sessions.defaultProvider'),
-  env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: 'e2e-test-project' },
+  env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: 'example-gcp-project' },
 });
 // Trusts the fake NAS host key once, so the browser tests need not check and
 // trust it themselves before a NAS action (milestone M23).
@@ -757,7 +757,7 @@ app.post('/__e2e/gh-volumes', async (req) => {
 });
 /** Sets the Vertex project ID to a placeholder or back, to test the placeholder warning banner (milestone M23). */
 app.post('/__e2e/vertex-project', async (req) => {
-  const projectId = req.body?.projectId ?? 'e2e-test-project';
+  const projectId = req.body?.projectId ?? 'example-gcp-project';
   ctx.settings.set('sessions.defaultProvider', {
     ...ctx.settings.get('sessions.defaultProvider'),
     env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: projectId },

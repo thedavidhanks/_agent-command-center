@@ -458,6 +458,12 @@ export class SessionManager {
       identity,
       ghToken,
     });
+    if (envResult.identityOmitted) {
+      this.note(
+        id,
+        `The ${project.account} account still has the placeholder commit name and email, so ACC started this session without a commit identity. A commit will refuse until Dave sets the real identity on the Settings page, under Accounts, or in the private defaults file.`,
+      );
+    }
 
     // A pin overrides the model rules (spec section 6.20, item 11).
     const chosen =

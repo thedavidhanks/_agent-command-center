@@ -24,7 +24,7 @@ test.afterEach(async ({ request }) => {
   await request.put('/api/settings/accounts/personal', { data: { login: 'octo-home', name: 'Test Person', email: 'home@example.invalid' } });
   await request.put('/api/settings/accounts/work', { data: { login: 'octo-office', name: 'Test Person', email: 'office@example.invalid' } });
   await request.put('/api/settings/accounts/owner-map', { data: {} });
-  await request.post('/__e2e/vertex-project', { data: { projectId: 'e2e-test-project' } });
+  await request.post('/__e2e/vertex-project', { data: { projectId: 'example-gcp-project' } });
 });
 
 test('Dave reviews and edits the account identities from the keyboard, and a bad value is refused', async ({ page, request }) => {
@@ -101,7 +101,13 @@ test('The placeholder warning shows on Settings and Home only while a value that
   await expect(homeWarning).toContainText('The Vertex project ID is still the placeholder your-gcp-project.');
   await bothSchemes(page, 'The Home page with the placeholder warning');
 
-  await request.post('/__e2e/vertex-project', { data: { projectId: 'e2e-test-project' } });
+  await request.post('/__e2e/vertex-project', { data: { projectId: 'example-gcp-project' } });
   await page.reload();
   await expect(page.getByTestId('placeholder-warning')).toHaveCount(0);
+});
+
+test('Filling a login volume refuses while the account still has the placeholder login (milestone M23, upgrade safety)', async ({ request }) => {
+  await request.put('/api/settings/accounts/personal', { data: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' } });
+  const preview = await (await request.post('/api/settings/github/volumes/personal/preview')).json();
+  expect(preview.preview.problems.join(' ')).toMatch(/needs the real personal GitHub login/);
 });
