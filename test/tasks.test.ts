@@ -489,7 +489,7 @@ describe('task API', () => {
     expect(none.json().issues).toEqual([]);
   });
 
-  it('reports 503 for issues before the runtime manager can run gh', async () => {
+  it("reports 503 for issues when the project's runtime can't run gh", async () => {
     const f = makeFixture();
     const g = makeGitFixture(f.root);
     g.initRepo(path.join(f.workspace, 'gh'), { 'CLAUDE.md': '# x' });
@@ -498,9 +498,16 @@ describe('task API', () => {
     const app = await buildApp(ctx);
     envs.push({ f, g, ctx, app, events: [], proj: null as unknown as Project, projDir: '' });
     await ctx.indexer.run('test');
-    const res = await app.inject({ method: 'GET', url: `/api/projects/${ctx.store.getByRelPath('gh')!.id}/issues` });
+    const id = ctx.store.getByRelPath('gh')!.id;
+    // M2 runs gh only as the project's own account (spec 6.10 and 6.13, item 1.3).
+    const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res.statusCode).toBe(503);
-    expect(res.json().error).toMatch(/runtime manager/);
+    expect(res.json().error).toMatch(/no GitHub account/);
+    // With an account, the runtime must start first. Docker is disabled in tests.
+    ctx.store.patch(id, { account: 'personal' });
+    const res2 = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
+    expect(res2.statusCode).toBe(503);
+    expect(res2.json().error).toMatch(/container is not ready/);
   });
 
   it('marks done and removes the worktree only with confirmation', async () => {
