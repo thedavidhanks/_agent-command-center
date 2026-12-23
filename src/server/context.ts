@@ -48,7 +48,8 @@ import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
 import { createHookService, type HookService } from './hook/index.js';
 import type { HookServiceOptions } from './hook/service.js';
-import { createReview, type ReviewOptions, type ReviewService } from './review/index.js';
+import { createReview, projectAgentsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
+import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
 
 export interface AppContext {
   config: Config;
@@ -88,6 +89,8 @@ export interface AppContext {
   hook: HookService;
   /** Warning signs, findings, the judge, and proposed changes (milestone M12). */
   review: ReviewService;
+  /** Usage records, agent suggestions, agent trials, and adopted agents (milestone M14). */
+  trials: TrialsModule;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -139,6 +142,8 @@ export interface ContextOptions {
   history?: Partial<Omit<HistoryServiceOptions, 'db' | 'bus' | 'projects' | 'sessions'>>;
   /** Replaces the review module's classifier, judge, or global file paths (milestone M12). Under Vitest the default classifier and judge refuse every call. */
   review?: ReviewOptions;
+  /** Replaces the advisor, the grader, the trial executor, or the scratch root (milestone M14). Under Vitest the defaults refuse every call. */
+  trials?: TrialsOptions;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -293,6 +298,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       const rt = await runtimeMonitor.forProject(projectId);
       if (rt) await auth.monitor.beforeFirstConversation(rt);
     },
+    // ACC project agents from milestone M12 reach every new session (spec 6.19, item 13.3).
+    projectAgents: (projectId) => projectAgentsForSession(db, projectId),
     log: opts.log,
     ...opts.sessions,
   });
@@ -331,6 +338,30 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     opts.review,
   );
 
+  const trials = createTrials(
+    {
+      config,
+      db,
+      bus,
+      settings,
+      clock,
+      git: opts.gitRunner ?? new ExecGitRunner(),
+      review,
+      catalog,
+      tasks,
+      runtime,
+      sessionRuntime,
+      sessionDocker,
+      translator,
+      dockerEnabled,
+      // Outcomes wait for the correction classifier only when it can run (spec section 6.20, item 12.4).
+      classifierOn: () => review.settings().enabled && (opts.review?.classifier !== undefined || (!underTest && Boolean(config.vertexProjectId))),
+      network: opts.runtime?.network ?? null,
+      log: opts.log,
+    },
+    opts.trials,
+  );
+
   return {
     config,
     db,
@@ -356,9 +387,11 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     projectSettings,
     hook,
     review,
+    trials,
     async close() {
       hook.stop();
       review.stop();
+      trials.stop();
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();
@@ -366,7 +399,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       disconnectAlerts();
       await sessions.shutdown();
       // Sign checks that the shutdown started finish before the database closes.
-      await Promise.race([review.settled(), new Promise((r) => setTimeout(r, 2000).unref?.())]);
+      await Promise.race([Promise.all([review.settled(), trials.settled()]), new Promise((r) => setTimeout(r, 2000).unref?.())]);
       db.close();
     },
   };

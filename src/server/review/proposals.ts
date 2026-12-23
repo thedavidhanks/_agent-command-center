@@ -234,7 +234,9 @@ export class ProposalApplier {
         current
           ? `ACC replaces the project ${kind} "${name}" in ${proj} with the version below.`
           : `ACC adds the project ${kind} "${name}" to ${proj}.`,
-        `ACC passes project ${kind}s to every ACC session in the project once the session manager supports them.`,
+        kind === 'agent'
+          ? 'ACC passes project agents to every new ACC session in the project.'
+          : 'ACC stores project skills, but it does not pass them to sessions yet.',
         "ACC changes only its own database. The project's repo stays unchanged.",
       ],
       before: show(current),
@@ -438,6 +440,17 @@ export class ProposalApplier {
           }
         : null,
     };
+  }
+
+  /**
+   * The plugin that a catalog key or plugin name names, and the workspace
+   * project that holds its source repo. Milestone M14 uses it to offer a task
+   * in the plugin's repo for an adopted agent (spec section 6.20, item 19).
+   */
+  pluginTarget(ref: string): { pluginKey: string; item: string | null; project: { id: number; name: string } | null } | null {
+    const plugin = this.findPlugin(ref);
+    if (!plugin) return null;
+    return { pluginKey: plugin.key, item: plugin.item, project: this.projectForSource(plugin.source) };
   }
 
   private findPlugin(ref: string): { key: string; item: string | null; source: Record<string, unknown> | null } | null {

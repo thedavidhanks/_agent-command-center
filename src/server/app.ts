@@ -44,6 +44,8 @@ import type { HistoryService } from './history/service.js';
 import { historyRoutes } from './history/routes.js';
 import { reviewRoutes } from './review/routes.js';
 import type { ReviewService } from './review/service.js';
+import { trialRoutes } from './trials/routes.js';
+import type { TrialsModule } from './trials/index.js';
 
 export interface AppDeps {
   config: Config;
@@ -71,6 +73,8 @@ export interface AppDeps {
   projectSettings?: ProjectSettingsService;
   /** Milestone M12. Optional, so older callers still build an app. */
   review?: ReviewService;
+  /** Milestone M14. Optional, so older callers still build an app. */
+  trials?: TrialsModule;
   logger?: boolean;
 }
 
@@ -103,6 +107,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.projectSettings) await app.register(projectSettingsRoutes, { projectSettings: deps.projectSettings });
   if (hook) await app.register(hookRoutes, { hook });
   if (deps.review) await app.register(reviewRoutes, { review: deps.review });
+  if (deps.trials) await app.register(trialRoutes, { usage: deps.trials.usage, trials: deps.trials.trials, adoption: deps.trials.adoption });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

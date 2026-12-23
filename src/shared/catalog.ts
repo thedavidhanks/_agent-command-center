@@ -60,6 +60,12 @@ export interface CatalogDetails {
   headerNames?: string[];
   /** Where an MCP server came from: "user" (~/.claude.json) or "plugin". */
   scope?: 'user' | 'plugin';
+  /**
+   * For an agent that ACC owns (key "acc/agent/<name>"): its definition, from
+   * an agent trial (spec section 6.20, item 19). Project creation writes it
+   * as `.claude/agents/<name>.md`.
+   */
+  accAgent?: { description: string; prompt: string; tools: string[] | null; model: string | null; suggestionId: number | null; trialId: number | null };
 }
 
 export interface CatalogFilter {
