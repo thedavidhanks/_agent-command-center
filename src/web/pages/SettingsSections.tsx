@@ -1,7 +1,8 @@
 // Phase 3 sections of the settings page (spec section 6.16, item 7): the NAS
 // details, key, and connection test (section 6.11, item 5), the Asana tokens
 // per account (section 6.10, items 8 to 10), and the GitHub login checks that
-// the sign-in monitor reports (section 6.10).
+// the sign-in monitor reports (section 6.10). Milestone M18 added the split
+// login volumes to the GitHub section (section 6.10, item 1a).
 import { useCallback, useEffect, useId, useState } from 'react';
 import { ASANA_ACCOUNTS, type AsanaAccount, type AsanaAccountStatus, type AsanaWorkspace } from '../../shared/asana';
 import type { NasKeyStatus, NasSettings, NasTestResult } from '../../shared/creation';
@@ -9,6 +10,7 @@ import { api, subscribeEvents, type SigninCheckOutcome } from '../api';
 import { CopyButton } from '../components/CopyButton';
 import { localTime } from '../lib/format';
 import { asanaApi, nasApi } from '../phase3-api';
+import { GitHubVolumes } from './AccountSettings';
 
 type Msg = { text: string; error: boolean } | null;
 
@@ -434,10 +436,7 @@ export function GitHubSection() {
           ))}
         </ul>
       )}
-      <p className="hint placeholder-note">
-        ACC can't yet show whether the personal and work login volumes hold their accounts, or fill them from the shared login. A later milestone adds
-        that status.
-      </p>
+      <GitHubVolumes />
     </section>
   );
 }

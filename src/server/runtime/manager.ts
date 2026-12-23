@@ -459,6 +459,16 @@ export class RuntimeManager {
     return stopped;
   }
 
+  /** The acc-runner image tag. The GitHub login volume check runs its throwaway containers from it (milestone M18). */
+  get runnerImage(): string {
+    return this.opts.baseImage;
+  }
+
+  /** Labels for every container ACC creates, such as acc.test=true in tests (milestone M18). */
+  get extraLabels(): Record<string, string> {
+    return { ...(this.opts.extraLabels ?? {}) };
+  }
+
   /** Builds the acc-runner base image (spec section 6.4, item 3). */
   async buildRunner(): Promise<void> {
     const dockerfile = path.join(this.opts.runnerContextDir, 'Dockerfile');

@@ -11,8 +11,14 @@ export interface CommandResult {
 }
 
 export interface CommandOptions {
-  /** Text written to the command's stdin. Stdin closes after it. */
+  /** Text written to the command's stdin. Stdin closes after it unless `holdStdin` is set. */
   input?: string | Buffer;
+  /**
+   * Keeps stdin open after `input` until the command exits. The docker client
+   * drops output about half a second after its stdin closes, so a command that
+   * reads one line and then works for longer needs this (milestone M18).
+   */
+  holdStdin?: boolean;
   /** The command is killed after this many milliseconds. */
   timeoutMs?: number;
   /** Extra environment variables. They extend the server's own environment. */
@@ -68,11 +74,12 @@ export class ExecFileRunner implements CommandRunner {
       // client returns from `docker exec` about half a second after its
       // stdin closes, even without -i, and drops the rest of the output
       // (seen with client 29.10.2 and Docker Desktop 29.8.1 on 2026-12-23).
-      if (opts.input !== undefined) child.stdin?.end(opts.input);
+      if (opts.input !== undefined && !opts.holdStdin) child.stdin?.end(opts.input);
       else {
         child.stdin?.on('error', () => {
           // The command exited first.
         });
+        if (opts.input !== undefined) child.stdin?.write(opts.input);
         child.once('exit', () => child.stdin?.destroy());
       }
     });

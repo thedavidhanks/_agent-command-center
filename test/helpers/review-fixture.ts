@@ -8,6 +8,7 @@ import { FakeClock } from '../../src/server/alerts/clock.js';
 import { createContext, type AppContext } from '../../src/server/context.js';
 import type { ClassifyInput, ClassifyOutput, CorrectionClassifier } from '../../src/server/review/classifier.js';
 import type { ConversationJudge, JudgeFinding, JudgeInput, JudgeOutput } from '../../src/server/review/judge.js';
+import type { RuntimeGlobalFilesReader } from '../../src/server/review/runtime-globals.js';
 import { StaticRuntimeProvider, type RuntimeHandle } from '../../src/server/sessions/runtime-port.js';
 import type { ServerEvent } from '../../src/shared/events.js';
 import { FakeDescriber } from './fake-describer.js';
@@ -51,7 +52,7 @@ export interface ReviewFixture {
   close(): Promise<void>;
 }
 
-export async function reviewFixture(): Promise<ReviewFixture> {
+export async function reviewFixture(extra: { runtimeGlobalFiles?: RuntimeGlobalFilesReader } = {}): Promise<ReviewFixture> {
   const f = makeFixture();
   buildStandardWorkspace(f);
   const globalDir = path.join(f.root, 'host-claude');
@@ -83,6 +84,7 @@ export async function reviewFixture(): Promise<ReviewFixture> {
         classifier: out.classifier,
         judge: out.judge,
         globalFiles: { claudeMd: path.join(globalDir, 'CLAUDE.md'), styleExamples: path.join(globalDir, 'style-examples.md'), hostHome: 'C:\\Users\\dave_' },
+        ...(extra.runtimeGlobalFiles ? { runtimeGlobalFiles: extra.runtimeGlobalFiles } : {}),
       },
     });
     out.app = await buildApp(out.ctx);

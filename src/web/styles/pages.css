@@ -1313,3 +1313,41 @@
     justify-content: flex-end;
   }
 }
+
+/* ---- Settings additions (milestone M18) ----------------------------------- */
+/* The split GitHub login volumes. Each volume is a row like an Asana account. */
+.gh-volumes {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.gh-volume {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.gh-volume h3 {
+  overflow-wrap: anywhere;
+}
+.gh-fill-preview {
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.gh-fill-preview h4 {
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+.gh-fill-preview .preview-actions {
+  max-width: 75ch;
+}
+.gh-fill-preview .btn-start {
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 32px;
+}

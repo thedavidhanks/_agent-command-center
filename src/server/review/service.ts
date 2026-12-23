@@ -41,6 +41,15 @@ import { conversationFacts, detectSigns, isMeasured, type ConversationFacts } fr
 import { alwaysAllowCandidates, changeEffect, interactionsReport } from './stats.js';
 import { OPEN_STATUSES, ReviewStore, type NewFinding } from './store.js';
 import { buildTranscript } from './transcript.js';
+import type { RuntimeGlobalFilesReader } from './runtime-globals.js';
+
+/** The global files that the judge saw, and which copy they came from (spec section 6.19, item 9.2). */
+export interface JudgeGlobalFiles {
+  claudeMd: string | null;
+  styleExamples: string | null;
+  /** A full sentence that names the copy. */
+  source: string;
+}
 
 export interface ReviewServiceOptions {
   db: Db;
@@ -52,6 +61,8 @@ export interface ReviewServiceOptions {
   catalog?: CatalogService | null;
   tasks?: TaskOfferPort | null;
   globalFiles: GlobalFiles;
+  /** Reads the runtime's own copies of the global files when the conversation's runtime runs (milestone M18). */
+  runtimeGlobalFiles?: RuntimeGlobalFilesReader;
   /** Returns the header counts, so ACC can publish alerts.counts after a change. */
   alertCounts?: () => unknown;
   /** How often the judge scheduler ticks. */
@@ -314,7 +325,42 @@ export class ReviewService {
   }
 
   /** Runs the judge on one conversation now. It still counts toward the daily limit. */
-  async runJudge(conversationId: number): Promise<{ runId: number; status: 'done' | 'failed'; findings: Finding[]; error: string | null }> {
+  /**
+   * The global files for the judge (spec section 6.19, item 9.2). When the
+   * conversation's runtime still runs, ACC reads that runtime's copies over
+   * docker exec. Otherwise it reads the host copies that its own container
+   * mounts, and the source sentence says so.
+   */
+  async globalFilesFor(conversationId: number, projectId: number): Promise<JudgeGlobalFiles> {
+    const row = this.o.db.prepare('SELECT runtime_container FROM conversations WHERE id = ?').get(conversationId) as
+      | { runtime_container: string | null }
+      | undefined;
+    const container = row?.runtime_container ?? null;
+    const host = { claudeMd: readClip(this.o.globalFiles.claudeMd), styleExamples: readClip(this.o.globalFiles.styleExamples) };
+    if (container && this.o.runtimeGlobalFiles) {
+      try {
+        const r = await withTimeout(this.o.runtimeGlobalFiles(projectId, container), 20_000);
+        if (r) {
+          return {
+            claudeMd: r.claudeMd,
+            styleExamples: r.styleExamples,
+            source: `These are the copies in ${r.container}, the runtime where the conversation ran. ACC read them over docker exec.`,
+          };
+        }
+      } catch (err) {
+        this.log('review: the runtime global files could not be read', { conversationId, container, error: err instanceof Error ? err.message : String(err) });
+      }
+      return {
+        ...host,
+        source: `The conversation ran in ${container}, but ACC could not read that runtime's copies, because it is not running. These are the host copies that ACC's own container mounts.`,
+      };
+    }
+    return { ...host, source: "These are the host copies that ACC's own container mounts. ACC knows no runtime for this conversation." };
+  }
+
+  async runJudge(
+    conversationId: number,
+  ): Promise<{ runId: number; status: 'done' | 'failed'; findings: Finding[]; error: string | null; globalFilesSource?: string }> {
     const c = conversationFacts(this.o.db, conversationId);
     if (!c) throw new NotFoundError('Conversation not found.');
     if (this.runsToday() >= this.settings().judgeDailyLimit) throw new ConflictError('The judge reached its daily limit.');
@@ -327,8 +373,11 @@ export class ReviewService {
         .run(c.id, c.projectId, startedAt).lastInsertRowid,
     );
     const started = Date.now();
+    let globalFilesSource: string | undefined;
     try {
-      const input = this.judgeInput(c);
+      const globals = await this.globalFilesFor(c.id, c.projectId);
+      globalFilesSource = globals.source;
+      const input = this.judgeInput(c, globals);
       const out = await this.o.judge.judge(input);
       const finishedAt = this.now();
       const cost = estimateCost(out.model, out);
@@ -379,7 +428,7 @@ export class ReviewService {
       this.publishCount();
       // A flag added while the judge ran needs another run.
       this.scheduleJudge(c.id);
-      return { runId, status: 'done', findings: created, error: null };
+      return { runId, status: 'done', findings: created, error: null, globalFilesSource };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const finishedAt = this.now();
@@ -387,12 +436,12 @@ export class ReviewService {
       this.store.updateReview(c.id, { judge_status: 'failed', judge_error: message, judge_due_at: null }, finishedAt);
       this.o.bus.publish('judge.finished', { conversationId: c.id, runId, status: 'failed', findings: 0 });
       this.log('review: the judge failed', { conversationId: c.id, error: message });
-      return { runId, status: 'failed', findings: [], error: message };
+      return { runId, status: 'failed', findings: [], error: message, globalFilesSource };
     }
   }
 
   /** Builds the judge's inputs (spec section 6.19, item 9). */
-  judgeInput(c: ConversationFacts): JudgeInput {
+  judgeInput(c: ConversationFacts, globals?: JudgeGlobalFiles): JudgeInput {
     const db = this.o.db;
     const project = db.prepare('SELECT id, name, rel_path, container_path FROM projects WHERE id = ?').get(c.projectId) as {
       id: number;
@@ -426,8 +475,9 @@ export class ReviewService {
       project: { id: project.id, name: project.name, relPath: project.rel_path },
       transcript: transcript.text,
       messageIds: transcript.messageIds,
-      globalClaudeMd: readClip(this.o.globalFiles.claudeMd),
-      globalStyleExamples: readClip(this.o.globalFiles.styleExamples),
+      globalClaudeMd: globals ? globals.claudeMd : readClip(this.o.globalFiles.claudeMd),
+      globalStyleExamples: globals ? globals.styleExamples : readClip(this.o.globalFiles.styleExamples),
+      globalFilesSource: globals?.source ?? "These are the host copies that ACC's own container mounts.",
       projectClaudeMd: readClip(path.join(folder, 'CLAUDE.md')) ?? readClip(path.join(folder, '.claude', 'CLAUDE.md')),
       projectSettings: readClip(path.join(folder, '.claude', 'settings.json')),
       projectRules: (db.prepare('SELECT text FROM project_rules WHERE project_id = ? AND enabled = 1 ORDER BY id').all(c.projectId) as { text: string }[]).map((r) => r.text),
@@ -839,6 +889,23 @@ export class ReviewService {
       interactions: this.interactions({ weeks: 12 }),
     };
   }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+    t.unref?.();
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
 }
 
 function readClip(file: string, max = 30_000): string | null {
