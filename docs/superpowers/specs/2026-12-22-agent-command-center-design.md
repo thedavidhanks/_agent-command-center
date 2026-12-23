@@ -1,0 +1,1395 @@
+# Agent Command Center: Design
+
+- **Date:** 2026-12-22
+- **Status:** Draft for Dave's approval
+- **Owner:** Dave Hanks
+- **Phase:** 0 (this document)
+
+## 1. Intent
+
+Dave runs Claude Code agents across about 60 folders in `~/workspace`. Some
+folders are git repos with their own dev containers. Others are topic folders
+in `~/workspace/claude-convos`, where a conversation is about a subject and no
+code or git repo exists. Today Dave drives all of these from VS Code, one
+window at a time.
+
+Agent Command Center is a local web app that becomes Dave's single place to
+operate agents. Dave wants to stop depending on VS Code for agent work. The
+app must let him do these things from a browser:
+
+1. Find any project by searching its name, its description, or related words.
+2. See agents grouped by project and then by task.
+3. Chat with the lead agent of a task.
+4. See and answer an agent's question or permission prompt as soon as it is
+   asked.
+5. Learn immediately when a session needs him to sign in.
+6. Create a new project from skills, agents, MCP servers, and permissions he
+   has already reviewed.
+7. See which skills, agents, and MCP servers each project has installed.
+8. Review the files and changes on the branch that a task is working on.
+
+Each project's agents must stay isolated from other projects. Work projects
+and personal projects must not share files, tools, or GitHub accounts.
+
+## 2. Users and environment
+
+1. Dave is the only user.
+2. The host is Windows 11 with Docker Desktop. The host has Node 22, git,
+   gcloud, and Claude Code. The host does not have the GitHub CLI or the
+   devcontainer CLI.
+3. The app runs locally and listens only on `127.0.0.1`.
+4. Claude runs on Google Vertex AI. The project is `rice-tti-pocs`, the region
+   is `global`, and the default model is `claude-opus-5-5`. The Google account
+   is `dh55@rice.edu`. Dave wrote `rice-tti-poc` in one message. His gcloud
+   config and his Windows environment variable both say `rice-tti-pocs`, so
+   this design uses `rice-tti-pocs`.
+5. Dave has two GitHub accounts.
+   - The personal account is `thedavidhanks`, with commit email
+     `dphanks@gmail.com`.
+   - The work account is `rice-dh55`, with commit email `dh55@rice.edu`.
+   - The commit name is `David Hanks` for both accounts.
+6. Dave has a Synology NAS on his local network. New projects back up their
+   git history to the NAS by default.
+
+## 3. Goals, non-goals, and anti-goals
+
+### Goals
+
+1. Every Claude-enabled folder under `~/workspace` appears in the app as a
+   project.
+2. Every agent runs inside its own project's container. That container has
+   the project's tools, settings, skills, logins, and files, and nothing else.
+3. Dave talks to one lead agent per conversation. The lead may hand work to
+   helper agents. The app shows how many helpers are working, the token
+   counts, the cost, and the run time.
+4. A question or permission prompt from any agent reaches the browser within a
+   second or two. Dave can answer it there.
+5. A failed sign-in for Vertex, GitHub, or gcloud raises a visible alert.
+6. Creating a project produces a git repo with a remote, a Claude setup built
+   from the reviewed catalog, and a dev container when the project needs one.
+7. A logged-in session survives a container rebuild. This applies to GitHub,
+   Claude, and gcloud.
+8. ACC catches agents that go wrong and helps Dave make them better over
+   time. Dave asked for this on 2026-12-22. He has not yet noticed agents
+   going wrong, so detection must not depend on his noticing (section 6.19).
+9. ACC optimizes in this order, which Dave set on 2026-12-22. A higher
+   priority wins when two conflict.
+   1. Dave spends less time interacting with a task before it is done.
+   2. Agents pick a model that reaches the task's goal at a lower cost.
+   3. A task takes as little time as possible.
+
+### Scope of "agents"
+
+The app fully manages the agents that it starts. Dave can chat with them,
+answer them, and see their helpers and usage.
+
+Sessions that Dave starts in VS Code or a terminal are *outside sessions*.
+The app gives them less control:
+
+1. An outside session appears in the "needs you" list while it waits on a
+   question or a permission prompt. Dave can answer it in the browser
+   (section 6.7, "Outside sessions").
+2. An outside session appears on its project's page as conversation history.
+   Dave can continue it in the app (section 6.15).
+3. Dave can't send a new message to an outside session from the app. He sends
+   new messages from the window where the session runs.
+
+"Every Claude-enabled folder" means every such folder is a project in which
+the app can start agents.
+
+### Non-goals for now
+
+1. Sending new messages to an outside session, or showing its live progress.
+2. Phone push alerts. Phase 7 covers them, and they start as a GitHub issue.
+3. Running a local LLM. The design stores a model provider for each project so
+   a local model can be added later. Vertex is the only provider built now.
+4. Access from other computers or from the internet.
+5. More than one user.
+6. Group chats in which Dave addresses several agents at once.
+7. Search by meaning with a local embedding model. Section 6.3 explains why
+   keyword search comes first.
+8. Desktop notifications and alert sounds. Dave decided on 2026-12-22 that
+   alerts belong only in the page.
+
+### Anti-goals
+
+The app fails, even if it technically works, in any of these cases:
+
+1. An agent in one project can read another project's files or use another
+   project's GitHub account.
+2. The app edits another project's files without Dave pressing a button that
+   says what will change.
+3. The app pushes to GitHub or merges anything that Dave did not ask for.
+4. An agent waits on a question and Dave never finds out.
+5. Dave has to open VS Code to answer an agent.
+6. A fault in the app or in its hook stops, changes, or answers a prompt in an
+   outside session without Dave's answer.
+
+## 4. Approaches considered
+
+### 4.1 Where agents run
+
+| Option | Description | Decision |
+|---|---|---|
+| A. One shared container | The app runs every agent in its own container. Each agent works in its project folder and loads that folder's settings. | Rejected. Every agent could read all of `~/workspace`, and agents would lack project-specific tools. |
+| **B. One container per project** | Each project's agents run inside that project's own dev container. A project without one gets an ACC container, whose definition ACC keeps in its own folder (section 6.4). | **Chosen by Dave.** On 2026-12-22 Dave chose to keep container definitions out of other repos and to favor a repo's own dev container when it gives agents everything they need. |
+
+### 4.2 How the app talks to agents in other containers
+
+| Option | Description | Decision |
+|---|---|---|
+| **1. Run Claude through Docker** | The app uses the Agent SDK. The SDK's `spawnClaudeCodeProcess` option replaces the local process with `docker exec -i` into the project's container. The SDK talks to that process over stdin and stdout. | **Chosen.** Projects need no edits. The cost is that restarting the app interrupts any reply in progress. The conversation can be resumed afterward. |
+| 2. A service in every container | Each project's container runs a small service, and the app connects to it over the network. | Rejected. Every project's dev container would need an edit, and Dave wants other repos left alone. |
+
+The SDK documents `spawnClaudeCodeProcess` for this purpose: "Use this to run
+Claude Code in VMs, containers, or remote environments." The option was
+confirmed in `@anthropic-ai/claude-agent-sdk` 0.3.356.
+
+### 4.3 How search finds a project from related words
+
+| Option | Description | Decision |
+|---|---|---|
+| **S1. Keywords written by Claude** | When the app first indexes a project, Claude writes a one-paragraph description and about 20 related words. Search matches against the name, the description, and those words with SQLite full-text search. | **Chosen.** Search is instant, and indexing costs one small Claude call per project. |
+| S2. Search by meaning | A local embedding model compares the query's meaning with each description. | Deferred. Add it only if S1 misses projects. |
+| S3. Ask Claude on every search | Claude picks matching projects from the full list at query time. | Rejected. Every search would take seconds and cost money. |
+
+Example: the query "booking assistant" must find the
+`claude-convos/travel-assistant` project. S1 succeeds when Claude's keywords
+for that project include words such as "booking," "trip," and "itinerary."
+
+### 4.4 How the app answers prompts in outside sessions
+
+| Option | Description | Decision |
+|---|---|---|
+| **H1. A permission hook** | A `PermissionRequest` hook in Claude's user settings sends each waiting prompt to the app and waits for Dave's answer. The hook returns the answer to Claude Code. | **Chosen.** The control center in `~/workspace/rice-session-tools` uses this pattern every day. Andrew gave 74 answers through it in one week. |
+| H2. No live control | Outside sessions appear only as history. | Rejected. Dave would still need VS Code to answer those sessions during the move to the app. |
+| H3. Drive the VS Code window | The app types into VS Code or its terminal. | Rejected. That approach is fragile and could type into the wrong window. |
+
+## 5. Concepts
+
+1. **Project.** A folder that agents work in. A project has a name, a
+   description, keywords, a kind, a runtime, a model provider, and an
+   optional git remote. There are three kinds.
+   - A *repo project* is a discovered folder with a `.claude/` folder or a
+     `CLAUDE.md` file.
+   - A *topic project* is a discovered folder with no Claude files but with
+     Claude conversations recorded for its path. Most `claude-convos`
+     subfolders are topic projects.
+   - A *created project* is a project that the app created inside its own
+     `projects/` folder.
+2. **Runtime.** The container that a project's agents run in. A runtime is
+   either the project's own dev container or an ACC container built from a
+   definition in ACC's `containers/` folder.
+3. **Task.** A goal inside a project. A task holds one or more conversations.
+   In a git project, a task has its own branch and its own worktree
+   (section 6.13). A task can link to a GitHub issue. It has a status of
+   active, waiting on Dave, or done.
+4. **Conversation.** One Claude Code session with one lead agent. The app
+   stores the SDK session ID, the runtime, and the conversation's state. The
+   states are running, waiting for an answer, idle, needs sign-in, and error.
+5. **Helper agent.** A subagent that the lead starts. Dave does not talk to
+   helpers. The app shows their count, their names, and their token use.
+6. **Prompt.** A pending question or permission request from an agent. A
+   prompt stays open until Dave answers it.
+7. **Catalog item.** A plugin, skill, agent, or MCP server that the app found.
+   Each item has a review state of unreviewed, approved, or rejected.
+8. **Permission bundle.** A named set of Claude Code allow and deny rules,
+   such as "read-only" or "can push to GitHub."
+9. **Provider.** The model backend for a project. The default provider is
+   Vertex with the settings in section 2. A later provider can point Claude
+   Code at an Anthropic-compatible server through `ANTHROPIC_BASE_URL`.
+10. **Alert.** A notice that needs Dave. The alert types are an agent prompt,
+    a needed sign-in, a sign-in reminder, a failed runtime, and a finished
+    task. Section 6.9 sets their order.
+11. **Outside session.** A Claude Code session that Dave started in VS Code or
+    a terminal. The app sees it only while it waits on a prompt, and through
+    its conversation records.
+12. **Postponed alert.** An alert that Dave set aside with the **Later**
+    button. Section 6.9 describes how it behaves.
+
+## 6. Architecture
+
+### 6.1 Parts
+
+```
+ Browser (React)
+     |  HTTP + WebSocket on 127.0.0.1
+     v
+ App server (Node, TypeScript)  ---- SQLite (named volume acc-data)
+     |-- Project indexer   reads /workspace and host conversation records
+     |-- Search            SQLite FTS5 over name, description, keywords
+     |-- Runtime manager   Docker socket: find, start, and stop containers
+     |-- Session manager   Agent SDK query() per conversation
+     |-- Prompt broker     canUseTool or outside hook -> browser -> answer
+     |-- Auth monitor      SDK errors + periodic login checks per runtime
+     |-- Git service       branches, diffs, file contents
+     |-- Project creator   folder, git, remote, Claude setup, dev container
+     |-- Catalog           plugins, skills, agents, MCP servers, bundles
+     v
+ Docker Desktop
+     |-- project dev containers (built earlier by VS Code or by the app)
+     |-- acc-<slug> containers (built from ACC's own definitions, one per
+         project without a dev container)
+```
+
+### 6.2 Project discovery
+
+1. The app container mounts the host's `~/workspace` at `/workspace`.
+2. The indexer walks `/workspace` to a depth of three folders. It skips
+   `node_modules`, `.git`, `.venv`, and folders whose names start with
+   `_DEL_`.
+3. A folder becomes a repo project when it contains `.claude/` or
+   `CLAUDE.md`. A nested folder that qualifies becomes its own project. For
+   example, `claude-convos/meal-planner` is a separate project from
+   `claude-convos`.
+4. A folder becomes a topic project when the host's
+   `~/.claude/projects` holds conversation records for its path. Claude names
+   those record folders by replacing path separators and the drive colon with
+   dashes. For example, `c--Users-dave--workspace-claude-convos-travel-assistant`
+   belongs to `claude-convos/travel-assistant`. The drive letter appears in
+   both cases, so matching must ignore case.
+5. A folder has its own dev container when it contains
+   `.devcontainer/devcontainer.json`. The indexer records that fact.
+6. The indexer runs at startup, on demand from the UI, and every 10 minutes.
+
+### 6.3 Search indexing
+
+1. For each new or changed project, the indexer collects the folder name,
+   `CLAUDE.md`, the README, the package manifest, and the first prompts of
+   the most recent conversations. It truncates the collected text to about
+   20,000 characters.
+2. The indexer sends that text to Claude Haiku through
+   `@anthropic-ai/vertex-sdk` (section 6.20).
+   Claude returns a description of one paragraph and a list of about 20
+   related words as structured output.
+3. The indexer stores both in SQLite with an FTS5 index over the name, the
+   description, and the keywords.
+4. A project is changed when the modified time of any collected file is newer
+   than the last index time.
+5. Dave can edit a project's description and keywords in the UI. An edit
+   locks those fields against automatic reindexing.
+
+### 6.4 Runtimes
+
+**A project with its own dev container.**
+
+1. The runtime manager looks for an existing container with the Docker label
+   `devcontainer.local_folder` equal to the project's Windows path. VS Code
+   adds that label to every dev container it builds.
+2. If the container exists and is stopped, the manager runs `docker start`.
+3. If no container exists, the manager builds one with the devcontainer CLI.
+   Section 6.5 describes the path problem this creates.
+4. The manager reads the container's `devcontainer.metadata` label to learn
+   the remote user and the workspace folder inside the container.
+5. If the remote user can't run `git` in the workspace folder because of
+   ownership, the manager adds a `safe.directory` entry for that folder.
+
+**A project without a dev container: an ACC container.**
+
+Dave decided on 2026-12-22 that a project without a dev container gets a
+container definition that ACC keeps in its own folder. The project's repo
+stays unchanged. Some projects need tools and logins that exist only on the
+Windows host today. For example, `claude-convos/travel-assistant` uses the
+Playwright MCP server, which needs a browser.
+
+1. ACC stores each definition in `_agent-command-center/containers/<slug>/`.
+   A definition is a Dockerfile and a list of mounts and environment
+   variables.
+2. ACC builds the image with `docker build` and starts the container with
+   `docker run`. ACC does not use the devcontainer CLI for its own
+   definitions. ACC writes every mount with a host path itself, so section
+   6.5's path risk does not apply to these containers.
+3. Every definition starts from one base image, `acc-runner`. The image is
+   Debian 12 with Node 22, git, the GitHub CLI, and the gcloud CLI. Its user
+   is `vscode` with UID 1000.
+4. Dave can pick a template and add-ons on the project page. The templates
+   are Node, Python, and Salesforce. The add-ons are a browser for Playwright
+   and extra login volumes. A project with no template uses the base image
+   unchanged.
+5. The Salesforce template installs the `sf` CLI and mounts a shared
+   `sf-config` volume at `/home/vscode/.sf`. A Salesforce login therefore
+   survives a rebuild, as the gcloud and GitHub logins do.
+6. Each such project gets a container named `acc-<slug>`. The container
+   mounts only that project's folder at `/workspaces/<slug>`.
+7. The container mounts the shared login volumes `gcloud-config`, `gh-config`,
+   and `claude-code-config` at the same paths as Dave's other dev containers.
+   Its environment carries the Vertex settings from section 2.
+8. The definitions live in ACC's own repo, so writing them changes no other
+   project's files.
+
+**A project with both kinds of container.**
+
+A project can gain its own dev container after ACC has made one for it. For
+example, a branch and pull request already add a dev container to
+`employee-portal`.
+
+1. When the indexer finds a new `.devcontainer/devcontainer.json` in a project
+   that has an ACC container, the project page asks Dave which container to
+   use.
+2. ACC recommends the repo's dev container when it passes the capability
+   check below. Dave decided on 2026-12-22 that the repo's container should
+   win when it gives agents everything they need.
+3. The capability check has these items. They are the app's proposal:
+   1. The container runs Linux on x64, so the app's Claude binary can run in
+      it.
+   2. The container mounts `claude-code-config` at the remote user's
+      `~/.claude`. The agent then has Dave's plugins, skills, agents, and
+      Claude settings. The remote user's home must be `/home/vscode`, because
+      the shared volume stores plugin paths under that folder.
+   3. The container mounts `gcloud-config`, so Vertex sign-in works.
+   4. The container has the GitHub CLI and mounts `gh-config` when the
+      project uses a GitHub account. Section 6.10 needs both to fetch the
+      account's token.
+   5. The container has every tool and login volume that the ACC container
+      had, such as the `sf` CLI and `sf-config`.
+4. When the repo's container fails an item, the page names each failed item.
+   ACC then recommends keeping the ACC container until the repo's container
+   is fixed.
+5. Dave's choice is stored on the project. The project settings page can
+   change it later.
+
+**Nested projects.** A project folder can contain other projects. For
+example, `claude-convos` contains `claude-convos/meal-planner`. When the app
+starts an ACC container for the outer project, it mounts an empty volume
+over each nested project folder. The outer project's agents therefore can't
+read the inner projects. The app can't change a container that VS Code built.
+When such a container exposes a nested project, the project page shows a
+warning that names the exposed folders.
+
+**Idle containers.** The manager stops a container 30 minutes after its last
+conversation goes idle. It never stops a container that VS Code is attached
+to. A running container that the app did not start counts as attached.
+
+### 6.5 Path translation and Docker access
+
+1. The app container reaches Docker through the
+   `docker-outside-of-docker` dev container feature, which shares the host's
+   Docker socket. Access to that socket is equal to full control of the host.
+   The app listens only on `127.0.0.1` for this reason.
+2. Docker Desktop resolves bind-mount sources on the host, not inside the
+   app container. Every path the app gives to Docker must therefore be a
+   host path. The app translates paths with the environment variable
+   `HOST_WORKSPACE_DIR`, which holds the Windows path of `~/workspace`.
+3. Building a missing dev container with the devcontainer CLI from inside the
+   app container is the riskiest part of this design. The CLI resolves
+   `${localWorkspaceFolder}` and `${localEnv:USERPROFILE}` from its own
+   environment, and those values would be container paths. The builder must
+   start Phase 2 with a spike that tries these fixes in order:
+   1. Pass `--override-config` with a `workspaceMount` that uses the host path,
+      and set `USERPROFILE` and `APPDATA` in the CLI's environment to the
+      Windows values.
+   2. If the first fix fails, run a small helper on the Windows host that
+      runs `devcontainer up` on request.
+   3. If both fail, the app tells Dave to open the project once in VS Code,
+      which builds the container, and the app uses it from then on.
+
+   This risk applies only to a repo's own dev container that VS Code has not
+   built yet. Most of Dave's repos with a dev container already have one
+   built by VS Code, and those repos only need `docker start`. ACC containers
+   (section 6.4) avoid the devcontainer CLI entirely.
+
+### 6.6 Conversations
+
+1. Each conversation is one Agent SDK `query()` call in streaming-input mode.
+   The prompt is an async queue, so Dave can send more messages while the
+   session runs.
+2. `spawnClaudeCodeProcess` runs the Claude binary inside the project's
+   container with `docker exec -i -u <remoteUser> -w <folder>`. The function
+   keeps the SDK's arguments and passes each provider environment variable
+   with `-e`.
+3. The SDK ships a native Claude binary in its
+   `@anthropic-ai/claude-agent-sdk-linux-x64` package. The app copies that
+   binary into each container at `/tmp/acc/claude-<version>` with
+   `docker cp`. This guarantees that the binary matches the SDK version. The
+   app uses the `musl` build when the container runs Alpine. Projects
+   therefore don't need Claude Code installed.
+4. The options are `settingSources: ["user", "project", "local"]`, so the
+   session loads the project's own settings, skills, agents, and MCP servers.
+5. The model is the project's provider model. The default is
+   `claude-opus-5-5`.
+6. A resumed conversation passes `resume: <sessionId>`.
+7. The app stores every SDK message in SQLite, so the browser can replay a
+   conversation without reading the container.
+8. Helper agents appear in the message stream as subagent tool calls and as
+   messages with a parent tool use ID. The app counts active helpers from
+   these messages. It reads token use, cost, turns, and duration from each
+   result message.
+9. If the app restarts during a reply, the conversation's state becomes
+   "interrupted." Dave can resume it with one click.
+
+### 6.7 Prompts
+
+1. The SDK calls `canUseTool` whenever an agent needs permission or asks a
+   question through the `AskUserQuestion` tool.
+2. The prompt broker stores the prompt, marks the conversation as waiting,
+   raises an alert, and pushes the prompt to the browser.
+3. For a permission prompt, Dave can allow once, allow always, or deny with a
+   reason. "Allow always" returns `updatedPermissions`, which writes the rule
+   into the project's local settings.
+4. For an `AskUserQuestion` prompt, the browser shows the questions and
+   options. The broker returns `allow` with an `updatedInput` that carries
+   Dave's answers. The control center returns the tool's original input with
+   an added `answers` field (`rice-session-tools/adapters/claude_code/hook.py`).
+   The builder must confirm that format against the SDK's user-input guide.
+5. A prompt never times out.
+
+#### Outside sessions
+
+6. The app provides a small hook program for the `PermissionRequest` event.
+   Claude Code runs the hook when an outside session opens a question dialog
+   or a permission prompt. The dialog stays open in VS Code while the hook
+   runs.
+7. The hook sends the app the session ID, the folder, the transcript path,
+   and the tool call. It then waits for Dave's answer.
+8. The app maps the folder to a project. A folder inside a dev container maps
+   through that container's `devcontainer.local_folder` label. A folder on
+   the Windows host maps through `HOST_WORKSPACE_DIR`.
+9. The prompt appears in the "needs you" list. The list labels it "started in
+   VS Code" and shows the whole question.
+10. When Dave answers in the browser, the hook returns the answer to Claude
+    Code, and Claude Code closes the dialog.
+11. The hook ends without an answer in these cases, and the dialog then stays
+    open in VS Code:
+    1. The app is not running or doesn't respond.
+    2. Dave answered or closed the dialog in VS Code. The hook detects this
+       from the transcript, as the control center's hook does.
+    3. The hook reaches its time limit. The app then marks the alert "answer
+       in VS Code."
+12. A fault in the hook always ends it with exit code 0 and no output. A fault
+    never stops or changes a dialog.
+13. The app sets `ACC_MANAGED=1` in every session that it starts. The hook
+    exits at once when it sees that variable, because `canUseTool` already
+    handles those sessions.
+14. The hook needs two installs. Each install is a change to a file that the
+    app did not create, so the settings page shows a preview and waits for
+    Dave to confirm:
+    1. The first install covers dev containers. It writes the hook and its
+       settings entry into the shared `claude-code-config` volume, so every
+       container that mounts the volume gets the hook.
+    2. The second install covers sessions on the Windows host. It writes into
+       `C:\Users\dave_\.claude\settings.json`. The app can't write that file
+       from its container, so the page shows Dave the exact change to make
+       and then checks that it worked.
+15. A hook inside a dev container reaches the app at
+    `host.docker.internal:4317`. A hook on the host reaches it at
+    `127.0.0.1:4317`. Every request from the hook carries a shared secret.
+    The app generates the secret and stores it next to the hook.
+
+### 6.8 Sign-in alerts
+
+1. An assistant message whose `error` is `authentication_failed`,
+   `cloud_credential_error`, or `oauth_org_not_allowed` marks the
+   conversation as "needs sign-in" and raises an alert.
+2. Every 15 minutes, and before the first conversation in a runtime, the auth
+   monitor runs these checks inside each running runtime:
+   - `gcloud auth application-default print-access-token`
+   - `gh auth status`
+   - `sf org display` for each Salesforce org that the project's
+     `.sf/config.json` names. This check runs only in runtimes that have the
+     `sf` CLI.
+3. An alert names the runtime and the command that fixes it, such as
+   `gcloud auth login --update-adc`. A button opens a terminal session for
+   that runtime in the browser, so Dave can complete the browser sign-in.
+4. Runtimes that share the `gcloud-config` volume share one alert, because
+   one sign-in fixes all of them.
+
+#### Scheduled sign-in reminders
+
+The control center's logs show why the app needs reminders as well as failure
+alerts. In one week, 82 of 86 killed turns named an expired Google sign-in as
+the cause. On one night, a single missed sign-in left ten sessions dead for
+8.4 hours. The control center's code records that Google ends a Rice sign-in
+16 hours after the password is entered.
+
+5. The app records the time of the last successful Google sign-in. It takes
+   that time from the browser terminal when a sign-in completes. It also
+   takes it from the moment an auth check changes from failing to passing.
+6. The settings page stores three values. The defaults are the app's
+   proposal:
+   1. The sign-in lifetime is 16 hours.
+   2. The evening hour is 17:00.
+   3. The morning hour is 08:00.
+7. At the evening hour, the app checks whether the current sign-in ends
+   before the next morning hour. If it does, the app raises a "sign in for the
+   night" reminder.
+8. At the morning hour, the app checks whether the current sign-in ends
+   before the evening hour. If it does, the app raises a "sign in for the day"
+   reminder.
+9. A reminder has the same button as a sign-in alert, which opens the browser
+   terminal.
+10. If Dave doesn't sign in, the app raises the reminder again every hour
+    until he does. Each repeat moves the reminder back to the top of the
+    "needs you" list. The control center added this repeat after a single
+    evening window went unanswered.
+
+### 6.9 Alerts in the browser
+
+1. The page header shows a count of items that need Dave.
+2. The browser tab title shows the same count.
+3. The app shows alerts only inside its own page and in the tab title. It
+   sends no desktop notification and plays no sound. Dave decided this on
+   2026-12-22.
+4. Phase 7 adds phone push. That work starts as a GitHub issue.
+
+#### Order of the "needs you" list
+
+5. The list sorts alerts by kind in this order. The order is the app's
+   proposal:
+   1. A needed sign-in or a sign-in reminder comes first, because one sign-in
+      can unblock every conversation.
+   2. A question from `AskUserQuestion` comes next. The agent has stopped
+      until Dave answers.
+   3. A permission prompt comes next when its conversation has no helper
+      still working. The whole conversation is blocked.
+   4. Any other permission prompt follows. Its helpers are still working.
+   5. A failed runtime or a conversation stopped by an error follows.
+   6. A finished task comes last.
+6. Within one kind, the alert that has waited longest comes first.
+7. After Dave answers an alert, the app opens the next alert in the list. The
+   control center's user chose this behavior, and it lets Dave clear a queue
+   without going back to the list.
+
+#### Later
+
+8. Every alert has a **Later** button.
+9. A postponed alert moves to a "Later" group at the bottom of the list. The
+   app does not open it automatically.
+10. The header count and the tab title leave out postponed alerts. The header
+    shows their number separately, for example "3 need you, 2 later."
+11. A postponed alert stays postponed until Dave opens it. A new prompt from
+    the same conversation is a new alert, and it is not postponed.
+12. Postponing a scheduled sign-in reminder stops its hourly repeat until the
+    next morning or evening hour.
+
+### 6.10 GitHub accounts
+
+1. The `gh-config` volume holds both GitHub accounts. The GitHub CLI supports
+   several accounts on one host.
+2. Each project records its account as personal, work, or none.
+3. When a conversation starts, the app runs `gh auth token --user <account>`
+   in the runtime and passes the token as `GH_TOKEN`. The app also sets
+   `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and
+   `GIT_COMMITTER_EMAIL` for that account.
+4. A project with the account "none" gets no token.
+5. A Bitbucket repo uses the work identity, `dh55@rice.edu`, for its commit
+   name and email. Dave has 14 Bitbucket repos, which makes Bitbucket his
+   largest git host.
+6. ACC does not manage Bitbucket credentials. Agents use the credentials
+   that the container already has, such as an SSH key. The auth monitor
+   runs `git ls-remote origin` in a Bitbucket project's runtime and raises a
+   sign-in alert when it fails.
+7. ACC offers no Bitbucket issue picker, because Dave tracks that work in
+   Asana.
+
+#### Asana
+
+8. ACC reads Asana through its REST API with a personal access token. Dave
+   has two Asana workspaces, one for work and one personal. Each project
+   uses the Asana workspace that matches its account.
+9. ACC stores the tokens in a file in the `acc-data` volume, not in SQLite.
+10. ACC only reads Asana. It never creates, changes, or comments on an Asana
+    task.
+
+### 6.11 Project creation
+
+1. Dave fills in a form with these fields: name, description, kind (code or
+   topic), account (personal or work), remote (NAS, GitHub personal, or
+   GitHub work), dev container template (none, Node, Python, or
+   Salesforce), dev container add-ons, catalog items, and permission bundles.
+2. The app creates `projects/<slug>/` inside this repo. The app's own
+   `.gitignore` excludes `projects/`.
+3. The app writes these files:
+   - `CLAUDE.md` with the description and any instructions Dave typed.
+   - `.claude/settings.json` with `enabledPlugins`, `extraKnownMarketplaces`,
+     the merged permission bundles, and the provider environment.
+   - `.mcp.json` when Dave picked MCP servers.
+   - `.devcontainer/` from the chosen template. The templates follow the
+     `ML-Trading-System/ml-trader` pattern described in section 7.
+4. The app runs `git init`, sets the local `user.name` and `user.email` for
+   the account, and commits the files.
+5. The app adds the remote.
+   - For the NAS, the app creates a bare repository over SSH and adds it as
+     `origin`. Dave enters the NAS host, SSH user, and base path on the
+     settings page. The app's SSH key lives in the `acc-ssh` volume, so it
+     survives a rebuild. The settings page can generate the key, show the
+     public key for Dave to add to the NAS, and test the connection. If the
+     test fails, the page shows the steps to enable SSH and the Git Server
+     package on the Synology.
+   - For GitHub, the app creates a private repository with
+     `gh repo create` under the chosen account and adds it as `origin`. The
+     app shows what it will create and waits for Dave to confirm.
+6. The app pushes the first commit to the remote and indexes the project.
+7. Each project with a NAS remote has an "Back up automatically" setting. The
+   creation form shows it turned on, and Dave can turn it off. When it is on,
+   the app pushes every branch to the NAS once an hour and raises an alert
+   when a push fails. This setting is Dave's standing approval for those
+   pushes. The app never pushes to GitHub on a schedule.
+
+### 6.12 Catalog and project settings
+
+1. The catalog lists every plugin from the known marketplaces in the
+   `claude-code-config` volume. It also lists the skills and agents inside
+   each plugin and the MCP servers in Claude's config. Dave's current
+   marketplaces are these:
+   - `claude-plugins-official` from GitHub `anthropics/claude-plugins-official`
+   - `rice-tss` from `https://bitbucket.org/ricews/rice-tss-aica-configs.git`
+   - `impeccable` from GitHub `pbakaus/impeccable`
+   - `github-workflows` from GitHub `thedavidhanks/github-workflows`
+2. Dave marks each item as approved or rejected. Only approved items appear
+   in the project creation form. The first approved items are the
+   `github-workflow` plugin and the `impeccable` plugin.
+3. Dave creates permission bundles on the catalog page. A bundle is a name and
+   a list of allow and deny rules.
+4. Each project has a settings page. It shows the installed plugins, skills,
+   agents, MCP servers, permissions, provider, GitHub account, and remote.
+   The page reads the project's files. It also reads the runtime's effective
+   setup when the runtime is running.
+5. The settings page can change a project's setup. Before saving, it shows a
+   preview of each file change and waits for Dave to confirm.
+
+### 6.13 Files and branches
+
+#### Task worktrees
+
+Dave chose on 2026-12-22 that ACC creates a branch and a worktree for each
+task. His agents already work this way on their own. For example,
+`rice-link-shortener` has worktrees named `issue-37` and `go-live` under
+`.claude/worktrees/`. ACC takes over that step so the task page always knows
+its branch.
+
+1. Requests reach Dave through Zoom, Slack, Asana, Jira, email, RT, and
+   other channels. Dave tracks most work in Asana. He sometimes creates a
+   GitHub issue for a GitHub project and rarely creates a Jira ticket. ACC
+   therefore offers these ways to start a task:
+   1. Dave types a name and an optional description. This is the main way.
+   2. Dave picks one of his open Asana tasks. ACC copies the task's title
+      and description into the first message and stores a link to it.
+   3. Dave picks an open GitHub issue in a GitHub project. The issue list
+      comes from `gh issue list` in the runtime, under the project's GitHub
+      account.
+2. ACC proposes a branch name. A task from a GitHub issue gets
+   `issue-<number>-<short-title>`. Any other task gets a short form of its
+   name. Dave can edit the name.
+3. ACC proposes the repo's default branch as the base. Dave can pick another
+   branch.
+4. The start button names the branch and the folder that it will create.
+   Pressing it is Dave's approval under anti-goal 2.
+5. ACC creates the worktree at `.claude/worktrees/<branch>` inside the
+   project. This is the location that Claude Code and Dave's agents already
+   use.
+6. If git does not already ignore `.claude/worktrees/`, ACC adds that folder
+   to `.git/info/exclude`. That file stays local and is never committed.
+7. Every conversation in the task starts with the worktree as its working
+   folder. Conversations in the same task share the worktree.
+8. ACC creates the worktree with relative paths
+   (`git worktree add --relative-paths`, git 2.48 or later). Git otherwise
+   stores absolute paths, and those paths differ between the Windows host,
+   ACC's container, and the project's container. The existing
+   `rice-link-shortener` worktrees show the problem. They were created
+   inside a container, so git on the host marks all four of them
+   "prunable."
+9. A topic project without git has no worktree. Its tasks work in the
+   project folder.
+10. Dave can choose "work in the main checkout" for a quick task that needs
+    no branch.
+11. When Dave marks a task done, ACC offers to remove the worktree. ACC
+    warns Dave first if the branch has commits that no remote holds. ACC
+    never deletes the branch itself and never pushes it.
+12. Worktrees that helper agents create on their own are not ACC tasks. The
+    task page lists them so Dave can see them.
+
+#### Changed files
+
+1. The task page shows its branch's changed files compared with the base
+   branch, as a file list and a diff.
+2. Dave can browse the project's file tree at that branch and open any text
+   file read-only.
+3. The git service runs `git` against the mounted folder in `/workspace`. It
+   never changes the checked-out branch.
+
+#### Viewing, converting, and printing files
+
+Dave rated these features very low priority on 2026-12-22, and he may never
+use them. They belong to no phase. A builder builds them only after Dave asks
+for them. They would apply to every project, whether or not it uses git.
+
+4. Dave can browse the working folder of any project.
+5. The viewer renders Markdown, HTML, and PDF files. It shows other text
+   files as plain text.
+6. Dave can convert any Markdown file to PDF. The app saves the PDF next to
+   the source file, using the same name with a `.pdf` extension. The app
+   asks before it overwrites an existing file.
+7. Dave can print any rendered file from the viewer.
+8. Today's example is the itinerary in
+   `claude-convos/travel-assistant/2026-12-23_Chicago`. Dave wanted to
+   print it before a trip.
+
+### 6.14 Model providers
+
+1. Each project stores a provider. The provider is a set of environment
+   variables and a model name.
+2. The default provider is Vertex: `CLAUDE_CODE_USE_VERTEX=1`,
+   `ANTHROPIC_VERTEX_PROJECT_ID=rice-tti-pocs`, `CLOUD_ML_REGION=global`, and
+   the model `claude-opus-5-5`.
+3. A project with its own dev container inherits that container's
+   environment, unless Dave sets a provider on the project.
+4. The data model supports a later "Anthropic-compatible server" provider with
+   `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, and a model name. Phase 2
+   builds only the Vertex provider.
+
+### 6.15 Importing host conversations
+
+1. Topic projects have conversation records only on the Windows host, in
+   `~/.claude/projects`. The app mounts that folder read-only.
+2. The project page lists those conversations by date and first prompt.
+3. Continuing one copies its record into the runtime's Claude storage under
+   the runtime's path name and then resumes it. The host copy stays
+   unchanged. From then on, the conversation lives in the runtime.
+4. Before continuing a conversation, the app checks whether it is still live
+   as an outside session. A conversation is live when its hook is waiting or
+   its record changed in the last 10 minutes. If it is live, the app warns
+   Dave that continuing it would split the conversation into two copies.
+
+#### Handing a conversation to VS Code and back
+
+Dave sometimes needs a VS Code feature to finish a task. An example is a
+Salesforce extension. He must be able to move a conversation that ACC started
+into VS Code and later bring it back.
+
+5. Every conversation in ACC has a **Continue in VS Code** button.
+6. Pressing it does these things in order:
+   1. ACC waits for the current reply to finish, or Dave chooses to stop it.
+   2. ACC ends its own Claude process for the conversation. The
+      conversation's state becomes "in VS Code."
+   3. ACC opens VS Code on the task's worktree inside the same container
+      through a `vscode://` link. A repo dev container opens as a dev
+      container. An ACC container opens through "Attach to Running
+      Container."
+   4. ACC shows the command `claude --resume <sessionId>` with a copy
+      button. Dave can use that command or the Claude extension's list of
+      past conversations.
+7. VS Code finds the conversation because both programs share the
+   `claude-code-config` volume and see the same folder path inside the
+   container.
+8. While the conversation is in VS Code, it counts as an outside session.
+   Its questions and permission prompts still reach the "needs you" list
+   through the hook (section 6.7).
+9. The conversation shows a **Bring back to ACC** button. Pressing it does
+   these things:
+   1. ACC checks that the conversation is not live in VS Code, using the
+      rule in item 4. If it is live, ACC asks Dave to close it in VS Code
+      first.
+   2. ACC reads the new part of the conversation record and stores those
+      messages in SQLite, so the chat shows the work done in VS Code.
+   3. ACC resumes the same session ID.
+10. VS Code on the Windows host, outside the container, can't resume the
+    conversation. The host keeps its conversation records in a different
+    folder. The handoff therefore always opens VS Code inside the container.
+
+### 6.16 Pages
+
+Dave asked that the pages be designed with the `impeccable` skill. The
+builder runs that skill when building the front end.
+
+1. **Home.** Shows the search bar, an "needs you" list, and projects grouped
+   with their active tasks.
+2. **Project.** Shows the tasks, the conversations without a task, and the
+   imported host conversations. It links to the settings page.
+3. **Task.** Shows the lead agent chat, the pending prompts, the helper agent
+   and usage panel, and the branch's files and diff.
+4. **Project settings.** Described in section 6.12.
+5. **New project.** The form described in section 6.11.
+6. **Catalog.** Described in section 6.12.
+7. **Settings.** Holds the NAS details, the GitHub account status, the login
+   status of each runtime, the sign-in reminder hours, and the daily limit on
+   judge runs.
+8. **Review.** Shows warning signs, findings, and proposed changes. Section
+   6.19 describes it.
+
+### 6.17 Running the app every day
+
+1. Dave develops the app in its dev container. Dave runs the app every day as
+   a separate Docker Compose service, so VS Code is not needed.
+2. The compose service uses the same image as the dev container. It has the
+   restart policy `unless-stopped`, so it starts whenever Docker Desktop
+   starts.
+3. The daily instance uses port 4317 and the `acc-data` volume. The
+   development instance uses port 4318 and the `acc-data-dev` volume.
+4. Each instance labels the ACC containers it creates with its own name.
+   An instance never stops or removes containers that carry the other
+   instance's label.
+5. Rebuilding the dev container does not interrupt conversations in the daily
+   instance.
+
+### 6.18 Data storage
+
+1. SQLite lives in the named volume `acc-data`, mounted at
+   `/home/vscode/.local/share/agent-command-center`. A Windows bind mount is
+   avoided because SQLite locking is unreliable on it.
+2. The tables are projects, project index, tasks, conversations, messages,
+   prompts, alerts, catalog items, permission bundles, settings, warning
+   signs, findings, applied changes, usage records, agent suggestions, and
+   trials.
+
+### 6.19 Catching problems and improving agents
+
+Dave chose this approach on 2026-12-22. ACC counts warning signs in every
+conversation, and Dave can flag problems himself. A Claude judge reviews only
+the conversations that one of those two methods flagged. Findings become
+proposed changes, and ACC measures whether each applied change helped.
+
+The control center in `rice-session-tools` follows the same idea. Its
+principle is to measure sessions with a script instead of from impression.
+ACC has one advantage over it. ACC already stores every message in SQLite
+(section 6.6), so measuring needs no transcript parsing.
+
+#### Which conversations ACC measures
+
+1. ACC measures every conversation that it ran.
+2. A conversation handed to VS Code and brought back (section 6.15) is
+   measured in full, including the VS Code part.
+3. ACC does not measure outside sessions that it never ran.
+
+#### Warning signs
+
+4. A script checks each conversation when it goes idle. The script flags
+   these signs:
+   1. **Interrupted.** Dave stopped a reply in the middle.
+   2. **Corrected.** Dave's next message corrects the agent. One call to a
+      small model, such as Haiku, classifies each of Dave's messages as a
+      correction or not.
+   3. **Denied.** Dave denied a permission prompt.
+   4. **Needless question.** Dave picked the option that the agent marked as
+      recommended. The agent could probably have decided on its own.
+   5. **Repeated failure.** The same tool failed three times in a row.
+   6. **Outlier.** The conversation's cost or run time is more than three
+      times the median of the project's last 20 finished conversations. This
+      sign needs at least 5 earlier conversations.
+   7. **Restarted.** Dave started a new conversation in the same task less
+      than 30 minutes after the previous one went idle.
+   8. **Compacted mid-task.** Claude Code compacted the context on its own
+      while the task was active.
+5. Each sign stores the conversation, the kind of sign, and the ID of the
+   message that shows it.
+
+#### The Went wrong button
+
+6. Every message in an ACC chat has a **Went wrong** button.
+7. Pressing it asks for a short reason and creates a finding whose source is
+   Dave.
+
+#### The judge
+
+8. The judge runs on a conversation that has at least one warning sign or a
+   **Went wrong** flag. It runs once, 30 minutes after the conversation goes
+   idle. A new flag later in the conversation runs it again.
+9. The judge receives these inputs:
+   1. The conversation's messages.
+   2. Dave's global `CLAUDE.md` and `style-examples.md`.
+   3. The project's `CLAUDE.md` and Claude settings.
+   4. The task's name, description, and linked Asana task or GitHub issue.
+   5. The warning signs and Dave's flags, with their message IDs.
+10. The judge returns structured findings. Each finding has these fields:
+    1. What went wrong, in one or two sentences.
+    2. The IDs of the messages that show it.
+    3. The likely cause. The causes are a missing instruction, a wrong
+       instruction, a missing tool or permission, an agent that ignored a
+       rule, and an unclear request from Dave.
+    4. A proposed change, or "no change" when the cause was a one-time
+       mistake.
+11. The judge calls Claude Opus through `@anthropic-ai/vertex-sdk`
+    (section 6.20).
+12. The settings page holds a daily limit on judge runs. The default is 20.
+    The Review page shows the judge's cost for the day.
+
+#### Proposed changes
+
+13. A proposed change targets one of these:
+    1. The project's `CLAUDE.md`.
+    2. The project's `.claude/settings.json`, such as a permission rule.
+    3. A skill or agent inside the project.
+    4. A permission bundle in ACC's catalog.
+    5. Dave's global `CLAUDE.md` or `style-examples.md`.
+    6. A skill or agent inside a plugin.
+14. Pressing **Apply** shows a preview of the file change and waits for Dave
+    to confirm, as anti-goal 2 requires.
+15. ACC writes a change to a project file into the project's main checkout
+    and does not commit it. The Review page reminds Dave that the file has an
+    uncommitted change.
+16. ACC can't write Dave's global files, because its container mounts them
+    read-only. For those files, the page shows the exact change for Dave to
+    make by hand. It then checks that he made it.
+17. ACC can't write a plugin's skills, because plugins are installed copies.
+    When the plugin's source repo is a project in `~/workspace`, such as
+    `github-workflows`, ACC offers to start a task in that repo with the
+    finding as its description.
+18. Dave can dismiss a finding with an optional reason. The judge receives
+    dismissed findings for the same project as context, so it repeats fewer
+    of them.
+
+#### Did the change help?
+
+19. ACC records the date of every applied change and the warning sign that
+    its finding was about.
+20. For each applied change, the Review page compares that sign's rate in
+    the project before and after the change. The rate is signs per
+    conversation. Each side uses up to 20 conversations.
+21. When either side has fewer than 10 conversations, the page says "too few
+    conversations to tell" instead of showing a comparison.
+
+#### The Review page
+
+22. The page lists open findings, newest first, grouped by project. Each
+    finding shows its evidence, links to the exact messages, and its proposed
+    change.
+23. Each finding has three buttons: **Apply**, **Dismiss**, and **Later**.
+24. The page also lists the before and after results of applied changes.
+25. Findings never enter the "needs you" list or its count. They wait until
+    Dave chooses to review. The page header shows the number of open findings
+    as a small, separate count.
+
+### 6.20 Optimization, model choice, and agent trials
+
+Goal 9 ranks Dave's priorities. His time comes first, cost second, and
+speed third.
+
+#### Less of Dave's time per task
+
+1. ACC counts Dave's interactions on every task. An interaction is a message
+   Dave sends or a prompt he answers. The Review page shows "interactions per
+   finished task" as its main number, for each project and over time.
+2. The task start form has a field named "What does done look like?" ACC
+   passes the answer to the lead agent. ACC tells the agent to check its work
+   against that answer before it reports that the task is done.
+3. When Dave approves the same kind of permission five times in one project,
+   ACC proposes an "always allow" rule on the Review page. Agents run in
+   isolated containers, so a broader allow rule carries less risk there than
+   on the host.
+
+#### Less time per task
+
+4. ACC starts a task's container when Dave creates the task, so the
+   container is warm when the first message arrives.
+5. The sign-in reminders in section 6.8 target the largest source of dead
+   time that the control center measured.
+
+#### Model rules
+
+Dave chose these fixed rules on 2026-12-22 as the starting framework.
+
+6. The lead agent uses the project's provider model. The default is Opus.
+7. Helpers default to Sonnet. ACC sets `CLAUDE_CODE_SUBAGENT_MODEL` in every
+   session it starts. An agent definition with its own `model` field
+   overrides this default.
+8. ACC appends model guidance to the lead's system prompt. The guidance
+   tells the lead to use Haiku helpers for searching and reading, Sonnet
+   helpers for routine edits and tests, and Opus helpers for planning and
+   hard debugging.
+9. ACC's own calls follow the same rules. The indexer and the correction
+   classifier use Haiku. The judge uses Opus, because its judgments steer
+   changes to Dave's rules and it runs only on flagged conversations.
+10. The settings page stores the Vertex model IDs for Opus, Sonnet, and
+    Haiku. ACC passes them as `ANTHROPIC_DEFAULT_OPUS_MODEL`,
+    `ANTHROPIC_DEFAULT_SONNET_MODEL`, and `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
+11. Dave can pin a model on any task or project. A pin overrides the rules.
+
+#### Usage records
+
+12. For every helper call, ACC records these facts:
+    1. The agent type and the model.
+    2. The input, output, and cache tokens.
+    3. The cost and the time to completion.
+    4. What happened next. The lead may have used the result, run the helper
+       again, or received a correction from Dave.
+13. For every finished task, ACC records the total tokens, cost, time to
+    completion, and Dave's interactions.
+
+#### Agent suggestions
+
+14. Once a week, and whenever Dave asks, an advisor reads the usage records
+    and the helper prompts across all projects. The advisor is one Claude
+    call.
+15. The advisor looks for two patterns:
+    1. Repeated helper work done by a general-purpose agent, such as
+       evaluating a UI.
+    2. An existing agent that runs on a model more expensive than its work
+       seems to need.
+16. For each pattern, the advisor proposes a new agent definition or a model
+    change. A new definition has a name, a description, a tool list, a
+    model, and a prompt. The proposal carries its evidence. An example is
+    "UI evaluation ran 14 times through a general-purpose agent on Opus. The
+    median cost was $0.80, and the median time was 6 minutes."
+17. Suggestions appear on the Review page under "Agent suggestions."
+18. Every suggestion must pass a trial before Dave can apply it. A cheaper
+    model that fails the task would cost Dave more time, and his time ranks
+    first.
+19. **Apply** asks where the agent goes. The choices are the project's
+    `.claude/agents/` folder, ACC's catalog for reuse in new projects, or a
+    task in the repo of the plugin that owns the agent, such as
+    `github-workflows`. Every choice shows a preview first.
+
+#### Agent trials
+
+20. A trial runs one agent definition on several models and reports how each
+    model did. A trial can also compare a new agent with the way the work is
+    done today.
+21. Dave can start a trial from a suggestion, or from the Review page with a
+    new agent definition that he writes.
+22. The test cases come from past helper calls of the same kind. Each case
+    is a helper prompt and the commit that the repo was at when the call
+    ran. ACC picks up to five cases, and Dave can change the list.
+23. For each case and each model, ACC creates a scratch worktree at that
+    commit and runs the agent once in the project's container.
+24. Trial runs use a strict permission bundle named "trial-safe." The bundle
+    allows edits inside the scratch worktree and denies these actions:
+    1. Any `git push`.
+    2. Any `gh` command that writes.
+    3. Any Salesforce deploy or data change.
+    4. Any network request that writes data.
+    5. Every MCP server that Dave did not enable for the trial.
+25. ACC measures each run's tokens, cost, time to completion, and turns.
+26. The judge grades each run as pass, partial, or fail, and gives a reason.
+    It compares the run's output with the original helper's output and with
+    what the lead did next in the original conversation.
+27. The trial result is a table with one row per model. Each row shows the
+    pass rate, the median cost, the median time to completion, and the
+    median tokens.
+28. ACC recommends the cheapest model whose pass rate matches the best
+    model's pass rate. When two models tie on cost, the faster one wins.
+29. Before a trial runs, ACC shows a cost estimate based on the original
+    calls and waits for Dave to confirm. Trials have their own daily spend
+    limit on the settings page.
+30. ACC deletes the scratch worktrees when the trial ends.
+
+#### After an agent is adopted
+
+31. The Review page shows each adopted agent's live time to completion and
+    cost from real tasks, next to its trial numbers.
+32. When the live pass signals fall below the trial numbers, ACC raises a
+    finding. The pass signals are a result that the lead used without a
+    rerun or a correction.
+
+#### Later: learning per project
+
+33. After Phase 5 has collected enough data, ACC can learn the cheapest lead
+    model per project. After 10 tasks in a project, ACC would try Sonnet as
+    the lead on some new tasks. It would keep Sonnet only if Dave's
+    interactions per task do not rise. This step belongs to no phase yet.
+
+## 7. Phase 1: the dev container for this app
+
+The design follows Dave's newest pattern in
+`~/workspace/ML-Trading-System/ml-trader/.devcontainer/`.
+
+### 7.1 Files
+
+- `.devcontainer/devcontainer.json`
+- `.devcontainer/Dockerfile`
+- `.devcontainer/login.sh`
+- `.devcontainer/post-create.sh`
+- `.claude/settings.json`
+- `.gitignore`
+
+### 7.2 Image and features
+
+1. The base image is `mcr.microsoft.com/devcontainers/base:bookworm` with the
+   user `vscode`. Dave's shared volumes store absolute paths under
+   `/home/vscode`. A different user would break the plugin paths in the
+   shared Claude volume.
+2. The Dockerfile removes the expired Yarn apt source. It installs the gcloud
+   CLI from Google's apt repository with a `signed-by` keyring. It creates
+   `/home/vscode/.claude`, `/home/vscode/.config/gh`, and
+   `/home/vscode/.local/share/agent-command-center` as `vscode`, so new
+   volumes are owned by `vscode`.
+3. The features are Node 22, the GitHub CLI, `docker-outside-of-docker`, and
+   Anthropic's Claude Code feature.
+4. `post-create.sh` installs the devcontainer CLI globally with npm.
+
+### 7.3 Mounts
+
+| Source | Target | Type | Purpose |
+|---|---|---|---|
+| `${localEnv:USERPROFILE}/workspace` | `/workspace` | bind (workspace mount) | All projects. The app's folder is `/workspace/_agent-command-center`. |
+| `gcloud-config` | `/home/vscode/.config/gcloud` | volume | gcloud and Vertex credentials, shared with Dave's other containers |
+| `gh-config` | `/home/vscode/.config/gh` | volume | Both GitHub logins, shared |
+| `claude-code-config` | `/home/vscode/.claude` | volume | Claude state, shared |
+| `acc-data-dev` | `/home/vscode/.local/share/agent-command-center` | volume | The development instance's SQLite database |
+| `acc-ssh` | `/home/vscode/.ssh` | volume | The SSH key for the NAS |
+| `${localEnv:USERPROFILE}/.claude/CLAUDE.md` | `/home/vscode/.claude/CLAUDE.md` | bind, read-only | Dave's global instructions |
+| `${localEnv:USERPROFILE}/.claude/style-examples.md` | `/home/vscode/.claude/style-examples.md` | bind, read-only | Dave's style rules |
+| `${localEnv:USERPROFILE}/.claude/projects` | `/host/claude-projects` | bind, read-only | Host conversation records |
+
+`workspaceFolder` is `/workspace/_agent-command-center`.
+
+### 7.4 Environment
+
+| Variable | Value |
+|---|---|
+| `CLAUDE_CONFIG_DIR` | `/home/vscode/.claude` |
+| `CLAUDE_CODE_USE_VERTEX` | `${localEnv:CLAUDE_CODE_USE_VERTEX:1}` |
+| `ANTHROPIC_VERTEX_PROJECT_ID` | `${localEnv:ANTHROPIC_VERTEX_PROJECT_ID:rice-tti-pocs}` |
+| `CLOUD_ML_REGION` | `${localEnv:CLOUD_ML_REGION:global}` |
+| `ANTHROPIC_MODEL` | `claude-opus-5-5` |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `claude-opus-5-5` |
+| `HOST_WORKSPACE_DIR` | `${localEnv:USERPROFILE}\workspace` |
+| `HOST_USERPROFILE` | `${localEnv:USERPROFILE}` |
+
+These go in `containerEnv`, because the VS Code Claude extension does not read
+shell startup files.
+
+### 7.5 Logins and git identity
+
+1. `post-create.sh` sets the global git identity to `David Hanks` and
+   `dphanks@gmail.com`.
+2. `login.sh` runs after `post-create.sh` and skips any login that already
+   works. It does these things:
+   1. It signs in to GitHub as `thedavidhanks` if that account is missing.
+   2. It signs in to GitHub as `rice-dh55` if that account is missing.
+   3. It makes `thedavidhanks` the active GitHub account.
+   4. It runs `gh auth setup-git`, because `~/.gitconfig` does not survive a
+      rebuild.
+   5. It runs `gcloud auth login dh55@rice.edu --update-adc` if
+      application-default credentials fail.
+   6. It sets the gcloud project to `rice-tti-pocs`.
+   7. It prints the commands to run by hand when there is no terminal, and it
+      always exits 0.
+3. `postStartCommand` adds `safe.directory '*'` to the global git config. The
+   app reads many repos owned by the Windows user, and the container has a
+   single user.
+4. `postStartCommand` also reruns `gh auth setup-git` when GitHub is signed
+   in.
+
+### 7.6 Ports
+
+The app serves both the API and the built front end on port 4317. The
+container forwards 4317. In development, Vite serves the front end on 5173 and
+proxies the API.
+
+### 7.7 Project Claude settings
+
+`.claude/settings.json` sets the model to `claude-opus-5-5`. It adds the
+`github-workflows` and `impeccable` marketplaces and enables the
+`github-workflow` and `impeccable` plugins.
+
+### 7.8 Done when
+
+1. The container builds from a clean state on Dave's machine.
+2. `claude` answers a prompt through Vertex inside the container.
+3. `gh auth status` shows both accounts.
+4. `docker ps` works inside the container.
+5. A rebuild keeps all three logins without new prompts.
+6. `/workspace` lists Dave's projects.
+
+## 8. Phases and acceptance
+
+1. **Phase 0.** This design is approved.
+2. **Phase 1.** The dev container meets section 7.8.
+3. **Phase 2: core app.**
+   - The path translation spike from section 6.5 is done and its result is
+     recorded.
+   - The home page lists every discovered project.
+   - The search "booking assistant" finds `claude-convos/travel-assistant`.
+   - Dave can start a conversation in a project that has its own dev
+     container and in a topic project.
+   - A project with no dev container gets an ACC container. An agent in it
+     can use a Playwright browser when the add-on is chosen.
+   - After `employee-portal`'s dev container pull request merges, the
+     project page offers that container. The page shows the result of the
+     capability check from section 6.4.
+   - The agent's file reads happen inside the project's container. A test
+     proves that an agent can't read a file in a different project.
+   - A permission prompt and an `AskUserQuestion` prompt appear in the
+     browser, and Dave's answers reach the agent.
+   - An expired gcloud login raises an alert that names the fix.
+   - A sign-in that will end overnight raises a "sign in for the night"
+     reminder at the evening hour.
+   - The "needs you" list follows the order in section 6.9. After Dave
+     answers, the next alert opens.
+   - **Later** moves an alert to the "Later" group and out of the count.
+   - A question in an outside session inside a dev container appears in the
+     browser, and Dave's answer closes the dialog in VS Code.
+   - A question in an outside session on the Windows host does the same.
+   - When the app is stopped, a question in an outside session stays open in
+     VS Code and is unchanged.
+   - Tasks group conversations, and the task page shows helper count,
+     tokens, cost, and duration.
+   - Helpers in an ACC session run on Sonnet unless their agent definition
+     names a model. The task start form has the "What does done look like?"
+     field.
+   - Starting a task from a GitHub issue in `rice-link-shortener` creates the
+     branch and the worktree. The conversation runs inside that worktree.
+     Git on the host, in ACC's container, and in the project's container
+     all see the worktree as valid.
+   - Dave presses **Continue in VS Code**, and VS Code opens the worktree in
+     the same container. The conversation resumes there. After Dave closes
+     it, **Bring back to ACC** shows the VS Code work in the chat and
+     resumes the same session.
+   - Dave can continue a host conversation from `claude-convos`.
+4. **Phase 3: creation and catalog.**
+   - The catalog lists plugins, skills, agents, and MCP servers, and Dave can
+     approve them.
+   - Dave can create permission bundles.
+   - Dave can start a task from one of his open Asana tasks.
+   - Creating a project produces the folder, files, commit, and remote in
+     section 6.11.
+   - The project settings page shows the installed items and previews every
+     change before saving.
+5. **Phase 4: files and branches.** The task page shows the branch's changed
+   files, diffs, and file tree.
+6. **Phase 5: catch and improve.**
+   - A conversation in which Dave interrupts a reply and denies a permission
+     appears on the Review page. It shows both signs with links to the
+     messages.
+   - The **Went wrong** button creates a finding, and the judge then reviews
+     that conversation.
+   - The judge runs only on flagged conversations and stops at the daily
+     limit.
+   - A proposed change to a project's `CLAUDE.md` shows a preview. The file
+     changes only after Dave confirms.
+   - A proposed change to Dave's global `CLAUDE.md` shows the exact change to
+     make by hand.
+   - After an applied change, the Review page shows the before and after
+     rate of the targeted sign, or "too few conversations to tell."
+7. **Phase 6: agent suggestions and trials.**
+   - The usage records hold tokens, cost, and time to completion for every
+     helper call and every finished task.
+   - The advisor proposes at least one agent definition with its evidence.
+   - A trial of a UI evaluation agent on Haiku, Sonnet, and Opus produces
+     the results table and a recommendation.
+   - A trial run that tries `git push` is denied.
+   - An adopted agent shows its live time to completion and cost next to its
+     trial numbers.
+8. **Phase 7: phone alerts.** This phase starts as a GitHub issue filed with
+   the `github-workflow` plugin's `create-github-issue` skill.
+
+## 9. Stack
+
+1. The server is Node 22 with TypeScript. It uses Fastify for HTTP and `ws`
+   for WebSockets.
+2. The front end is React with Vite.
+3. The database is SQLite through `better-sqlite3`, with FTS5.
+4. Agents run through `@anthropic-ai/claude-agent-sdk`.
+5. Indexing calls Claude through `@anthropic-ai/vertex-sdk`.
+6. Docker access goes through the Docker CLI over the shared socket.
+7. Tests use Vitest for the server. They use Playwright for the browser.
+
+## 10. Security
+
+1. The app listens only on `127.0.0.1`.
+2. Docker socket access is equal to host control. Only the app uses it.
+3. GitHub tokens are fetched per conversation and are never stored in SQLite.
+4. The app never runs `gh pr merge` and never pushes to a base branch.
+5. Every change to a file outside `projects/` needs Dave's confirmation in the
+   UI.
+6. The app rejects any hook request that lacks the shared secret. Any
+   container that mounts `claude-code-config` can read that secret. The app
+   accepts this risk because Dave is the only user and every such container
+   is his.
+
+## 11. Left to the builder
+
+1. The exact SQLite schema.
+2. The message format between the server and the browser.
+3. The visual design, which comes from the `impeccable` skill.
+4. The fix for path translation chosen by the Phase 2 spike.
+5. The exact `AskUserQuestion` answer format, confirmed against the SDK guide.
+6. How the browser terminal for sign-in works, such as `xterm.js` over a
+   `docker exec` session.
+7. The language of the outside-session hook. The hook must run in every one
+   of Dave's dev containers and on the Windows host without new installs.
+   The builder checks which of Node, Python, and `curl` each container has.
+8. A short spike that confirms a dev container reaches the app at
+   `host.docker.internal:4317` while the app's port is bound to the host's
+   `127.0.0.1`. If it doesn't, the builder puts the app and the containers on
+   a shared Docker network.
+9. The hook's time limit. Claude Code ends a hook at its `timeout` setting,
+   so the limit must be long enough for Dave to answer. The control center's
+   plan `2026-12-15-a-longer-wait-for-a-person-plan.md` covers the same
+   problem.
+10. How Dave signs in to Salesforce from a container. The `sf org login web`
+    command waits for a browser callback on port 1717, so the container must
+    forward that port. The builder may use the device login flow instead.
+11. The tool that converts Markdown to PDF.
+12. What ACC does when a project's container has git older than 2.48. One
+    choice is to run worktree commands in ACC's own container, which ACC
+    controls. Another is to repair the paths with `git worktree repair`.
+13. The exact `vscode://` link formats for opening a dev container and for
+    attaching to a running container.
+14. Confirming that `claude --resume` keeps the same session ID by default.
+    The CLI's `--fork-session` option implies that it does.
+15. Confirming which Sonnet and Haiku model IDs the Vertex project
+    `rice-tti-pocs` offers.
+16. How ACC reads per-helper token use and duration from the SDK message
+    stream.
+
+## 12. Calls made without Dave's explicit decision
+
+These are proposals. Dave can overturn any of them.
+
+1. The stack in section 9.
+2. Port 4317.
+3. Idle containers stop after 30 minutes.
+4. The indexer reruns every 10 minutes.
+5. The auth monitor reruns every 15 minutes.
+6. `safe.directory '*'` in the app container.
+7. The app copies its own Claude binary into project containers instead of
+   using each container's installed copy.
+8. Imported host conversations are copied, and the host copy stays unchanged.
+9. The project settings page can edit discovered projects after a preview.
+10. ACC containers share the `acc-runner` base image but each project gets
+    its own container.
+11. ACC containers hide nested project folders behind empty volumes.
+12. NAS backup pushes run hourly when "Back up automatically" is on, and the
+    setting is on by default for NAS projects.
+13. The daily instance runs as a Docker Compose service, separate from the
+    development instance (section 6.17). The compose file is built in
+    Phase 2.
+14. Outside sessions can be answered but can't receive new messages from the
+    app (section 3).
+15. The outside-session hook is part of Phase 2.
+16. The order of the "needs you" list in section 6.9, with sign-ins first.
+17. Postponed alerts leave the count and stay postponed until Dave opens
+    them.
+18. The sign-in lifetime is 16 hours, the evening hour is 17:00, and the
+    morning hour is 08:00. The lifetime comes from the control center at
+    Rice. Dave's own Google policy may differ.
+19. A conversation counts as live when its record changed in the last 10
+    minutes (section 6.15).
+20. The ACC container templates are Node, Python, and Salesforce, plus a
+    Playwright browser add-on.
+21. Salesforce logins live in a shared `sf-config` volume.
+22. A converted PDF would be saved next to its Markdown source.
+23. ACC builds its own containers with `docker build` and `docker run`, not
+    with the devcontainer CLI.
+24. The five items of the capability check in section 6.4.
+25. Task worktrees live at `.claude/worktrees/<branch>`, and branch names
+    follow `issue-<number>-<short-title>`.
+26. ACC offers to remove a done task's worktree, but it never deletes the
+    branch.
+27. A task can choose "work in the main checkout."
+28. The VS Code handoff ends ACC's process before VS Code resumes the
+    session, and ACC resumes the same session ID when the conversation
+    comes back.
+29. Bitbucket repos use the work identity and the container's own
+    credentials. ACC offers no Bitbucket issue picker.
+30. ACC reads Asana with personal access tokens and never writes to Asana.
+    The Asana task picker is part of Phase 3.
+31. The eight warning signs and their thresholds in section 6.19.
+32. A small model classifies Dave's messages as corrections.
+33. The judge runs 30 minutes after a flagged conversation goes idle, with a
+    default limit of 20 runs a day.
+34. Applied changes to project files stay uncommitted.
+35. Findings stay out of the "needs you" list.
+36. "Catch and improve" is Phase 5, ahead of phone alerts.
+37. An interaction is a message Dave sends or a prompt he answers.
+38. ACC proposes an "always allow" rule after five identical approvals in
+    one project.
+39. ACC starts a task's container when the task is created.
+40. The model guidance in section 6.20 that tells the lead which model fits
+    which helper job.
+41. The indexer and the correction classifier use Haiku, and the judge uses
+    Opus.
+42. The advisor runs weekly, and a trial uses up to five past cases.
+43. The "trial-safe" permission bundle and its deny list.
+44. ACC recommends the cheapest model that matches the best pass rate.
+45. The model rules are part of Phase 2. Suggestions and trials are Phase 6.
