@@ -27,7 +27,7 @@ ACC runs in two ways.
 
 The dev container workflow (`npm run dev`, `npm test`, `npm run build`)
 needs two things that a new clone of the repo does not set up by itself.
-The daily instance needs neither one, because `deploy/Dockerfile` copies
+The daily instance needs neither one. Its `deploy/Dockerfile` copies
 `.npmrc` into the image and runs `npm ci` itself on Node 22.
 
 1. ACC needs Node 22. The dev container's default `node` command points to a
@@ -109,7 +109,7 @@ seconds.
    ntfy topic that Claude Code agents working in this repo use to message
    the repo owner's phone directly. It does not configure the app's own
    phone alerts feature. Dave turns the app's phone alerts on from the
-   Settings page's Phone push panel, and ACC stores that setting in its data
+   Settings page's Phone push panel. ACC stores that setting in its data
    folder, not in `.env`. Leave `NFTY_CHANNEL` unset unless you want agents
    working in this repo to message your phone this way.
 7. Copy `CLAUDE.md` and `style-examples.md` from `~/.claude/` on the desktop
