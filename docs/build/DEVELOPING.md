@@ -346,6 +346,7 @@ They were designed with the impeccable skill.
    `PlaceholderPage.tsx` holds the page for unknown paths.
    The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
    The section "Review, hook, and history pages (milestone M15)" describes the Review and Conversations pages.
+   The section "Phase 6 pages (milestone M16)" describes the trial pages, the usage page, and the Phase 6 panels of the Review page.
 8. `components/` holds the needs-you bay (`NeedsYou.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
 9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
@@ -1853,6 +1854,70 @@ Milestone M18 delivers project skills too. The section "Settings and accounts ga
 3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding. It also checks the trial-safe bundle change and that Dave's own edits survive it.
 4. `test/helpers/trials-fixture.ts` holds the fakes and the helper call builder.
 5. `test/live-trials.test.ts` is the live test that the command list describes.
+
+## Phase 6 pages (milestone M16)
+
+Milestone M16 built the pages for the Phase 6 API of milestone M14 (spec section 6.20, items 1 and 12 to 32).
+The pages follow the "strip bay" system in `src/web/DESIGN.md`.
+The only server change in this milestone is the wording of the unverified link note in `src/server/history/vscode-links.ts`.
+
+### Pages and parts
+
+1. The Review page gains four panels from `pages/ReviewAgents.tsx`.
+   1. "Agent suggestions" lists the advisor's suggestions as strips (items 14 to 17). The holder names the state in words: Suggested, In trial, Failed, Passed, Applied, or Dismissed.
+   2. An open suggestion shows what it proposes, the advisor's reason, and the evidence that ACC computed. The evidence holds the count, the median cost, the median time, the median tokens, the number of projects, and the server's sentences.
+   3. Each suggestion offers "Try it in a trial", "Dismiss…" with an optional reason, and "Reopen" for a dismissed one. Dismissed suggestions wait in their own rack.
+   4. "Apply…" appears only after a trial of the suggestion passed (item 18). The server checks this again.
+   5. "Run the advisor now" calls `POST /api/advisor/run`. The panel shows the advisor's last run, its cost, and the next weekly run in full sentences. A refusal shows the server's sentence.
+   6. "Adopted agents" sets each adopted agent's live pass rate, median cost, median time, and median tokens next to its trial numbers (item 31). The server's comparison sentence follows the table. A live pass rate more than ten points below the trial carries a "below its trial" tag.
+   7. The side column adds "Agent trials", which lists the recent trials with their state and verdict, and "Usage records", which links to the usage page.
+2. A finding now names its own source. A finding from an adopted agent says "from an adopted agent's live numbers" (item 32). Without a proposal, it takes a "Below trial" holder. Its reason shows as "Live and trial numbers".
+3. `pages/TrialPage.tsx` holds the trial pages.
+   1. `/review/trials/new` starts a draft from a suggestion with `?suggestion=<id>`, or from a definition that Dave writes (item 21).
+   2. The definition form checks the name, the description, the tools, and the prompt with the server's rules as Dave types. The server still decides.
+   3. The case editor picks up to `maxCases` past helper calls (item 22). Each case shows its project, its commit, and its original agent type and model, and Dave can edit its prompt.
+   4. A call that can't be a case shows the server's `excluded` sentence, and its checkbox is off. A sixth case is refused with a sentence.
+   5. "Save the draft" calls `POST /api/trials`. It runs nothing and costs nothing.
+   6. `/review/trials/<id>` shows one trial. A draft lets Dave change the models, "today's way", and the cases with `PATCH /api/trials/:id`.
+   7. "Show the cost estimate" calls `POST /api/trials/:id/estimate`. The estimate lists what the trial does in numbered sentences, the cost per model, the grading cost, and what is left of the day's limit (item 29).
+   8. The confirm button names the runs and the cost, such as "Confirm: start 6 runs for about $1.42". It sends the estimate's plan key.
+   9. A 409 answer with a new estimate shows that estimate with a notice, and nothing runs. Any unsaved change to the draft turns the estimate off until Dave saves it.
+   10. A running trial shows a progress bar and the runs table. The page reloads on the `trial.updated` and `trial.run` events for its trial. "Stop the trial: remove its container" calls `POST /api/trials/:id/stop`.
+   11. A finished trial shows the results table with one row per model and today's way (item 27). The recommended row carries a "recommended" tag, and the recommendation lists the server's reason sentences (item 28).
+   12. Each case lists its runs with their state, grade, reason, cost, time, and tokens. Denied tool calls, such as a git push, appear under the case.
+   13. A trial that passed offers Apply in its side column. A trial that did not pass says why Apply is not offered.
+4. `components/AdoptPanel.tsx` holds Apply (item 19).
+   1. Dave picks the destination: a project's ACC project agents, ACC's catalog, or a task in the owning plugin's repo.
+   2. A project agent needs a project, and a plugin task needs a plugin from the catalog. The model defaults to the trial's recommendation.
+   3. "Preview the change" calls `POST /api/suggestions/:id/apply/preview`. The preview lists its actions, problems, and warnings, and shows the agent file before and after, or the task.
+   4. The apply button names the change, such as "Apply: add page-reviewer to the ACC project agents of climbing-log". It sends the preview's plan key.
+   5. Any change to the choice drops the preview. A 409 answer shows the new preview with a notice, and ACC changes nothing.
+5. `pages/UsagePage.tsx` is the usage page at `/review/usage` (items 1, 12, and 13).
+   1. The first table groups helper calls by agent type and model with the medians, the outcomes, and the number of calls that can be cases.
+   2. The second table lists finished tasks with Dave's interactions, the helper calls, the tokens, the cost, and the time.
+   3. The third table lists recent helper calls with their outcome tag and the server's reason sentence. A segmented filter shows one outcome at a time.
+   4. A project list narrows every table. The page reloads on `usage.task`, `usage.outcomes`, and `usage.helper`.
+6. `pages/TrialSettings.tsx` adds "Agent trials and the advisor" to the Settings page. It edits every field of `/api/settings/trials`. The pass rate shows as a percentage, and the page sends a share.
+7. `trials-api.ts` calls the Phase 6 routes. `lib/trials-logic.ts` holds the pure logic and every sentence, and `test/web-trials.test.ts` covers it.
+
+### Browser test fakes
+
+1. `test/e2e/server.mjs` injects a fake advisor, a fake grader, and a fake trial executor through `createContext`'s `trials` option.
+   1. The advisor returns what a test posts to `POST /__e2e/advisor-next`. By default it proposes one page reviewer.
+   2. The grader fails Haiku runs and passes the others. `POST /__e2e/trial-fakes` with `{ "gradeAll": "pass" }` changes that.
+   3. The executor writes a note into the real scratch checkout and returns fixed tokens, costs, and times per model. A prompt that mentions a push gets a denied `git push`.
+   4. `POST /__e2e/trial-fakes` with `{ "hold": true }` makes a run wait until Stop removes its container.
+2. `POST /__e2e/usage-seed` stores helper usage records. `commit: "head"` records the project's HEAD, so the call can be a case.
+3. `POST /__e2e/adoption-check` runs the adoption check now. `POST /__e2e/trials-settled` waits until the advisor and every trial have finished.
+4. `test/e2e/m16-helpers.ts` seeds a page-review pattern with usable and excluded calls, runs the advisor, runs a trial, and applies a suggestion through the API.
+5. `test/e2e/m16.spec.ts` runs in the "core" project. It covers every flow above with axe in light and dark mode, keyboard checks, and a 390px check of each new page. One test puts a control under the wrapped rail at 390px, focuses it, and checks that it ends up below the rail on the Usage, Review, and Settings pages.
+6. `test/e2e/screenshots.spec.ts` also saves `review-agents`, `review-suggestion`, `trial-new`, `trial-new-written`, `trial-estimate`, `trial-running`, `trial-results`, `adopt-preview`, `usage`, `settings-trials`, `trial-results-narrow`, `usage-narrow`, `review-agents-narrow`, `usage-focus-narrow`, `trial-new-written-narrow`, and `settings-trials-narrow`.
+7. `usage-focus-narrow` and `settings-trials-narrow` capture only the viewport. The first shows the "Used" filter after focus scrolled it clear of the wrapped rail.
+
+### Gaps that the pages work around
+
+1. The new trial page saves the draft with the default models, and Dave changes the models on the draft, where the trial's own model list names them. M16 had no route for the model IDs in settings. Milestone M17 added `GET /api/model-choices`, and a later change can show the models before the draft exists.
+2. A suggestion's evidence holds only the cited calls. The page does not link to those calls, because no route returns a suggestion's records by ID in one call.
 
 ## Runtime and project gaps (milestone M17)
 

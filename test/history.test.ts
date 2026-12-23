@@ -111,7 +111,7 @@ describe('vscode links (spike 8)', () => {
     expect(d.path).toBe('/workspaces/demo/.claude/worktrees/fix%201');
     expect(decode(l.alternateUrl!, 'vscode://vscode-remote/dev-container+').json).toBe('c:\\Users\\dave_\\workspace\\demo');
     expect(l.verified).toBe(false);
-    expect(l.note).toMatch(/not tested/);
+    expect(l.note).toBe('This link format has not been tested on your machines yet.');
   });
 
   it('builds the attached container link with the leading slash', () => {

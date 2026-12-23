@@ -3,7 +3,7 @@
 // conversations and VS Code handoff (section 6.15). Every sentence that names
 // an effect lives here, so Vitest checks the wording without a browser.
 import type { HistoryEntry } from '../../shared/history.js';
-import type { AppliedChange, ApplyPreview, Finding, FindingCause, FindingGroup, ProposalKind, SignKind } from '../../shared/review.js';
+import type { AppliedChange, ApplyPreview, Finding, FindingCause, FindingGroup, FindingSource, ProposalKind, SignKind } from '../../shared/review.js';
 import { joinAnd } from './phase3-logic.js';
 
 // ---- Labels ------------------------------------------------------------------
@@ -48,12 +48,28 @@ export function isGlobalKind(kind: ProposalKind | null | undefined): boolean {
 export function findingHolder(f: Finding): { label: string; tone: 'question' | 'failure' | 'permission' | 'neutral' } {
   if (f.status === 'awaiting_check') return { label: 'Check', tone: 'question' };
   if (f.source === 'always_allow') return { label: 'Allow', tone: 'permission' };
+  // An adopted agent whose live pass rate fell below its trial (spec section 6.20, item 32).
+  if (f.source === 'adoption' && !f.proposal) return { label: 'Below trial', tone: 'failure' };
   if (f.source === 'dave' && !f.proposal) return { label: 'Flagged', tone: 'failure' };
   if (!f.proposal) return { label: 'No change', tone: 'neutral' };
   return { label: 'Proposed', tone: 'question' };
 }
 
 // ---- Grouping ----------------------------------------------------------------
+
+/** Where a finding came from, as the strip says it. Each source has its own words (spec sections 6.19 and 6.20, items 3 and 32). */
+export function findingSourceLabel(source: FindingSource): string {
+  switch (source) {
+    case 'dave':
+      return 'from your flag';
+    case 'always_allow':
+      return 'from repeated approvals';
+    case 'adoption':
+      return 'from an adopted agent\u2019s live numbers';
+    case 'judge':
+      return 'from the judge';
+  }
+}
 
 /** Splits the open findings into the main list and the "always allow" proposals (spec section 6.20, item 3). */
 export function splitFindings(groups: FindingGroup[]): { groups: FindingGroup[]; alwaysAllow: Finding[] } {
@@ -103,6 +119,10 @@ export function findingStateSentence(f: Finding, now = Date.now()): string | nul
     }
     return 'The judge has not scheduled this conversation yet.';
   }
+  if (f.source === 'adoption' && !f.proposal) {
+    return 'ACC proposes no change for this agent. Compare its live calls with its trial under Adopted agents, then change the agent or dismiss the finding.';
+  }
+  if (f.source === 'adoption') return 'ACC proposes the next stronger model for this agent. The preview shows the change before anything happens.';
   if (!f.proposal) return 'The judge proposes no change, because the cause looks like a one-time mistake. Dismiss it when you have read it.';
   return null;
 }

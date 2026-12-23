@@ -1351,3 +1351,211 @@
   height: auto;
   min-height: 32px;
 }
+
+
+/* ---- Phase 6 pages (milestone M16) ----------------------------------------- */
+.block {
+  display: block;
+}
+/* A wide table scrolls inside its own region, so the page never scrolls sideways on a phone. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+}
+.table-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.table-scroll > .table {
+  min-width: 34rem;
+}
+.table-scroll > .table--compact {
+  min-width: 28rem;
+}
+/* A row header sits at the top like the cells beside it, so a tall wrapped row stays aligned. */
+.table-scroll > .table tbody th {
+  vertical-align: top;
+}
+.evidence {
+  display: grid;
+  gap: var(--s-2);
+}
+.evidence-meters {
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+}
+.evidence-sentences,
+.denied-list {
+  max-width: 75ch;
+  font-size: var(--fs-sm);
+}
+.definition {
+  display: grid;
+  gap: var(--s-2);
+  max-width: 75ch;
+}
+.advisor-status {
+  display: grid;
+  gap: 0.1rem;
+}
+.adoption-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.adoption + .adoption {
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.adoption {
+  display: grid;
+  gap: var(--s-2);
+}
+.adoption-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-2);
+}
+.usage-top {
+  font-size: var(--fs-sm);
+}
+.adopt-panel h4 {
+  font-size: var(--fs-md);
+}
+
+/* The trial pages split 7 to 4 between the cases or results and the side column. */
+.trial-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(20rem, 4fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.trial-main,
+.trial-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.trial-save {
+  position: sticky;
+  top: calc(var(--rail-h) + var(--s-4));
+}
+.definition-form,
+.case-editor,
+.model-editor,
+.estimate,
+.runs-by-case {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+/* A grid child keeps its content's width unless it may shrink, so a wide table inside it would push the page sideways. */
+.definition-form > *,
+.case-editor > *,
+.model-editor > *,
+.estimate > *,
+.runs-by-case > *,
+.evidence > *,
+.adoption > *,
+.definition > * {
+  min-width: 0;
+}
+.case-list {
+  display: grid;
+  gap: var(--s-3);
+  padding-left: 0;
+  list-style: none;
+}
+.case-item {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.case-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-2);
+}
+.candidate-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.candidate {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.candidate.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.candidate.is-excluded {
+  background: var(--panel-2);
+}
+.candidate.is-excluded .choice {
+  cursor: not-allowed;
+}
+.candidate-text {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.candidate-title {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.candidate-why {
+  padding-left: calc(1rem + var(--s-2));
+}
+.model-list {
+  gap: var(--s-1);
+}
+.estimate-meters {
+  grid-template-columns: minmax(9rem, 2fr) repeat(3, minmax(6.5rem, 1fr));
+}
+.trial-progress {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: var(--accent);
+}
+.results-table tr.is-recommended > * {
+  background: var(--accent-soft);
+}
+.results-table .tag {
+  margin-left: var(--s-2);
+}
+.recommendation h3 {
+  font-size: var(--fs-md);
+}
+.trial-settings-form {
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .trial-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trial-save {
+    position: static;
+  }
+}
+@media (max-width: 720px) {
+  .estimate-meters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .estimate-meters .meter--main {
+    grid-column: 1 / -1;
+  }
+}

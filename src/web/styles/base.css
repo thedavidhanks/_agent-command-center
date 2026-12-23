@@ -13,7 +13,8 @@ html {
   background: var(--ground);
   -webkit-text-size-adjust: 100%;
   text-rendering: optimizeLegibility;
-  scroll-padding-top: calc(var(--rail-h) + var(--s-4));
+  /* Shell.tsx writes the rail's measured height to --rail-live. The token is the fallback before the first measure. */
+  scroll-padding-top: calc(var(--rail-live, var(--rail-h)) + var(--s-4));
 }
 
 body {
@@ -354,7 +355,8 @@ main:focus {
     display: none;
   }
   html {
-    scroll-padding-top: 7rem;
+    /* The wrapped rail is about 12.5rem tall at 390px. The fallback covers it until Shell.tsx measures the rail. */
+    scroll-padding-top: calc(var(--rail-live, 12.5rem) + var(--s-3));
   }
 }
 

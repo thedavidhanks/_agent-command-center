@@ -11,6 +11,9 @@
 // 4. Dismiss takes an optional reason. Later moves the finding to a lower rack.
 // 5. The side column lists applied changes with their before and after sign
 //    rates, the judge's status, and today's judge cost.
+// 6. Milestone M16 adds the Phase 6 panels from ReviewAgents.tsx: agent
+//    suggestions, adopted agents, recent trials, and a link to the usage
+//    records (spec section 6.20, items 12 to 32).
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ApplyPreview, Finding, FindingGroup, FlaggedConversation, InteractionsReport, JudgeStatus, ManualChange, AppliedChange } from '../../shared/review';
 import { subscribeEvents } from '../api';
@@ -23,6 +26,7 @@ import {
   effectVerdict,
   evidenceLabel,
   findingHolder,
+  findingSourceLabel,
   findingStateSentence,
   formatPerTask,
   isGlobalKind,
@@ -37,6 +41,7 @@ import {
 import { HttpError } from '../phase3-api';
 import { reviewApi, type ReviewOverview } from '../review-api';
 import { Link } from '../router';
+import { AdoptedAgentsPanel, AgentSuggestionsPanel, TrialsPanel, UsageSummaryPanel, usePhase6 } from './ReviewAgents';
 
 const RELOAD_ON = new Set(['hello', 'finding.created', 'finding.updated', 'findings.count', 'judge.finished', 'review.signs']);
 
@@ -272,7 +277,7 @@ function FindingBody({ f, onChanged, onMessage }: { f: Finding; onChanged: (f: F
     <div className="strip-body" id={`finding-body-${f.id}`}>
       {f.reason && (
         <p>
-          <span className="prompt-label">Your reason</span>
+          <span className="prompt-label">{f.source === 'adoption' ? 'Live and trial numbers' : f.source === 'dave' ? 'Your reason' : 'Reason'}</span>
           {f.reason}
         </p>
       )}
@@ -403,7 +408,7 @@ function FindingStrip({ f, open, onToggle, onChanged, onMessage }: { f: Finding;
           {f.signKind && <span className="tag">{SIGN_LABEL[f.signKind]}</span>}
           {f.proposal && <span className="tag">{TARGET_LABEL[f.proposal.kind]}</span>}
           {isGlobalKind(f.proposal?.kind) && <span className="tag tag--warn">you edit it by hand</span>}
-          <span>{f.source === 'dave' ? 'from your flag' : f.source === 'always_allow' ? 'from repeated approvals' : 'from the judge'}</span>
+          <span data-testid="finding-source">{findingSourceLabel(f.source)}</span>
         </span>
       </button>
       <span className="strip-time" title={`Found ${new Date(f.createdAt).toLocaleString()}`}>
@@ -678,6 +683,7 @@ export function ReviewPage() {
   const [openIds, setOpenIds] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<Msg>(null);
   const id = useId();
+  const phase6 = usePhase6();
 
   const load = useCallback(() => {
     reviewApi.overview().then(
@@ -814,6 +820,19 @@ export function ReviewPage() {
             )}
           </section>
 
+          <AgentSuggestionsPanel
+            suggestions={phase6.suggestions}
+            advisor={phase6.advisor}
+            onSuggestion={(x) => phase6.setSuggestions((cur) => (cur ? cur.map((y) => (y.id === x.id ? x : y)) : cur))}
+            onAdvisor={phase6.setAdvisor}
+          />
+          <AdoptedAgentsPanel adoptions={phase6.adoptions} />
+          {phase6.error && (
+            <p role="alert" className="error">
+              {phase6.error}
+            </p>
+          )}
+
           <section className="panel" aria-labelledby={`${id}-allow`} data-testid="always-allow">
             <div className="panel-head">
               <h2 id={`${id}-allow`}>&ldquo;Always allow&rdquo; proposals</h2>
@@ -832,8 +851,10 @@ export function ReviewPage() {
 
           <SignsPanel conversations={data.conversations} />
         </div>
-        <aside className="review-side" aria-label="Results and the judge">
+        <aside className="review-side" aria-label="Results, trials, usage, and the judge">
           <InteractionsPanel report={data.interactions} />
+          <TrialsPanel trials={phase6.trials} />
+          <UsageSummaryPanel groups={phase6.groups} />
           <AppliedPanel changes={data.applied} />
           <JudgePanel judge={data.judge} />
         </aside>

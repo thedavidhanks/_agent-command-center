@@ -18,7 +18,7 @@
 import type { VscodeLink } from '../../shared/history.js';
 
 export const UNVERIFIED_NOTE =
-  'Dave has not tested this link format yet (spike 8). If VS Code does not open the folder, try the other link, or attach to the container from VS Code by hand.';
+  'This link format has not been tested on your machines yet.';
 
 export function hexUtf8(text: string): string {
   return Buffer.from(text, 'utf8').toString('hex');
