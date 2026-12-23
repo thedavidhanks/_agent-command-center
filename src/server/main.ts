@@ -1,0 +1,36 @@
+// Starts the ACC server. The host is always 127.0.0.1 (spec section 10, item 1).
+import { buildApp } from './app.js';
+import { loadConfig } from './config.js';
+import { createContext } from './context.js';
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const ctx = createContext(config, {
+    log: (msg, extra) => console.warn(msg, extra ?? ''),
+  });
+  const app = await buildApp({ ...ctx, logger: true });
+
+  const shutdown = async (signal: string) => {
+    app.log.info(`received ${signal}, shutting down`);
+    await app.close();
+    ctx.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  await app.listen({ host: config.host, port: config.port });
+  app.log.info(
+    { instance: config.instance, db: config.dbPath, workspace: config.workspaceDir },
+    'Agent Command Center is running',
+  );
+
+  // Index at startup and every 10 minutes (spec section 6.2, item 6).
+  ctx.indexer.run('startup').catch((err: unknown) => app.log.error(err, 'startup index failed'));
+  ctx.indexer.start();
+}
+
+main().catch((err: unknown) => {
+  console.error(err);
+  process.exit(1);
+});
