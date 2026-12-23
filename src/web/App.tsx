@@ -1,8 +1,10 @@
-// The home page: a search bar and the project list (spec section 6.16).
+// The home page: a search bar, the "needs you" list, and the project list
+// (spec sections 6.9 and 6.16).
 // A later milestone redesigns every page with the impeccable skill, so this
 // page stays plain.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { IndexStatus, Project } from '../shared/types';
+import { AlertCountBadge, NeedsYou, SigninPanel, useAlerts } from './alerts';
 import { api, subscribeEvents } from './api';
 
 function groupByTopFolder(projects: Project[]): [string, Project[]][] {
@@ -43,6 +45,7 @@ export function App() {
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [progress, setProgress] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const alerts = useAlerts(subscribeEvents);
 
   const load = useCallback(() => {
     api.projects().then(setProjects, (e: Error) => setError(e.message));
@@ -86,6 +89,7 @@ export function App() {
     <main>
       <header>
         <h1>Agent Command Center</h1>
+        <AlertCountBadge counts={alerts.list.counts} />
         <button type="button" onClick={() => api.reindex().then(load, (e: Error) => setError(e.message))}>
           Re-index
         </button>
@@ -106,6 +110,9 @@ export function App() {
       </label>
 
       {error && <p role="alert" className="error">{error}</p>}
+      {alerts.error && <p role="alert" className="error">{alerts.error}</p>}
+
+      <NeedsYou list={alerts.list} reload={alerts.reload} />
 
       {results ? (
         <section>
@@ -123,6 +130,8 @@ export function App() {
           ))}
         </section>
       )}
+
+      <SigninPanel />
     </main>
   );
 }
