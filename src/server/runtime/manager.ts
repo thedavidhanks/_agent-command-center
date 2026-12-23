@@ -269,8 +269,18 @@ export class RuntimeManager {
   async checkCapability(projectId: number): Promise<CapabilityResult> {
     const project = this.project(projectId);
     if (!project.hasDevcontainer) throw new RuntimeError('This project has no dev container of its own to check.', null, 400);
-    const { info, probe, remoteUser } = await this.startDevcontainer(project);
-    return this.runCapability(project, info, probe, remoteUser);
+    // When the project uses its ACC container, the runtime row keeps tracking
+    // that container. The check then only stores its result, and ACC stops a
+    // repo container that it started just for the check.
+    const record = this.choiceFor(project) === 'devcontainer';
+    const { info, probe, remoteUser, startedNow } = await this.startDevcontainer(project, record);
+    try {
+      return await this.runCapability(project, info, probe, remoteUser);
+    } finally {
+      if (!record && startedNow && !this.otherInstanceLabel(info)) {
+        await this.docker.stop(info.id).catch((e: unknown) => this.log('could not stop the checked container', { error: String(e) }));
+      }
+    }
   }
 
   /** Stores Dave's container choice (spec 6.4, "both kinds", item 5). */
@@ -429,15 +439,22 @@ export class RuntimeManager {
   }
 
   /** Finds, starts, or builds the repo dev container, then probes it. */
-  private async startDevcontainer(project: Project): Promise<{ info: ContainerInfo; probe: ProbeFacts; remoteUser: string; startedNow: boolean }> {
-    const hostPath = project.hostPath!;
+  private async startDevcontainer(
+    project: Project,
+    record = true,
+  ): Promise<{ info: ContainerInfo; probe: ProbeFacts; remoteUser: string; startedNow: boolean }> {
+    const hostPath = project.hostPath;
+    if (!hostPath) throw new RuntimeError('ACC does not know the host path of this project.', 'Set HOST_WORKSPACE_DIR and restart ACC (spec section 6.5).');
     const projectId = project.id;
-    this.setState(projectId, 'devcontainer', 'starting', null);
+    const setState = (state: RuntimeState) => {
+      if (record) this.setState(projectId, 'devcontainer', state, null);
+    };
+    setState('starting');
     let info = await this.findRepoContainer(hostPath);
     let startedNow = false;
     if (!info) {
       if (!project.hasDevcontainer) throw new RuntimeError('The project has no dev container config.', null, 400);
-      this.setState(projectId, 'devcontainer', 'building', null);
+      setState('building');
       const up = await buildDevcontainer({
         runner: this.opts.cli ?? this.docker.runner,
         binary: this.opts.devcontainerBinary,
@@ -460,7 +477,7 @@ export class RuntimeManager {
     const meta = parseDevcontainerMetadata(info.labels[METADATA_LABEL]);
     const remoteUser = resolveRemoteUser(meta, info);
     const probe = await probeContainer(this.docker, info.id, remoteUser, this.githubLogins());
-    this.recordStart(project.id, 'devcontainer', info, startedNow);
+    if (record) this.recordStart(project.id, 'devcontainer', info, startedNow);
     return { info, probe, remoteUser, startedNow };
   }
 

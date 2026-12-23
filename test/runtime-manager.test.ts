@@ -121,6 +121,21 @@ describe('RuntimeManager with a fake Docker CLI', () => {
       expect((await ctx.runtime.status(id('alpha'))).recommended).toBe('acc');
     });
 
+    it('checks the repo container of a project on its ACC container without losing track of it', async () => {
+      const alpha = id('alpha');
+      ctx.runtime.chooseContainer(alpha, 'acc');
+      const acc = await ctx.runtime.ensureRunning(alpha);
+      expect(acc.containerName).toBe('acc-dev-alpha');
+      const repo = addRepoContainer();
+      const result = await ctx.runtime.checkCapability(alpha);
+      expect(result.containerName).toBe('vsc-alpha');
+      // ACC started the repo container only for the check, so it stops it again.
+      expect(repo.State.Running).toBe(false);
+      const status = await ctx.runtime.status(alpha);
+      expect(status).toMatchObject({ choice: 'acc', containerName: 'acc-dev-alpha', state: 'running', recommended: 'devcontainer' });
+      expect((await ctx.runtime.getHandle(alpha))?.containerId).toBe(acc.containerId);
+    });
+
     it('does not mark a container that was already running as started by ACC', async () => {
       addRepoContainer({ running: true });
       const handle = await ctx.runtime.ensureRunning(id('alpha'));
