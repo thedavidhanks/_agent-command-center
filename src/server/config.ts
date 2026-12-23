@@ -24,6 +24,8 @@ export interface Config {
   vertexRegion: string;
   /** Folder that holds the built front end. */
   webDistDir: string;
+  /** Extra Claude binaries as `<platform>/claude`, for containers of other architectures (spec 6.6, item 3). */
+  claudeBinariesDir: string;
 }
 
 const DEFAULT_PORTS: Record<Instance, number> = { daily: 4317, dev: 4318 };
@@ -61,6 +63,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostUserProfile: env.HOST_USERPROFILE?.trim() || null,
     vertexProjectId: env.ANTHROPIC_VERTEX_PROJECT_ID?.trim() || null,
     vertexRegion: env.CLOUD_ML_REGION?.trim() || 'global',
+    claudeBinariesDir: env.ACC_CLAUDE_BINARIES_DIR || '/opt/acc/claude',
     webDistDir: env.ACC_WEB_DIST_DIR || path.join(findPackageRoot(import.meta.dirname), 'dist', 'web'),
   };
 }

@@ -19,8 +19,8 @@ describe('Indexer', () => {
     fake = new FakeDescriber();
     ctx = createContext(f.config, { describer: fake });
   });
-  afterEach(() => {
-    ctx.close();
+  afterEach(async () => {
+    await ctx.close();
     f.cleanup();
   });
 
