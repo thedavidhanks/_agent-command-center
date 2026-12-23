@@ -8,7 +8,7 @@ import type { Project } from '../../shared/types';
 import { api } from '../api';
 import { useAlerts } from '../alerts-store';
 import { waited } from '../lib/format';
-import { SHORTCUTS, queueKey, step } from '../lib/keyboard';
+import { SHORTCUTS, isTextEntry, optionKey, queueKey, step } from '../lib/keyboard';
 import { Link } from '../router';
 import type { Prompt } from '../sessions/types';
 import { CopyIcon, KeyboardIcon } from './icons';
@@ -70,6 +70,9 @@ interface StripProps {
   onLater: () => void;
   onResolve: () => void;
   onAnswered: (p: Prompt) => void;
+  /** ACC cannot answer this prompt alert, so Done dismisses it. */
+  dismissable: boolean;
+  onAnswerable: (ok: boolean) => void;
   promptHandle: React.Ref<PromptHandle | null>;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }
@@ -124,7 +127,12 @@ function AlertStrip(props: StripProps) {
             </div>
           )}
           {isPrompt(alert) && alert.promptId !== null && (
-            <PromptById promptId={alert.promptId} onAnswered={props.onAnswered} handle={props.promptHandle} />
+            <PromptById
+              promptId={alert.promptId}
+              onAnswered={props.onAnswered}
+              handle={props.promptHandle}
+              onAnswerable={props.onAnswerable}
+            />
           )}
           {isPrompt(alert) && alert.promptId === null && (
             <p className="notice">ACC no longer holds this prompt. Answer it where the agent runs, or mark it done.</p>
@@ -135,7 +143,7 @@ function AlertStrip(props: StripProps) {
                 Later <kbd>l</kbd>
               </button>
             )}
-            {!isPrompt(alert) && (
+            {(!isPrompt(alert) || props.dismissable) && (
               <button type="button" className="btn btn-primary" onClick={props.onResolve}>
                 Done <kbd>d</kbd>
               </button>
@@ -159,8 +167,7 @@ function AlertStrip(props: StripProps) {
 
 function isField(el: Element | null): boolean {
   if (!el) return false;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
+  return isTextEntry(el.tagName, el.getAttribute('type'), (el as HTMLElement).isContentEditable);
 }
 
 export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
@@ -173,6 +180,12 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
   const buttons = useRef(new Map<number, HTMLButtonElement>());
   const promptHandle = useRef<PromptHandle | null>(null);
   const bay = useRef<HTMLElement>(null);
+  // Prompt alerts that ACC cannot answer here. Done dismisses them with force.
+  const [unanswerable, setUnanswerable] = useState<ReadonlySet<number>>(new Set());
+  // Alerts with a Later or Done request in flight. A second press must not send another.
+  const busy = useRef(new Set<number>());
+  // The strip to focus after React commits the next render.
+  const pendingFocus = useRef<number | null>(null);
 
   const all = [...list.needYou, ...list.later];
   const ids = all.map((a) => a.id);
@@ -193,10 +206,35 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
     if (selectedId !== null && !ids.includes(selectedId)) setSelectedId(null);
   }, [ids.join(','), openId, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Focus waits for the commit, because the strip may move between lists or
+  // arrive in the same reload. Moving lists remounts its button.
   const focusStrip = useCallback((id: number | null) => {
     if (id === null) return;
-    requestAnimationFrame(() => buttons.current.get(id)?.focus());
+    const el = buttons.current.get(id);
+    if (el && el.isConnected) {
+      pendingFocus.current = null;
+      el.focus();
+    } else pendingFocus.current = id;
   }, []);
+  useEffect(() => {
+    const id = pendingFocus.current;
+    if (id === null) return;
+    const el = buttons.current.get(id);
+    if (el && el.isConnected) {
+      pendingFocus.current = null;
+      el.focus();
+    }
+  });
+
+  const dismissable = (a: Alert) => isPrompt(a) && (a.promptId === null || unanswerable.has(a.id));
+  const setAnswerable = (id: number) => (ok: boolean) =>
+    setUnanswerable((cur) => {
+      if (ok !== cur.has(id)) return cur;
+      const next = new Set(cur);
+      if (ok) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const act = (p: Promise<unknown>) =>
     p.then(
@@ -210,8 +248,15 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
     setSelectedId(nextId);
     if (nextId !== null) {
       void api.openAlert(nextId).catch(() => {});
-      if (keepFocus) focusStrip(nextId);
+      // The strip renders after this state change, so focus waits for the commit.
+      if (keepFocus) pendingFocus.current = nextId;
     }
+  };
+
+  const once = (a: Alert, run: () => Promise<unknown>) => {
+    if (busy.current.has(a.id)) return;
+    busy.current.add(a.id);
+    void act(run()).finally(() => busy.current.delete(a.id));
   };
 
   const toggle = (a: Alert) => {
@@ -221,11 +266,19 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
       return;
     }
     setOpenId(a.id);
-    act(api.openAlert(a.id).then(() => reload()));
+    act(
+      api
+        .openAlert(a.id)
+        .then(() => reload())
+        .then(() => {
+          // Opening a postponed alert moves its strip from Later to the main list.
+          if (a.postponed) pendingFocus.current = a.id;
+        }),
+    );
   };
 
   const later = (a: Alert) =>
-    act(
+    once(a, () =>
       api.laterAlert(a.id).then(async (r) => {
         await reload();
         openNext(r.nextAlertId, true);
@@ -233,8 +286,8 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
     );
 
   const resolve = (a: Alert) =>
-    act(
-      api.resolveAlert(a.id).then(async (r) => {
+    once(a, () =>
+      api.resolveAlert(a.id, { force: dismissable(a) }).then(async (r) => {
         await reload();
         openNext(r.nextAlertId, true);
       }),
@@ -249,6 +302,7 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
   // Keyboard shortcuts for the queue.
   const stateRef = useRef({ all, openId, selectedId });
   stateRef.current = { all, openId, selectedId };
+  // The handler is re-added after every render, so it always sees fresh state.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const active = document.activeElement;
@@ -256,8 +310,11 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
       const inBay = !!(bay.current && active && bay.current.contains(active));
       // Number keys pick a question option while the bay holds focus.
       const { all: alerts, openId: open, selectedId: sel } = stateRef.current;
-      if (!inField && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && open !== null) {
-        promptHandle.current?.pick(Number(e.key) - 1);
+      // With nothing focused, as after a page load, the open alert still takes number keys.
+      const idle = !active || active === document.body;
+      const option = optionKey(e, { inField, inBay: inBay || idle });
+      if (option !== null && open !== null) {
+        promptHandle.current?.pick(option);
         e.preventDefault();
         return;
       }
@@ -283,7 +340,7 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
           if (current && !current.postponed) later(current);
           break;
         case 'resolve':
-          if (current && !isPrompt(current)) resolve(current);
+          if (current && (!isPrompt(current) || dismissable(current))) resolve(current);
           break;
         case 'allowOnce':
           if (current && current.id === open) promptHandle.current?.allowOnce();
@@ -322,6 +379,8 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
       onLater={() => later(a)}
       onResolve={() => resolve(a)}
       onAnswered={answered(a)}
+      dismissable={dismissable(a)}
+      onAnswerable={setAnswerable(a.id)}
       promptHandle={openId === a.id ? promptHandle : null}
       buttonRef={(el) => {
         if (el) buttons.current.set(a.id, el);
@@ -333,7 +392,9 @@ export function NeedsYou({ projects }: { projects: Map<number, Project> }) {
   return (
     <section className="bay" id="needs-you" aria-labelledby="needs-you-title" ref={bay}>
       <div className="bay-head">
-        <h1 id="needs-you-title">Needs you</h1>
+        <h1 id="needs-you-title" tabIndex={-1}>
+          Needs you
+        </h1>
         <span className="bay-count" data-testid="bay-count">
           {countsLabel(list.counts)}
         </span>

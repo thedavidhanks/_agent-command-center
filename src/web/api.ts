@@ -22,8 +22,12 @@ export const api = {
   openAlert: (id: number) => getJson<{ alert: Alert; counts: AlertCounts }>(`/api/alerts/${id}/open`, { method: 'POST' }),
   laterAlert: (id: number) =>
     getJson<{ alert: Alert; nextAlertId: number | null; counts: AlertCounts }>(`/api/alerts/${id}/later`, { method: 'POST' }),
-  resolveAlert: (id: number) =>
-    getJson<{ alert: Alert; nextAlertId: number | null; counts: AlertCounts }>(`/api/alerts/${id}/resolve`, { method: 'POST' }),
+  /** `force` dismisses a prompt alert that ACC cannot answer (spec section 6.9). */
+  resolveAlert: (id: number, opts: { force?: boolean } = {}) =>
+    getJson<{ alert: Alert; nextAlertId: number | null; counts: AlertCounts }>(
+      `/api/alerts/${id}/resolve${opts.force ? '?force=1' : ''}`,
+      { method: 'POST' },
+    ),
   signin: () => getJson<SigninSnapshot>('/api/settings/signin'),
   saveSignin: (patch: Partial<SigninSettingsValues>) =>
     getJson<SigninSnapshot>('/api/settings/signin', {
@@ -123,6 +127,8 @@ function connect(): void {
     }
   };
   socket.onclose = () => {
+    // A socket closed on purpose may finish closing after a newer one opened.
+    if (hub.socket !== socket) return;
     hub.socket = null;
     if (hub.listeners.size === 0) return;
     setStatus('reconnecting');

@@ -205,6 +205,7 @@ function QuestionBlock(props: {
   draft: QuestionDraft;
   onChange: (d: QuestionDraft) => void;
   numbered: boolean;
+  onActivate: () => void;
 }) {
   const { q, index, draft, onChange } = props;
   const name = useId();
@@ -214,7 +215,7 @@ function QuestionBlock(props: {
     if (draft.useOther) otherRef.current?.focus();
   }, [draft.useOther]);
   return (
-    <fieldset className="question">
+    <fieldset className={`question${props.numbered ? ' is-active' : ''}`} onFocus={props.onActivate}>
       <legend>
         {q.header && <span className="tag">{q.header}</span>} <span className="question-text">{q.question}</span>
       </legend>
@@ -280,6 +281,8 @@ export function QuestionAnswer({ prompt, onAnswered, handle }: Props) {
   const [drafts, setDrafts] = useState<QuestionDraft[]>(() => questions.map(emptyDraft));
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState('');
+  // Number keys act on the active question. Its options show the key hints.
+  const [active, setActive] = useState(0);
   const { busy, error, submit } = useSubmit(prompt, onAnswered);
   const { answer, missing } = buildAnswer(questions, drafts);
 
@@ -289,15 +292,14 @@ export function QuestionAnswer({ prompt, onAnswered, handle }: Props) {
     allowOnce: () => {},
     allowAlways: () => {},
     startDeny: () => setDenying(true),
-    // Number keys pick an option in the first question that has no answer yet.
+    // A number key picks an option in the active question. After a single
+    // choice the next question becomes active, so 1 then 2 answers two questions.
     pick: (n: number) => {
-      const qi = Math.max(
-        0,
-        questions.findIndex((q) => missing.includes(q.question)),
-      );
-      const q = questions[qi];
+      const q = questions[active];
       const opt = q?.options[n];
-      if (q && opt) setDraft(qi, toggleOption(q, drafts[qi] ?? emptyDraft(), opt.label));
+      if (!q || !opt) return;
+      setDraft(active, toggleOption(q, drafts[active] ?? emptyDraft(), opt.label));
+      if (!q.multiSelect && active < questions.length - 1) setActive(active + 1);
     },
   }));
 
@@ -319,7 +321,15 @@ export function QuestionAnswer({ prompt, onAnswered, handle }: Props) {
       }}
     >
       {questions.map((q, i) => (
-        <QuestionBlock key={q.question} q={q} index={i} draft={drafts[i] ?? emptyDraft()} onChange={(d) => setDraft(i, d)} numbered={i === 0 || questions.length === 1} />
+        <QuestionBlock
+          key={q.question}
+          q={q}
+          index={i}
+          draft={drafts[i] ?? emptyDraft()}
+          onChange={(d) => setDraft(i, d)}
+          numbered={i === active}
+          onActivate={() => setActive(i)}
+        />
       ))}
       {denying ? (
         <div className="prompt-form">
@@ -371,7 +381,18 @@ export function PromptAnswer(props: Props) {
 }
 
 /** Loads a prompt by ID and shows the right answer form, or an honest state when sessions are missing. */
-export function PromptById({ promptId, onAnswered, handle }: { promptId: number; onAnswered: (p: Prompt) => void; handle?: Ref<PromptHandle | null> }) {
+export function PromptById({
+  promptId,
+  onAnswered,
+  handle,
+  onAnswerable,
+}: {
+  promptId: number;
+  onAnswered: (p: Prompt) => void;
+  handle?: Ref<PromptHandle | null>;
+  /** Reports whether ACC can answer the prompt here. The strip offers Done when it cannot. */
+  onAnswerable?: (ok: boolean) => void;
+}) {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -398,6 +419,13 @@ export function PromptById({ promptId, onAnswered, handle }: { promptId: number;
       live = false;
     };
   }, [promptId]);
+
+  const answerable = state === 'loading' || (state === 'ready' && prompt?.status === 'open');
+  const report = useRef(onAnswerable);
+  report.current = onAnswerable;
+  useEffect(() => {
+    report.current?.(answerable);
+  }, [answerable]);
 
   if (state === 'loading') return <p className="muted">Loading the prompt…</p>;
   if (state === 'unavailable') {

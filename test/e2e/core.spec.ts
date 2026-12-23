@@ -77,8 +77,37 @@ test('Dave can clear the queue from the keyboard', async ({ page, request }) => 
   // j selects the postponed alert, and o opens it. Opening it moves it out of Later (spec section 6.9, item 11).
   await page.keyboard.press('j');
   await page.keyboard.press('o');
-  await expect(page.getByTestId('needs-you-list').getByRole('button', { name: /Finished/ })).toHaveAttribute('aria-expanded', 'true');
+  const reopened = page.getByTestId('needs-you-list').getByRole('button', { name: /Finished/ });
+  await expect(reopened).toHaveAttribute('aria-expanded', 'true');
   await expect(page).toHaveTitle('(1) Agent Command Center');
+  // The strip moved lists, and focus followed it.
+  await expect(reopened).toBeFocused();
+});
+
+test('A held key clears only one alert', async ({ page, request }) => {
+  await seedAlert(request, { kind: 'task_done', title: 'Finished: one' });
+  await seedAlert(request, { kind: 'task_done', title: 'Finished: two' });
+  await page.goto('/');
+  const list = page.getByTestId('needs-you-list');
+  await expect(list.getByTestId('alert-strip')).toHaveCount(2);
+  await page.keyboard.down('d');
+  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  // A second keydown without a keyup is a browser repeat.
+  await page.keyboard.down('d');
+  await page.keyboard.down('d');
+  await page.keyboard.up('d');
+  await page.waitForTimeout(300);
+  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+});
+
+test('Done dismisses a prompt alert that ACC cannot answer', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await seedAlert(request, { kind: 'permission', title: 'Allow Bash: npm test', projectId: pid });
+  await page.goto('/');
+  const list = page.getByTestId('needs-you-list');
+  await expect(list).toContainText('ACC no longer holds this prompt.');
+  await page.keyboard.press('d');
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
 });
 
 test('The project page renders the task preview that the start button names', async ({ page, request }) => {

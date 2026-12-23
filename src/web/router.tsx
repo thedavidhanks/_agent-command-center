@@ -13,14 +13,22 @@ function subscribe(cb: () => void): () => void {
   };
 }
 
+// Counts every navigate() call, including one to the page already shown. A
+// page can react to a repeated link, such as the header count's /#needs-you.
+let navigations = 0;
+
 function notify(): void {
+  navigations += 1;
   for (const l of [...listeners]) l();
 }
 
 /** Opens a page. `replace` swaps the current history entry instead of adding one. */
 export function navigate(to: string, opts: { replace?: boolean } = {}): void {
-  const current = location.pathname + location.search;
-  if (to === current) return;
+  const current = location.pathname + location.search + location.hash;
+  if (to === current) {
+    notify();
+    return;
+  }
   const samePath = new URL(to, location.href).pathname === location.pathname;
   if (opts.replace) history.replaceState(null, '', to);
   else history.pushState(null, '', to);
@@ -31,6 +39,11 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
 /** The current path, such as "/tasks/4". */
 export function usePathname(): string {
   return useSyncExternalStore(subscribe, () => location.pathname);
+}
+
+/** A number that changes on every navigation, even to the same address. */
+export function useNavigationCount(): number {
+  return useSyncExternalStore(subscribe, () => navigations);
 }
 
 /** The current query string, such as "?q=climb". */

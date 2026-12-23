@@ -170,6 +170,11 @@ export function ChatPanel({ s }: { s: TaskSessions }) {
       {s.state === 'error' && <p className="error">{s.error}</p>}
       {s.state === 'ready' && (
         <>
+          {s.messagesError && (
+            <p role="alert" className="error">
+              {s.messagesError}
+            </p>
+          )}
           <ol className="chat-log" ref={log} aria-label="Conversation" aria-live="polite" aria-relevant="additions">
             {entries.length === 0 && (
               <li className="chat-empty">

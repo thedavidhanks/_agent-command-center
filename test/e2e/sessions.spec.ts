@@ -96,7 +96,10 @@ test('A question shows its options, marks the recommended one, and accepts an Ot
   await expect(send).toBeDisabled();
   await page.keyboard.press('1');
   await expect(list.getByRole('radio', { name: /V scale/ })).toBeChecked();
-  await list.getByRole('checkbox', { name: /Route list/ }).check();
+  // A single choice makes the next question active, so the next number key answers it.
+  await page.keyboard.press('1');
+  await expect(list.getByRole('checkbox', { name: /Route list/ })).toBeChecked();
+  await expect(list.getByRole('radio', { name: /V scale/ })).toBeChecked();
   await list.getByRole('group', { name: /Which pages need the filter/ }).getByRole('checkbox', { name: /Other/ }).check();
   await list.getByLabel('Your own answer to: Which pages need the filter?').fill('The leaderboard');
   await expect(send).toBeEnabled();

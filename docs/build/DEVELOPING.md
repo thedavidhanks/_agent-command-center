@@ -152,13 +152,16 @@ The needs-you bay on Home answers these keys outside a text field.
 
 1. `j` and `k` move between alerts. The arrow keys do the same while focus is in the bay.
 2. `o` or Enter opens or closes the selected alert.
-3. `l` moves the alert to Later, and `d` marks a non-prompt alert done.
-4. `y` allows an open permission prompt once, and `a` opens "allow always".
-5. `n` opens the deny reason. Enter in the reason field sends it.
-6. `1` to `9` pick an option in an open question.
-7. `/` moves to the search bar from any page. `?` shows the key list.
+3. `l` moves the alert to Later.
+4. `d` marks the alert done. A prompt alert offers Done only when ACC cannot answer it, and then Done dismisses it with `?force=1`.
+5. `y` allows an open permission prompt once, and `a` opens "allow always".
+6. `n` opens the deny reason. Enter in the reason field sends it.
+7. `1` to `9` pick an option in the active question. Focus must be in the bay or on nothing. A single choice makes the next question active.
+8. `/` moves to the search bar from any page. `?` shows the key list.
 
 After Later, Done, or an answer, the next alert opens and takes focus (spec section 6.9, item 7).
+A held key repeats only `j`, `k`, and the arrow keys. Every other key needs a fresh press, so a held key cannot act on the alert that opens next.
+Radio buttons and checkboxes do not count as text fields, so the keys keep working after Dave clicks an option.
 
 ### Browser tests
 

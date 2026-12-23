@@ -7,7 +7,7 @@ import { api, subscribeEvents } from '../api';
 import { NeedsYou } from '../components/NeedsYou';
 import { RefreshIcon } from '../components/icons';
 import { localTime, plural } from '../lib/format';
-import { Link, useSearch } from '../router';
+import { Link, useNavigationCount, useSearch } from '../router';
 import { tasksApi } from '../tasks-api';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'active', waiting: 'waiting on Dave', done: 'done' };
@@ -137,19 +137,33 @@ export function HomePage() {
       setResults(null);
       return;
     }
+    // A response for an older query must not replace the current results.
+    let live = true;
     const handle = setTimeout(() => {
       api.search(query).then(
-        (r) => setResults(r.map((x) => x.project)),
-        (e: Error) => setError(e.message),
+        (r) => {
+          if (live) setResults(r.map((x) => x.project));
+        },
+        (e: Error) => {
+          if (live) setError(e.message);
+        },
       );
     }, 120);
-    return () => clearTimeout(handle);
+    return () => {
+      live = false;
+      clearTimeout(handle);
+    };
   }, [query, projects]);
 
-  // A link to /#needs-you moves focus to the bay.
+  // A link to /#needs-you scrolls to the bay and moves focus to its heading.
+  // It also works when Home is already open.
+  const navigations = useNavigationCount();
   useEffect(() => {
-    if (location.hash === '#needs-you') document.getElementById('needs-you-title')?.scrollIntoView({ block: 'start' });
-  }, [search]);
+    if (location.hash !== '#needs-you') return;
+    const title = document.getElementById('needs-you-title');
+    title?.scrollIntoView({ block: 'start' });
+    title?.focus({ preventScroll: true });
+  }, [search, navigations]);
 
   const byId = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p])), [projects]);
   const visible = useMemo(() => {

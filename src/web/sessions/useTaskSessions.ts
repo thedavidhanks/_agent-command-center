@@ -13,6 +13,8 @@ export type SessionsState = 'loading' | 'ready' | 'unavailable' | 'error';
 export interface TaskSessions {
   state: SessionsState;
   error: string | null;
+  /** A failed load of the selected conversation's messages. The rest of the panel keeps working. */
+  messagesError: string | null;
   conversations: Conversation[];
   selected: Conversation | null;
   select: (id: number) => void;
@@ -35,6 +37,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
   const [draftNew, setDraftNew] = useState(false);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [helpers, setHelpers] = useState<HelperUsage[]>([]);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const convIds = useRef<Set<number>>(new Set());
 
@@ -85,19 +88,26 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
   }, [loadConversations, reloadPrompts, fail]);
 
   // Load the selected conversation's messages and helpers.
+  // Live messages that arrive during the fetch merge with its result, so none is lost.
   useEffect(() => {
-    if (selectedId === null || state !== 'ready') {
-      setMessages([]);
-      setHelpers([]);
-      return;
-    }
+    setMessages([]);
+    setHelpers([]);
+    setMessagesError(null);
+    if (selectedId === null || state !== 'ready') return;
     let live = true;
-    sessionsApi.messages(selectedId).then((m) => live && setMessages(m), fail);
+    sessionsApi.messages(selectedId).then(
+      (m) => {
+        if (live) setMessages((cur) => mergeMessages(cur, m));
+      },
+      (e: Error) => {
+        if (live) setMessagesError(`ACC could not load the messages: ${e.message}`);
+      },
+    );
     sessionsApi.conversation(selectedId).then((r) => live && setHelpers(r.helpers), () => {});
     return () => {
       live = false;
     };
-  }, [selectedId, state, fail]);
+  }, [selectedId, state]);
 
   // Live updates.
   const selectedRef = useRef(selectedId);
@@ -111,7 +121,12 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
           void loadConversations().then(reloadPrompts, () => {});
           if (selectedRef.current !== null) {
             const id = selectedRef.current;
-            sessionsApi.messages(id).then((m) => selectedRef.current === id && setMessages(m), () => {});
+            sessionsApi.messages(id).then(
+              (m) => {
+                if (selectedRef.current === id) setMessages((cur) => mergeMessages(cur, m));
+              },
+              () => {},
+            );
           }
           break;
         case 'conversation.created':
@@ -167,6 +182,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
   return {
     state,
     error,
+    messagesError,
     conversations,
     selected,
     select: (id) => {

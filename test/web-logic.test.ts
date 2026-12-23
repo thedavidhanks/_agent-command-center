@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergeMessages, splitFences, toEntries, toolSummary } from '../src/web/lib/chat-logic.js';
 import { formatCost, formatDuration, formatTokens, waited } from '../src/web/lib/format.js';
-import { queueKey, step } from '../src/web/lib/keyboard.js';
+import { isTextEntry, optionKey, queueKey, step } from '../src/web/lib/keyboard.js';
 import {
   buildAnswer,
   chooseOther,
@@ -122,6 +122,31 @@ describe('queueKey', () => {
   it('moves with arrows only inside the bay', () => {
     expect(queueKey({ key: 'ArrowDown' }, out)).toBeNull();
     expect(queueKey({ key: 'ArrowDown' }, { inField: false, inBay: true })).toBe('next');
+  });
+  it('lets a held key repeat only movement, so it cannot act on the next alert', () => {
+    expect(queueKey({ key: 'y', repeat: true }, out)).toBeNull();
+    expect(queueKey({ key: 'd', repeat: true }, out)).toBeNull();
+    expect(queueKey({ key: 'l', repeat: true }, out)).toBeNull();
+    expect(queueKey({ key: 'j', repeat: true }, out)).toBe('next');
+    expect(queueKey({ key: 'ArrowUp', repeat: true }, { inField: false, inBay: true })).toBe('prev');
+  });
+  it('maps number keys to options only inside the bay and never on repeat', () => {
+    const bay = { inField: false, inBay: true };
+    expect(optionKey({ key: '1' }, bay)).toBe(0);
+    expect(optionKey({ key: '9' }, bay)).toBe(8);
+    expect(optionKey({ key: '0' }, bay)).toBeNull();
+    expect(optionKey({ key: '1' }, out)).toBeNull();
+    expect(optionKey({ key: '1', repeat: true }, bay)).toBeNull();
+    expect(optionKey({ key: '1' }, { inField: true, inBay: true })).toBeNull();
+  });
+  it('treats radio buttons and checkboxes as controls, not text fields', () => {
+    expect(isTextEntry('INPUT', 'radio', false)).toBe(false);
+    expect(isTextEntry('INPUT', 'checkbox', false)).toBe(false);
+    expect(isTextEntry('INPUT', null, false)).toBe(true);
+    expect(isTextEntry('INPUT', 'search', false)).toBe(true);
+    expect(isTextEntry('TEXTAREA', null, false)).toBe(true);
+    expect(isTextEntry('BUTTON', null, false)).toBe(false);
+    expect(isTextEntry('DIV', null, true)).toBe(true);
   });
   it('steps through a list and stops at the ends', () => {
     expect(step([], null, 1)).toBeNull();

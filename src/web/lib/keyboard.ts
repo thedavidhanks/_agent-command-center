@@ -19,6 +19,8 @@ export interface KeyLike {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  /** The key is held down and the browser is repeating it. */
+  repeat?: boolean;
 }
 
 /** Where the key was pressed. */
@@ -42,13 +44,37 @@ const LETTERS: Record<string, QueueAction> = {
   '?': 'help',
 };
 
+/** Actions that a held key may repeat. Every other action needs a fresh press. */
+const REPEATABLE = new Set<QueueAction>(['next', 'prev']);
+
 export function queueKey(e: KeyLike, ctx: KeyContext): QueueAction | null {
-  if (e.key === 'Escape') return 'escape';
+  if (e.key === 'Escape') return e.repeat ? null : 'escape';
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (ctx.inField) return null;
-  if (ctx.inBay && e.key === 'ArrowDown') return 'next';
-  if (ctx.inBay && e.key === 'ArrowUp') return 'prev';
-  return LETTERS[e.key] ?? null;
+  let action: QueueAction | null = null;
+  if (ctx.inBay && e.key === 'ArrowDown') action = 'next';
+  else if (ctx.inBay && e.key === 'ArrowUp') action = 'prev';
+  else action = LETTERS[e.key] ?? null;
+  // A held key must not act on the alert that opens next.
+  if (action && e.repeat && !REPEATABLE.has(action)) return null;
+  return action;
+}
+
+/** Picks the option index for a number key, or null. Number keys work only inside the bay (or with nothing focused) and never repeat. */
+export function optionKey(e: KeyLike, ctx: KeyContext): number | null {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (ctx.inField || !ctx.inBay) return null;
+  if (!/^[1-9]$/.test(e.key)) return null;
+  return Number(e.key) - 1;
+}
+
+/** Tells a text field apart from a control that the keyboard shortcuts may pass through. */
+export function isTextEntry(tag: string, type: string | null, editable: boolean): boolean {
+  if (editable) return true;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return false;
+  const t = (type ?? 'text').toLowerCase();
+  return !['radio', 'checkbox', 'button', 'submit', 'reset'].includes(t);
 }
 
 /** The legend that the help panel shows. */
@@ -57,11 +83,11 @@ export const SHORTCUTS: { keys: string[]; does: string }[] = [
   { keys: ['k', '↑'], does: 'Moves to the previous alert.' },
   { keys: ['o', 'Enter'], does: 'Opens or closes the alert.' },
   { keys: ['l'], does: 'Moves the alert to Later.' },
-  { keys: ['d'], does: 'Marks the alert done when it is not a prompt.' },
+  { keys: ['d'], does: 'Marks the alert done. A prompt alert offers Done only when ACC cannot answer it.' },
   { keys: ['y'], does: 'Allows a permission prompt once.' },
   { keys: ['a'], does: 'Allows a permission prompt always.' },
   { keys: ['n'], does: 'Starts a denial, so you can type the reason.' },
-  { keys: ['1', '…', '9'], does: 'Picks an option in an open question.' },
+  { keys: ['1', '…', '9'], does: 'Picks an option in the active question. Focus must be in this list or nowhere.' },
   { keys: ['/'], does: 'Moves to the search bar.' },
   { keys: ['?'], does: 'Shows or hides this list.' },
   { keys: ['Esc'], does: 'Leaves a field or closes this list.' },
