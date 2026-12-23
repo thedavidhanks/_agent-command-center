@@ -28,6 +28,9 @@ async function main(): Promise<void> {
   // Index at startup and every 10 minutes (spec section 6.2, item 6).
   ctx.indexer.run('startup').catch((err: unknown) => app.log.error(err, 'startup index failed'));
   ctx.indexer.start();
+
+  // Auth checks every 15 minutes and sign-in reminders (spec section 6.8).
+  ctx.auth.start();
 }
 
 main().catch((err: unknown) => {

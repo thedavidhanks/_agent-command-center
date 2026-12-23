@@ -14,9 +14,31 @@ Run this line in every shell before `node` or `npm`:
 export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
 ```
 
+## Installing
+
+The project's `.npmrc` sets `ignore-scripts=true`.
+As a result, npm runs no install script of any dependency.
+
+1. better-sqlite3 13 ships prebuilt binaries in its `prebuilds/` folder.
+   It has binaries for Linux x64 and arm64 (glibc and musl), macOS, and Windows.
+   Its loader picks the matching binary at run time.
+2. The package also ships a `binding.gyp` file.
+   During `npm ci`, npm ignores the package's `"gypfile": false` setting, because the lockfile does not record it.
+   npm would therefore run `node-gyp rebuild`.
+3. That rebuild needs a full Python.
+   The dev container's Python lacks the `shlex` module, so the rebuild fails and `npm ci` fails with it.
+4. esbuild and rolldown get their binaries from optional platform packages.
+   They work without their install scripts.
+5. A plain `npm ci` therefore works on x64 and arm64 without Python or a compiler.
+
+A future dependency might truly need its install script.
+In that case, run `npm rebuild <package> --ignore-scripts=false` after `npm ci`, and record the reason here.
+The setting does not affect `npm test`, `npm run`, or a global install such as `npm install -g`.
+
 ## Commands
 
-1. `npm install` installs the pinned dependencies.
+1. `npm ci` installs the pinned dependencies from `package-lock.json`.
+   Use `npm install` only to add or change a dependency.
 2. `npm run dev` starts the server with `tsx watch` and starts Vite on port 5173.
    Open `http://127.0.0.1:5173`. Vite proxies `/api` and `/ws` to the server.
 3. `npm run build` builds the front end into `dist/web` and the server into `dist/node`.
@@ -45,6 +67,7 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ANTHROPIC_VERTEX_PROJECT_ID` | none | Vertex project for the indexer. Without it, indexing records an error and search uses names only. |
 | `CLOUD_ML_REGION` | `global` | Vertex region. |
 | `ACC_WEB_DIST_DIR` | `dist/web` | Folder of the built front end. |
+| `TZ` | none | The container's time zone. The sign-in reminders use it unless the `signin.timeZone` setting names a zone. Without `TZ`, Node uses UTC. |
 
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
@@ -67,7 +90,10 @@ Each test builds its own temp folder under the system temp folder.
    13. `git/` runs git against the mounted project folders (spec section 6.13).
    14. `tasks/` holds the task service, the task store, branch name proposals,
        the GitHub issue source, and the runtime git probe (spec section 6.13).
+   13. `alerts/` holds the alert service, its event wiring, its routes, and the injectable clock (spec sections 6.8 and 6.9).
+   14. `auth/` holds the sign-in settings, the auth monitor, the scheduled reminders, and their routes (spec section 6.8).
 2. `src/shared/` holds types that the server and the browser share.
+   `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
    `tasks.ts` defines the task, git, and worktree types and adds the task events.
 3. `src/web/` holds the React front end.
@@ -84,6 +110,7 @@ Each test builds its own temp folder under the system temp folder.
 4. Never edit a migration that has shipped. Add a new one with the next number.
 5. `001_core.sql` creates the core tables from spec section 6.18.
    `005_tasks.sql` adds task columns for the work mode, worktree, links, and runtime git version.
+   `004_alerts.sql` adds the runtime, helper state, details, and opened time to the alerts table.
    Later milestones add catalog items, permission bundles, warning signs,
    findings, applied changes, agent suggestions, and trials.
 
@@ -177,3 +204,91 @@ The git service therefore follows these rules.
    `src/server/tasks/runtime-git.ts`. It is passed to `createContext` as `runtimeGit`.
 8. The runtime manager also plugs in a `CommandExecutor` as `commandExecutor`.
    The issue list runs `gh issue list` through it, under the project's GitHub account.
+9. `GET /api/alerts` returns `{ needYou, later, counts }`. Both lists are in the order of spec section 6.9.
+10. `GET /api/alerts/counts` returns `{ needYou, later, openFindings }`. `openFindings` stays 0 until Phase 5.
+11. `GET /api/alerts/next` returns `{ alert }`, the first alert in the "needs you" list, or null.
+12. `GET /api/alerts/:id` returns one alert.
+13. `POST /api/alerts/:id/open` records that Dave opened the alert. Opening a postponed alert moves it out of Later.
+14. `POST /api/alerts/:id/later` postpones the alert. It returns `{ alert, nextAlertId, counts }`.
+15. `POST /api/alerts/:id/resolve` resolves the alert. It returns `{ alert, nextAlertId, counts }`.
+    The browser opens `nextAlertId` next (spec section 6.9, item 7).
+    A question or permission alert answers 409, because answering the prompt resolves it.
+    Add `?force=1` to dismiss a stale prompt alert anyway.
+16. `GET /api/settings/signin` returns the sign-in settings, the effective zone, the last Google sign-in, its end, the open reminder, and the last check results.
+17. `PUT /api/settings/signin` changes `lifetimeHours`, `eveningTime`, `morningTime`, `timeZone`, or `checkIntervalMinutes`.
+    An empty `timeZone` means the container's zone.
+18. `POST /api/settings/signin/signed-in` records a Google sign-in at the current time.
+    It stands in for the browser terminal, which will record the time itself (spec section 6.8, item 5).
+19. `POST /api/settings/signin/check` runs the auth checks in every running runtime now.
+
+## Alerts
+
+The alert service lives in `src/server/alerts/alert-service.ts`.
+`context.ts` exposes it as `ctx.alerts`.
+Other modules can call it directly or publish the events in the next section.
+
+1. `raise(input)` adds an alert. Its input names the kind, the title, and optional references.
+   An open alert with the same `dedupeKey` is updated instead of duplicated.
+   A raise does not end a postponement unless `bump: true` is set.
+   Only the hourly reminder repeat sets `bump`.
+2. `resolve(id)` and `resolveByKey(key)` resolve an alert. They return the next alert's ID.
+3. `postpone(id)` moves an alert to Later. `open(id)` records an open and ends a postponement.
+4. `list()`, `next()`, and `counts()` read the list.
+5. `setHelpersActive(conversationId, active)` moves that conversation's permission prompts between ranks 3 and 4.
+6. Each change publishes `alert.raised`, `alert.updated`, or `alert.resolved`, and then `alerts.counts`.
+
+The kinds are `signin`, `signin_reminder`, `question`, `permission`, `runtime_failed`, `conversation_error`, `container_choice`, and `task_done`.
+`sortAlerts` in `src/shared/alerts.ts` orders them by spec section 6.9, item 5.
+Within one rank, a reminder that a repeat bumped comes first, and then the longest-waiting alert comes first.
+
+An alert keeps a reference to a project, conversation, task, or prompt only when that row exists.
+The dedupe key always carries the ID, so later events still find the alert.
+
+## Events
+
+`src/shared/events.ts` defines every event.
+The alert service subscribes to the events below and imports no code from the modules that publish them.
+
+| Event | Payload | Publisher | Effect |
+|---|---|---|---|
+| `prompt.created` | `{ promptId, conversationId, projectId, kind: 'permission' \| 'question', helpersActive, source?, summary?, toolName? }` | M3 prompt broker | Raises a new alert with key `prompt:<promptId>`. It is never postponed. |
+| `prompt.updated` | `{ promptId, helpersActive?, answerInVscode? }` | M3 | Updates the prompt's alert. `answerInVscode` marks an outside prompt whose hook timed out. |
+| `prompt.answered` | `{ promptId, outcome? }` | M3 | Resolves the prompt's alert. Publish it for every final outcome, including closed in VS Code. |
+| `conversation.state` | `{ conversationId, projectId?, state, error?, errorCode?, runtimeId?, activeHelpers? }` | M3 session manager | `error` raises a conversation error. `needs_signin` joins the shared Google sign-in alert. `running`, `waiting`, `idle`, and `in_vscode` resolve the conversation's error. |
+| `conversation.helpers` | `{ conversationId, activeHelpers }` | M3 | Moves the conversation's permission prompts between ranks 3 and 4. |
+| `runtime.failed` | `{ runtimeId, projectId?, error, fixCommand? }` | M2 runtime manager | Raises a runtime failure with key `runtime-failed:<runtimeId>`. |
+| `runtime.ready` | `{ runtimeId, projectId? }` | M2 | Resolves that failure. The next conversation in the runtime runs the auth checks again. |
+| `task.done` | `{ taskId, projectId, title }` | M5 tasks | Raises a finished-task alert. |
+| `project.updated`, `index.finished` | as before | M1 | Raises or resolves container-choice alerts from `containerChoicePending`. |
+
+The alert service publishes these events.
+
+1. `alert.raised`, `alert.updated`, and `alert.resolved` carry the alert. `alert.resolved` also carries `nextAlertId`.
+2. `alerts.counts` carries `{ needYou, later, openFindings }`.
+3. `signin.recorded` carries `{ at, source }` when a Google sign-in time is recorded.
+
+## Sign-in monitor and reminders
+
+`context.ts` exposes the sign-in module as `ctx.auth`.
+`main.ts` starts it. Tests never start its timers. They call `runAll()` and `tick()` with a `FakeClock` instead.
+
+1. `ctx.auth.monitor` runs the checks of spec section 6.8, item 2, and section 6.10, item 6.
+   It runs them through two interfaces in `src/server/auth/runtime-exec.ts`.
+   1. `RuntimeExec.exec(runtime, argv, opts)` runs one command in a runtime.
+   2. `RuntimeSource.list()` lists the running runtimes.
+   3. M2 passes both as `runtimeExec` and `runtimeSource` to `createContext`, or calls `ctx.auth.monitor.attach()`.
+   4. Each runtime should name its shared login volumes in `volumes`. Runtimes that share a volume share one alert.
+2. M3 calls `ctx.auth.monitor.beforeFirstConversation(runtime)` before the first conversation in a runtime.
+3. Exit code 127 means the tool is missing, so the check is skipped.
+   A rejected `exec` means the command could not run, so the check records an error and raises nothing.
+4. A change from failing to passing resolves the alert.
+   For the Google check, it also records the sign-in time through `ctx.auth.reminders.recordSignIn()`.
+   A passing Google check also reads the modification time of the ADC file `application_default_credentials.json`.
+   `gcloud auth login --update-adc` rewrites that file, so a newer time counts as a new sign-in.
+   That time wins over the time of the change, because it is when Dave actually signed in.
+   It also catches a sign-in that Dave makes while the old one still works.
+5. `ctx.auth.reminders.tick()` applies the reminder rules of spec section 6.8, items 7 to 10.
+   While the sign-in time is unknown, it raises no reminder.
+   The scheduler ticks every 30 seconds and saves its state in the settings table, so it catches up after a restart.
+6. The browser terminal should call `ctx.auth.reminders.recordSignIn(at, 'terminal')` when a sign-in completes.
+7. The settings live in the settings table under keys that start with `signin.`.
