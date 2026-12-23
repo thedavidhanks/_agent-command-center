@@ -182,6 +182,56 @@ describe('session manager', () => {
     expect(ctx.sessions.get(id)!.totals).toMatchObject({ inputTokens: 300, outputTokens: 50, durationMs: 2000 });
   });
 
+  it('does not double-count usage after a resume restores the session totals', async () => {
+    const { id, q } = await start('hi');
+    q.emit(msg.init('sess-u'));
+    q.emit(msg.result({ session_id: 'sess-u' }));
+    await until(() => state(id) === 'idle');
+    const closing = ctx.sessions.close(id);
+    q.finish();
+    await closing;
+    ctx.sessions.send(id, 'more');
+    const q2 = await sdk.next();
+    // The resumed process reports the whole session, including the first turn.
+    q2.emit(
+      msg.result({
+        session_id: 'sess-u',
+        total_cost_usd: 0.015,
+        modelUsage: {
+          'claude-opus-5-5': { inputTokens: 150, outputTokens: 30, cacheReadInputTokens: 5, cacheCreationInputTokens: 7, costUSD: 0.014 },
+          'claude-haiku-4-5': { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.001 },
+        },
+      }),
+    );
+    await until(() => ctx.sessions.get(id)!.totals.numTurns === 2);
+    const t = ctx.sessions.get(id)!.totals;
+    expect(t).toMatchObject({ inputTokens: 160, outputTokens: 32 });
+    expect(t.costUsd).toBeCloseTo(0.015);
+  });
+
+  it('adds usage when a resumed process starts its counts again', async () => {
+    const { id, q } = await start('hi');
+    q.emit(msg.init('sess-v'));
+    q.emit(msg.result({ session_id: 'sess-v' }));
+    await until(() => state(id) === 'idle');
+    const closing = ctx.sessions.close(id);
+    q.finish();
+    await closing;
+    ctx.sessions.send(id, 'more');
+    const q2 = await sdk.next();
+    q2.emit(
+      msg.result({
+        session_id: 'sess-v',
+        total_cost_usd: 0.002,
+        modelUsage: { 'claude-opus-5-5': { inputTokens: 40, outputTokens: 4, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.002 } },
+      }),
+    );
+    await until(() => ctx.sessions.get(id)!.totals.numTurns === 2);
+    const t = ctx.sessions.get(id)!.totals;
+    expect(t).toMatchObject({ inputTokens: 150, outputTokens: 26 });
+    expect(t.costUsd).toBeCloseTo(0.012);
+  });
+
   it('never stores the GitHub token', async () => {
     const { id, q } = await start('hi');
     q.emit(msg.init('sess-1'));

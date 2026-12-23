@@ -532,12 +532,20 @@ export class SessionManager {
   private applyResult(live: Live, r: ResultLike): void {
     const id = live.conversationId;
     const row = this.store.row(id)!;
-    // modelUsage and total_cost_usd count from the start of the Claude process,
-    // so ACC adds them to the totals from before it.
-    const modelUsage: Record<string, ModelUsageTotals> = { ...live.base.modelUsage };
-    const sum = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
-    for (const [model, u] of Object.entries(r.modelUsage ?? {})) {
-      const prev = live.base.modelUsage[model] ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
+    // modelUsage and total_cost_usd are running totals for the session. A
+    // resumed process restores the session's earlier totals, as the live test
+    // showed on 2026-12-23. ACC therefore takes them as they are. If a process
+    // did not restore them, which shows as a model whose counts went down,
+    // ACC adds them to the totals from before the process instead.
+    const reported = r.modelUsage ?? {};
+    const restored = Object.entries(live.base.modelUsage).every(
+      ([model, prev]) => (reported[model]?.outputTokens ?? -1) >= prev.outputTokens,
+    );
+    const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
+    const modelUsage: Record<string, ModelUsageTotals> = restored ? {} : { ...live.base.modelUsage };
+    const sum = { ...zero };
+    for (const [model, u] of Object.entries(reported)) {
+      const prev = restored ? zero : (live.base.modelUsage[model] ?? zero);
       modelUsage[model] = {
         inputTokens: prev.inputTokens + (u.inputTokens ?? 0),
         outputTokens: prev.outputTokens + (u.outputTokens ?? 0),
@@ -551,12 +559,13 @@ export class SessionManager {
       sum.cacheCreationTokens += u.cacheCreationInputTokens ?? 0;
       sum.costUsd += u.costUSD ?? 0;
     }
+    const base = restored ? { ...zero } : live.base.totals;
     const totals: ConversationTotals = {
-      inputTokens: live.base.totals.inputTokens + sum.inputTokens,
-      outputTokens: live.base.totals.outputTokens + sum.outputTokens,
-      cacheReadTokens: live.base.totals.cacheReadTokens + sum.cacheReadTokens,
-      cacheCreationTokens: live.base.totals.cacheCreationTokens + sum.cacheCreationTokens,
-      costUsd: live.base.totals.costUsd + (typeof r.total_cost_usd === 'number' ? r.total_cost_usd : sum.costUsd),
+      inputTokens: base.inputTokens + sum.inputTokens,
+      outputTokens: base.outputTokens + sum.outputTokens,
+      cacheReadTokens: base.cacheReadTokens + sum.cacheReadTokens,
+      cacheCreationTokens: base.cacheCreationTokens + sum.cacheCreationTokens,
+      costUsd: base.costUsd + (typeof r.total_cost_usd === 'number' ? r.total_cost_usd : sum.costUsd),
       // Turns and duration are counted per result.
       numTurns: row.num_turns + (r.num_turns ?? 0),
       durationMs: row.duration_ms + (r.duration_ms ?? 0),

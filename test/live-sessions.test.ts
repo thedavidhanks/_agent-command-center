@@ -189,6 +189,8 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
     const after = ctx.sessions.get(conversationId)!;
     expect(after.sdkSessionId).toBe(before.sdkSessionId);
     expect(after.totals.costUsd).toBeGreaterThan(before.totals.costUsd);
+    // The resumed process reports the whole session, so the totals equal its numbers.
+    expect(after.totals.costUsd).toBeCloseTo(r.total_cost_usd ?? 0, 6);
     log.push(`totals after resume: ${JSON.stringify(after.totals)} models=${JSON.stringify(after.modelUsage)}`);
   }, 300_000);
 });
