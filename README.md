@@ -1,16 +1,87 @@
 # Agent Command Center
 
-Agent Command Center (ACC) is a local web app for running Claude Code agents
-across all of Dave's projects. The design lives in
-`docs/superpowers/specs/2026-12-22-agent-command-center-design.md`. The repo
-holds Phase 1 so far. Phase 1 is the dev container that the app is built in.
+Agent Command Center (ACC) is a local web app that runs Claude Code agents
+across Dave's projects. Dave is its only user. The app never serves a user
+other than Dave. It also never accepts a request from outside Dave's own
+machine.
 
-## Set up on a new machine
+ACC has built every phase through Phase 7 of its design. Phase 7 adds phone
+alerts through ntfy, and it is built on `main` today. The design spec lists
+each phase's scope and acceptance criteria in section 8.
+
+ACC does not scan Dave's workspace for projects. Dave decided this on
+2026-12-23. Instead, Dave adds each project to ACC by pointing it at the
+project's folder or at the project's git origin. ACC lists only the projects
+that Dave has added.
+
+## Running ACC
+
+ACC runs in two ways.
+
+1. The development instance runs from the working tree inside the dev
+   container. It listens on port 4318. Vite serves the front end separately
+   on port 5173 during development.
+2. The daily instance runs as a Docker Compose service. It listens on port
+   4317. Docker Compose manages the daily instance. It keeps running after
+   Dave closes VS Code.
+
+The dev container workflow (`npm run dev`, `npm test`, `npm run build`)
+needs two things that a new clone of the repo does not set up by itself.
+The daily instance needs neither one. Its `deploy/Dockerfile` copies
+`.npmrc` into the image and runs `npm ci` itself on Node 22.
+
+1. ACC needs Node 22. The dev container's default `node` command points to a
+   newer version. Run this line in every shell before `node` or `npm`:
+
+   ```sh
+   export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
+   ```
+
+2. The repo's `.npmrc` sets `ignore-scripts=true`. As a result, `npm ci` in
+   the dev container never runs an install script, including
+   `better-sqlite3`'s. `better-sqlite3` ships a prebuilt binary for every
+   platform ACC supports. The install therefore needs no compiler and no
+   full Python.
+
+## Documentation
+
+1. [docs/build/DEVELOPING.md](docs/build/DEVELOPING.md) lists every
+   development command, environment variable, and test flag. It also
+   explains the code layout under `src/`.
+2. [docs/build/DAILY.md](docs/build/DAILY.md) explains how to start, update,
+   and troubleshoot the daily instance.
+3. [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
+   is the design spec. It remains the source of truth for what ACC does.
+4. [CLAUDE.md](CLAUDE.md) records the build's current status and the rules
+   that guide work on this repo.
+
+## Security rules
+
+ACC enforces these rules in code, not only by convention.
+
+1. One project's agents cannot read another project's files and cannot use
+   another project's GitHub account. Each project's container mounts only
+   that project's own folder and only that project's own GitHub login
+   volume.
+2. ACC never edits a file outside `projects/` until Dave confirms a preview
+   that describes the change.
+3. ACC never runs `gh pr merge`, and it never pushes to a base branch. A
+   deny list and a `PreToolUse` hook enforce this for every agent.
+4. The outside-session hook exits with code 0 and no output whenever it hits
+   a fault or finds `ACC_MANAGED=1` set.
+5. The app listens only on `127.0.0.1`. Nothing outside Dave's own machine
+   can reach it.
+6. ACC fetches each GitHub token per conversation. ACC never stores a token
+   in its own database.
+7. ACC never writes to Asana.
+
+## Set up a dev container on a new machine
 
 The dev container runs on a Mac with Apple silicon and on Windows. The first
 open builds the image. That build took about two minutes on the Windows
 desktop, which already had the base image. A new machine downloads the base
-image first. Its first build therefore takes longer. Later opens take seconds.
+image first. Its first build therefore takes longer. Later opens take
+seconds.
 
 ### Mac with Apple silicon
 
@@ -27,18 +98,29 @@ image first. Its first build therefore takes longer. Later opens take seconds.
    ```sh
    mkdir -p ~/workspace
    cd ~/workspace
-   git clone https://github.com/thedavidhanks/_agent-command-center.git
+   git clone <this repository's clone URL, from its GitHub page>
    ```
 
-6. Copy `CLAUDE.md` and `style-examples.md` from `~/.claude/` on the desktop
+6. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` to your own git identity. `.devcontainer/post-create.sh`
+   reads these two keys when it sets the container's global git config. It
+   leaves a key unchanged when `.env` does not set it. `.env.example` also
+   lists `NFTY_CHANNEL`, a different kind of key. `NFTY_CHANNEL` sets the
+   ntfy topic that Claude Code agents working in this repo use to message
+   the repo owner's phone directly. It does not configure the app's own
+   phone alerts feature. Dave turns the app's phone alerts on from the
+   Settings page's Phone push panel. ACC stores that setting in its data
+   folder, not in `.env`. Leave `NFTY_CHANNEL` unset unless you want agents
+   working in this repo to message your phone this way.
+7. Copy `CLAUDE.md` and `style-examples.md` from `~/.claude/` on the desktop
    into `~/.claude/` on the laptop. This step is optional. Without it, the
    container mounts empty copies. Agents in the container then miss your
    global instructions and style rules.
-7. Open the `~/workspace/_agent-command-center` folder in VS Code.
-8. Choose **Reopen in Container** when VS Code offers it. The Command Palette
+8. Open the `~/workspace/_agent-command-center` folder in VS Code.
+9. Choose **Reopen in Container** when VS Code offers it. The Command Palette
    also has **Dev Containers: Reopen in Container**.
-9. Complete the sign-ins that the first open asks for. The section "What
-   happens on the first open" lists them.
+10. Complete the sign-ins that the first open asks for. The section "What
+    happens on the first open" lists them.
 
 ### Windows
 
@@ -46,9 +128,12 @@ image first. Its first build therefore takes longer. Later opens take seconds.
 2. Install VS Code and the Dev Containers extension.
 3. Install Git for Windows.
 4. Clone the repo into `%USERPROFILE%\workspace\_agent-command-center`.
-5. Open the folder in VS Code.
-6. Choose **Reopen in Container** when VS Code offers it.
-7. Complete the sign-ins that the first open asks for.
+5. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` to your own git identity, as the Mac steps above
+   describe.
+6. Open the folder in VS Code.
+7. Choose **Reopen in Container** when VS Code offers it.
+8. Complete the sign-ins that the first open asks for.
 
 ### Where to clone
 
@@ -67,16 +152,22 @@ other folder instead of your projects.
 3. Docker creates each named volume that doesn't exist yet. A new machine
    starts with five empty volumes: `gcloud-config`, `gh-config`,
    `claude-code-config`, `acc-data-dev`, and `acc-ssh`.
-4. `post-create.sh` sets your git identity and installs the devcontainer CLI.
-5. `login.sh` asks for three sign-ins in the VS Code terminal:
-   1. It signs in to GitHub as `thedavidhanks`. A browser opens. Enter the
-      code that the terminal shows.
-   2. It signs in to GitHub as `rice-dh55`. Sign out of GitHub in the browser
-      first. Otherwise the browser approves `thedavidhanks` a second time.
-   3. It signs in to Google as `dh55@rice.edu`. This sign-in also gives Claude
-      Code its Vertex AI credentials.
-6. `login.sh` makes `thedavidhanks` the active GitHub account. It also sets the
-   gcloud project to `rice-tti-pocs`.
+4. `post-create.sh` sets your git identity from `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` in your `.env` file. It also installs the devcontainer
+   CLI.
+5. `login.sh` signs in to its owner's two GitHub accounts and one Google
+   account. The script hardcodes its owner's three account names. To reuse
+   the setup with other accounts, edit `.devcontainer/login.sh`. `login.sh`
+   asks for three sign-ins in the VS Code terminal:
+   1. It signs in to GitHub as the personal account. A browser opens. Enter
+      the code that the terminal shows.
+   2. It signs in to GitHub as the work account. Sign out of GitHub in the
+      browser first. Otherwise the browser approves the personal account a
+      second time.
+   3. It signs in to Google. This sign-in also gives Claude Code its Vertex
+      AI credentials.
+6. `login.sh` makes the personal account the active GitHub account. It also
+   sets the gcloud project to the project ID that the script names.
 7. If `login.sh` can't prompt, it prints the commands that still need you. Open
    a terminal in VS Code and run `bash .devcontainer/login.sh`.
 8. The first `claude` run asks you to trust the folder. It also offers to
@@ -93,7 +184,8 @@ Open a terminal in VS Code inside the container. Run these checks there:
 1. `docker ps` lists your containers. This proves that the Docker socket works.
 2. `ls /workspace` lists your projects.
 3. `node --version` prints a version that starts with `v22`.
-4. `gh auth status` shows both GitHub accounts, with `thedavidhanks` active.
+4. `gh auth status` shows both GitHub accounts, with the personal account
+   active.
 5. `gcloud auth application-default print-access-token >/dev/null && echo ok`
    prints `ok`.
 6. `claude -p "Reply with the word ready"` prints `ready`.
