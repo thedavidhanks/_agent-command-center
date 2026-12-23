@@ -63,9 +63,9 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
   const id = useId();
 
   useEffect(() => {
-    if (!project.hasGit || project.storage === 'volume') return;
+    if (!project.hasGit) return;
     tasksApi.branches(project.id).then(setBranches, () => setBranches(null));
-  }, [project.id, project.hasGit, project.storage]);
+  }, [project.id, project.hasGit]);
 
   const form: StartForm = {
     name,
@@ -348,14 +348,7 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
           </div>
         </div>
       )}
-      {project.storage === 'volume' ? (
-        <p className="hint">
-          This project lives in an ACC volume, so the task works in the project folder inside its container. ACC creates no branch and no worktree for
-          it yet.
-        </p>
-      ) : (
-        !project.hasGit && <p className="hint">This project has no git repo, so the task works in the project folder.</p>
-      )}
+      {!project.hasGit && <p className="hint">This project has no git repo, so the task works in the project folder.</p>}
       <details className="more">
         <summary>More options</summary>
         <div className="field-row">

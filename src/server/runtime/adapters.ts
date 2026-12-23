@@ -13,7 +13,7 @@ import type { Project } from '../../shared/types.js';
 import type { AuthModule } from '../auth/index.js';
 import type { ExecOptions, ExecResult, MonitoredRuntime, RuntimeExec, RuntimeSource } from '../auth/runtime-exec.js';
 import { UnavailableError } from '../git/errors.js';
-import type { CommandExecutor, CommandResult as TaskCommandResult } from '../tasks/issues.js';
+import type { CommandExecutor, CommandExecutorOptions as TaskCommandExecutorOptions, CommandResult as TaskCommandResult } from '../tasks/issues.js';
 import type { RuntimeGitProbe } from '../tasks/runtime-git.js';
 import { GITHUB_LOGINS, TARGETS, VSCODE_HOME } from './constants.js';
 import type { ContainerInfo, MountInfo } from './docker.js';
@@ -153,7 +153,7 @@ export class RuntimeTaskAdapter implements RuntimeGitProbe, CommandExecutor {
     }
   }
 
-  async run(project: Project, argv: string[]): Promise<TaskCommandResult> {
+  async run(project: Project, argv: string[], opts: TaskCommandExecutorOptions = {}): Promise<TaskCommandResult> {
     const command = argv[0] === 'gh' ? ghAsAccount(project, argv) : argv;
     let handle;
     try {
@@ -161,7 +161,12 @@ export class RuntimeTaskAdapter implements RuntimeGitProbe, CommandExecutor {
     } catch (err) {
       throw new UnavailableError(`The project's container is not ready: ${(err as Error).message}`);
     }
-    const r = await this.runtime.exec(handle, command, { timeoutMs: this.opts.commandTimeoutMs ?? 120_000 });
+    const r = await this.runtime.exec(handle, command, {
+      cwd: opts.cwd,
+      env: opts.env,
+      input: opts.input,
+      timeoutMs: opts.timeoutMs ?? this.opts.commandTimeoutMs ?? 120_000,
+    });
     if (r.timedOut) throw new UnavailableError(`${argv[0]} timed out in the project's container.`);
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.code };
   }

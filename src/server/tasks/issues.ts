@@ -16,9 +16,19 @@ export interface CommandResult {
   exitCode: number;
 }
 
+export interface CommandExecutorOptions {
+  /** Overrides the project folder. Milestone M22 uses this for a task's worktree. */
+  cwd?: string;
+  timeoutMs?: number;
+  /** Text for the command's stdin. */
+  input?: string;
+  /** Passed as `-e NAME` without a value, so values stay off the command line (spike 3). */
+  env?: Record<string, string>;
+}
+
 export interface CommandExecutor {
-  /** Runs argv in the project's runtime, in the project folder. */
-  run(project: Project, argv: string[]): Promise<CommandResult>;
+  /** Runs argv in the project's runtime, in the project folder unless opts.cwd overrides it. */
+  run(project: Project, argv: string[], opts?: CommandExecutorOptions): Promise<CommandResult>;
 }
 
 export class UnavailableExecutor implements CommandExecutor {
