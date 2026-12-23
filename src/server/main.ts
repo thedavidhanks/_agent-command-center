@@ -42,6 +42,8 @@ async function main(): Promise<void> {
   ctx.auth.start();
   // Labels outside prompts whose hook stopped calling (spec section 6.7, item 11).
   ctx.hook.start();
+  // Warning signs after restart and the judge's schedule (spec section 6.19).
+  ctx.review.start();
 }
 
 main().catch((err: unknown) => {

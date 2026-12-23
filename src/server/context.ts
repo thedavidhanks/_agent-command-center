@@ -48,6 +48,7 @@ import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
 import { createHookService, type HookService } from './hook/index.js';
 import type { HookServiceOptions } from './hook/service.js';
+import { createReview, type ReviewOptions, type ReviewService } from './review/index.js';
 
 export interface AppContext {
   config: Config;
@@ -85,6 +86,8 @@ export interface AppContext {
   projectSettings: ProjectSettingsService;
   /** The outside-session hook (milestone M10). */
   hook: HookService;
+  /** Warning signs, findings, the judge, and proposed changes (milestone M12). */
+  review: ReviewService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -134,6 +137,8 @@ export interface ContextOptions {
   };
   /** Replaces parts of the history service, for tests (milestone M11). */
   history?: Partial<Omit<HistoryServiceOptions, 'db' | 'bus' | 'projects' | 'sessions'>>;
+  /** Replaces the review module's classifier, judge, or global file paths (milestone M12). Under Vitest the default classifier and judge refuse every call. */
+  review?: ReviewOptions;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -321,6 +326,11 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     ...opts.history,
   });
 
+  const review = createReview(
+    { config, db, bus, settings, clock, catalog, tasks, alertCounts: () => alerts.counts(), log: opts.log },
+    opts.review,
+  );
+
   return {
     config,
     db,
@@ -345,14 +355,18 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     creation,
     projectSettings,
     hook,
+    review,
     async close() {
       hook.stop();
+      review.stop();
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();
       auth.stop();
       disconnectAlerts();
       await sessions.shutdown();
+      // Sign checks that the shutdown started finish before the database closes.
+      await Promise.race([review.settled(), new Promise((r) => setTimeout(r, 2000).unref?.())]);
       db.close();
     },
   };

@@ -362,7 +362,7 @@ export class AlertService {
   /** The "needs you" list and the Later group, each in order. */
   list(): AlertList {
     const { needYou, later } = groupAlerts(this.openAlerts());
-    return { needYou, later, counts: { needYou: needYou.length, later: later.length, openFindings: 0 } };
+    return { needYou, later, counts: { needYou: needYou.length, later: later.length, openFindings: this.openFindings() } };
   }
 
   /** The first alert in the "needs you" list. Postponed alerts never come next. */
@@ -378,8 +378,21 @@ export class AlertService {
          FROM alerts WHERE status = 'open'`,
       )
       .get() as { needYou: number; later: number };
-    // Findings arrive in Phase 5 (spec section 6.19). Until then the count is 0.
-    return { needYou: row.needYou, later: row.later, openFindings: 0 };
+    return { needYou: row.needYou, later: row.later, openFindings: this.openFindings() };
+  }
+
+  /**
+   * Open findings for the header's separate count (spec section 6.19, item
+   * 25). Findings never enter the "needs you" list. Migration 009 adds the
+   * table, so a database without it counts 0.
+   */
+  private openFindings(): number {
+    try {
+      const r = this.db.prepare("SELECT COUNT(*) AS n FROM findings WHERE status IN ('open', 'awaiting_check')").get() as { n: number };
+      return r.n;
+    } catch {
+      return 0;
+    }
   }
 
   private publishCounts(): void {

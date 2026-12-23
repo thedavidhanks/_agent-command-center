@@ -123,6 +123,7 @@ Each test builds its own temp folder under the system temp folder.
    22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
    23. `hook/` holds the app side of the outside-session hook: its service, routes, cwd mapping, and install plans (spec section 6.7, items 6 to 15).
    24. `history/` lists host conversations and runs the VS Code handoff (spec section 6.15). The section "Host conversations and the VS Code handoff" below describes it.
+   25. `review/` holds warning signs, Went wrong flags, the judge and its schedule, proposed changes, and the Review page's data (spec sections 6.19 and 6.20, items 1 and 3).
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
@@ -534,6 +535,7 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
    findings, applied changes, agent suggestions, and trials.
 6. `003_sessions.sql` adds the columns that sessions and prompts need.
 7. `008_history.sql` adds the `conversation_records` table for imports and the VS Code handoff.
+8. `009_review.sql` adds warning signs, findings, applied changes, project agents and skills, the classifier's cache, the judge's schedule, and the judge's runs.
 
 ## Model IDs on Vertex
 
@@ -1232,3 +1234,195 @@ It runs on Node 20 or later.
    ACC's install code writes the hook there.
    The test answers the CLI's Bash prompt through the app and checks that the command ran.
    It calls Vertex once or twice with `claude-haiku-4-5`, so it runs only with `ACC_HOOK_E2E=1`.
+
+## Phase 5: catch and improve (milestone M12)
+
+The code lives in `src/server/review/`.
+`context.ts` exposes it as `ctx.review`, and `main.ts` calls `ctx.review.start()`.
+The shared types live in `src/shared/review.ts`.
+
+### Parts
+
+1. `signs.ts` is the warning-sign script (spec section 6.19, items 4 and 5). It reads only the database.
+2. `messages.ts` reads stored messages. It finds Dave's typed messages, tool calls, tool results, and interruptions.
+3. `classifier.ts` holds the correction classifier interface and its Vertex version on `models.haiku`.
+4. `judge.ts` holds the judge interface, its tool schema, its prompt, and its Vertex version on `models.opus`.
+5. `transcript.ts` turns messages into the judge's numbered transcript and cuts large tool outputs.
+6. `vertex-call.ts` makes one structured call through `@anthropic-ai/vertex-sdk`.
+7. `proposals.ts` previews and applies proposed changes with a plan key.
+8. `stats.ts` computes the before and after rates, interactions per finished task, and "always allow" proposals.
+9. `project-agents.ts` stores ACC project agents and skills.
+10. `settings.ts` holds the review settings with their own defaults.
+11. `service.ts` wires the parts together. `routes.ts` holds the HTTP routes.
+
+### Which conversations ACC measures (spec section 6.19, items 1 to 3)
+
+1. ACC measures every conversation whose origin is `acc`.
+   A handed-off conversation keeps that origin, and M11 imports its VS Code part into the same messages table.
+2. ACC measures an imported host conversation once ACC has run it.
+   A message with origin `dave` or `acc` shows that ACC ran it.
+3. ACC never measures a conversation whose origin is `outside`.
+
+### How each sign is found
+
+The script runs when the bus carries `conversation.state` with the state `idle`.
+Each sign stores the conversation, the kind, the message ID, a one-sentence detail, and a dedupe key.
+The pair of conversation and dedupe key is unique, so running the script again finds the same rows.
+
+1. **Interrupted.** The session manager now writes an `acc_note` message with subtype `stop` when Dave stops a running reply.
+   Claude Code's own "[Request interrupted by user]" message also counts, which covers the VS Code part.
+   A stop note and Claude Code's message with no message of Dave's between them count as one stop.
+2. **Corrected.** Every message of Dave's that follows an agent message gets one classifier call.
+   The input is the lead's last text before the message and Dave's text.
+   `message_classifications` caches the answer by message ID, so a message is classified once.
+   A failed call caches nothing, and the next check tries again.
+   Each call goes to `usage_records` with kind `acc_call` and agent type `classifier`.
+3. **Denied.** A permission prompt with the status `denied` counts. Its message is the assistant message that holds the tool call.
+   In the VS Code part, a tool result with Claude Code's "The user doesn't want to proceed with this tool use" text counts when no ACC prompt covers that tool call.
+4. **Needless question.** An answered `AskUserQuestion` prompt counts when Dave picked an option whose label or description contains "recommended".
+5. **Repeated failure.** A tool result with `is_error: true` is a failure.
+   ACC counts each agent (the lead and each helper) and each tool on its own.
+   A success of the same tool resets its count. Calls of other tools in between do not reset it.
+   A denied or cancelled tool call is not a failure.
+   One unbroken run of failures gives one sign, at its third failure.
+6. **Outlier.** The conversation's `cost_usd` or `duration_ms` is more than three times the median of the project's last 20 finished conversations that started before it.
+   A finished conversation is a measured one that neither runs nor waits and has a cost or a run time.
+   The sign needs at least five of them. Its message is the last result message.
+7. **Restarted.** The previous conversation is the latest other conversation in the same task that started before this one.
+   It went idle at the time of its last message before this conversation started.
+   The sign counts when the gap is less than 30 minutes. Its message is Dave's first message.
+8. **Compacted mid-task.** A system message with subtype `compact_boundary` counts unless its trigger is `manual`.
+   A conversation without a task counts as its own task. A compaction after the task's done time does not count.
+
+### The judge (spec section 6.19, items 8 to 12)
+
+1. A conversation needs a judge run when it has a sign or a flag and the judge never saw it.
+   A judged conversation needs a run again only for a flag that Dave added after the last run.
+2. The run is due `review.judgeDelayMinutes` (default 30) after the conversation last went idle.
+   The due time lives in `review_conversations`, so it survives a restart.
+   A conversation that runs or waits gets its due time when it goes idle again.
+3. `tick()` runs every 30 seconds after `start()`. It runs the due judges in order until `review.judgeDailyLimit` (default 20) runs have started today.
+   The day starts at local midnight of the container's time zone.
+   Due runs over the limit stay due and run the next day.
+4. The judge receives the inputs of spec section 6.19, item 9.
+   1. The transcript numbers each line with the message ID. Tool outputs keep their start and end. Messages that a sign or flag points at are never left out.
+   2. The global files come from `ACC_GLOBAL_CLAUDE_MD` and `ACC_GLOBAL_STYLE_EXAMPLES`, which default to `/home/vscode/.claude/CLAUDE.md` and `/home/vscode/.claude/style-examples.md`.
+      ACC reads the host copies that its container mounts there. A repo dev container might hold other copies, which ACC can't see.
+   3. The project's `CLAUDE.md` and `.claude/settings.json` come from the task's worktree when it still exists, else from the project folder.
+   4. The judge also gets ACC's project rules, project permission rules, and project agents, the task's name, description, done criteria, and link, the signs, Dave's flags, and the project's last 30 dismissed findings.
+5. The judge answers by calling the `record_findings` tool. `parseJudgeFindings` drops message IDs and flag IDs that the conversation does not have.
+6. A judge finding that names a flag in `flag_ids` takes the flag over. The flag's status becomes `answered`.
+7. The cost goes to `usage_records` with kind `acc_call` and agent type `judge`. `pricing.ts` estimates it from list prices, because Vertex returns tokens but no cost.
+
+### Calls to Claude on Vertex
+
+1. The classifier uses `models.haiku` with a forced tool choice.
+2. The judge uses `models.opus` with an automatic tool choice and an instruction to call the tool.
+   Claude Opus 5.5 rejects a forced tool choice.
+3. Neither call sets `strict: true`.
+   The live test on 2026-12-23 showed that project `rice-tti-pocs` has an organization policy that rejects structured outputs for `claude-opus-5-5`.
+   Vertex counts a strict tool as a structured output.
+4. Under Vitest, the default classifier and judge refuse every call. Tests inject fakes with `createContext(config, { review: { classifier, judge, globalFiles } })`.
+5. `ACC_LIVE=1 npx vitest run test/live-review.test.ts` runs the live test.
+   It makes one classifier call on `claude-haiku-4-5` and one judge call on `claude-opus-5-5` with synthetic text.
+
+### Proposed changes (spec section 6.19, items 13 to 18)
+
+Apply always shows a preview first. The confirm call carries the preview's `planKey`.
+ACC plans again and answers 409 with the new preview when anything changed or the preview has problems.
+
+1. **Project rule.** ACC adds a row to `project_rules` with source `finding`.
+   The session manager's system prompt builder already reads that table, so the next session in every worktree gets the rule.
+2. **Project permission rule.** ACC adds a row to `project_permission_rules` with source `finding`.
+   The preview refuses an allow rule for a command that the baseline deny list blocks.
+3. **Project agent or skill.** ACC stores it in `project_agents`.
+   `projectAgentsForSession(db, projectId)` in `project-agents.ts` returns the agents as the SDK's `agents` option.
+   `projectSkillsForSession(db, projectId)` returns the skills. The SDK takes no skill text, so a later change would deliver them as a local plugin (spec section 11, item 17).
+   The session manager does not pass either one yet. That is the integration point.
+4. **Permission bundle.** ACC adds the rule to the named bundle through the catalog's bundle store.
+5. **Global `CLAUDE.md` or `style-examples.md`.** ACC can't write these files.
+   The confirm returns a `manualChange` with the file, the host path, the action (`append` or `replace`), the exact text, and numbered steps.
+   The finding's status becomes `awaiting_check`. The check call reads the read-only file and compares the text with whitespace collapsed.
+   When the text is there, and a replaced text is gone, the finding becomes applied.
+6. **Plugin skill or agent.** ACC finds the plugin in the catalog and reads its marketplace source, such as `{ source: "github", repo: "thedavidhanks/github-workflows" }`.
+   It compares that repo with each project's remote as lowercase `host/owner/name`.
+   With a match, the preview holds a `taskOffer` with the task's name and description and the task service's own preview.
+   The confirm call may carry `taskPlanKey`. Without it, ACC uses the plan key of the task preview inside the offer. The confirm then starts the task.
+   Without a match, the preview has a problem, and Dave can dismiss the finding.
+
+### "Always allow" proposals (spec section 6.20, item 3)
+
+1. ACC counts permission prompts with the status `allowed` whose answer was "allow once". Prompts from outside sessions count when they carry a project.
+2. Two approvals are of the same kind when they lead to the same rule.
+   1. When Claude Code suggested one allow rule, the kind is that rule.
+   2. Else, for Bash, the kind is the command prefix: the program and one subcommand word.
+      The programs `gh`, `gcloud`, `aws`, `az`, `sf`, `sfdx`, `kubectl`, `docker`, `npm`, `pnpm`, `yarn`, and `git` keep two subcommand words.
+      So `gh pr view 3` gives `Bash(gh pr view:*)`, and never the broader `Bash(gh pr:*)`.
+   3. Else, for WebFetch, the kind is the URL's host, as `WebFetch(domain:host)`.
+   4. Else the kind is the tool alone.
+3. After five approvals of one kind in one project, ACC creates one finding with source `always_allow`.
+   Its dedupe key keeps it from coming back, even after a dismiss.
+4. ACC leaves out a kind that a project rule already allows or that the baseline deny list blocks.
+5. Applying it adds an ACC project permission rule. The baseline deny list still applies.
+6. ACC checks after every allowed prompt and after every sign check.
+
+### Did the change help? (spec section 6.19, items 19 to 21)
+
+1. Each applied change records its time and the sign kind of its finding.
+2. The comparison uses measured conversations in the finding's project. A conversation counts once ACC checked its signs.
+3. "Before" is the last 20 that started before the change. "After" is the first 20 that started after it.
+4. The rate is that sign's count divided by the number of conversations.
+5. With fewer than 10 conversations on either side, the message is "too few conversations to tell".
+6. A change without a sign kind, such as an "always allow" rule, has nothing to compare.
+
+### Interactions per finished task (spec section 6.20, item 1)
+
+1. An interaction is a message that Dave sends or a prompt that he answers. A cancelled prompt does not count.
+2. Dave's messages include those in the VS Code part of a handed-off conversation.
+3. A finished task is a task marked done. Its week starts on Monday in UTC.
+
+### Review API
+
+1. `GET /api/review` returns the whole first view: `openFindings`, `groups`, `conversations`, `applied`, `judge`, and `interactions`.
+2. `GET /api/review/count` returns `{ openFindings }` for the header.
+3. `GET /api/review/findings?projectId=` returns `{ groups }`. Each group holds a project's open findings, newest first, with Later ones last.
+   Open means the status `open` or `awaiting_check`.
+4. `GET /api/review/findings/all?status=open,applied&projectId=&limit=` returns `{ findings }` in any status.
+5. `GET /api/review/findings/:id` returns `{ finding }`.
+6. Each finding holds `summary`, `evidence` (message links), `cause`, `signKind`, `proposal` (null for "no change"), `status`, `source`, `reason`, `laterAt`, and `judgeDueAt` for a flag.
+7. A message link holds `conversationId`, `messageId`, `seq`, `taskId`, `projectId`, and a suggested `href`.
+   The `href` is `/tasks/<task>?conversation=<id>&message=<message>` or `/projects/<project>?conversation=<id>&message=<message>`.
+8. `GET /api/review/conversations?projectId=&limit=` lists conversations with signs or flags, with their signs, flags, and judge state.
+9. `GET /api/review/conversations/:id` returns `{ review }` with the signs, the flags, every finding, and the judge state.
+10. `POST /api/review/conversations/:id/check` runs the sign check now and returns `{ signs }`.
+11. `POST /api/review/conversations/:id/judge` runs the judge now and returns `{ result }`. It answers 409 at the daily limit.
+12. `GET /api/review/applied?projectId=` returns `{ changes }`. Each change holds `before`, `after`, and `effect`.
+13. `GET /api/review/judge` returns `{ judge }` with `dailyLimit`, `runsToday`, `costTodayUsd`, `limitReached`, `due`, and `lastRun`.
+14. `GET /api/review/interactions?projectId=&weeks=12` returns `{ report }` with `overall`, `projects` (each with `weekly`), and `weekly`.
+15. `POST /api/messages/:id/went-wrong` with `{ reason }` creates a flag. It answers 201 with `{ finding }`.
+    A blank reason gives 400. An outside session gives 409.
+16. `POST /api/review/findings/:id/preview` with an optional `{ override }` returns `{ preview }`.
+    `override` may change `summary`, `text`, `behavior`, `rule`, `name`, `description`, `tools`, `model`, or `replaceText`.
+    The preview holds `description` (full sentences), `before`, `after`, `acc`, `manualChange`, `taskOffer`, `warnings`, `problems`, and `planKey`.
+17. `POST /api/review/findings/:id/apply` with `{ planKey, override?, taskPlanKey? }` returns `{ finding, status, appliedChangeId, manualChange, taskId }`.
+    The status is `applied` or `awaiting_check`. A changed plan or a preview with problems gives 409 with `{ error, preview }`.
+18. `POST /api/review/findings/:id/check` returns `{ done, message, finding, appliedChangeId }` for a global file change.
+19. `POST /api/review/findings/:id/dismiss` with an optional `{ reason }` returns `{ finding }`.
+20. `POST /api/review/findings/:id/later` returns `{ finding }`. The finding stays open.
+21. `GET /api/settings/review` and `PUT /api/settings/review` read and change `{ judgeDailyLimit, judgeDelayMinutes, enabled }`.
+22. `GET /api/projects/:id/settings/agents` lists ACC project agents and skills.
+    `POST` with `{ kind, name, description, prompt, tools?, model? }` adds or replaces one. `DELETE .../agents/:agentId` removes one.
+
+### Review events
+
+1. `findings.count` carries `{ openFindings }`. ACC also publishes `alerts.counts`, whose `openFindings` now counts open findings.
+   Findings never enter the "needs you" list (spec section 6.19, item 25).
+2. `finding.created` and `finding.updated` carry `{ finding }`.
+3. `review.signs` carries `{ conversationId, projectId, signs }` after each sign check.
+4. `judge.finished` carries `{ conversationId, runId, status, findings }`.
+
+### Tests
+
+1. `test/review-signs.test.ts` covers each sign with synthetic messages, idempotence, outside sessions, and the Phase 5 acceptance item for an interrupted reply and a denied permission.
+2. `test/review.test.ts` covers Went wrong, the judge's schedule with a fake clock, the daily limit, the restart, every proposal target, the manual change check, the before and after rates, "always allow", interactions, and the transcript.
+3. `test/helpers/review-fixture.ts` holds the fake classifier, the fake judge, and the message builders.
