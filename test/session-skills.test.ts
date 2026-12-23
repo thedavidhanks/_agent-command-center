@@ -15,6 +15,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { fakeSdk, msg, until, type FakeSdk } from './helpers/fake-sdk.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { messages, reviewFixture, type ReviewFixture } from './helpers/review-fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 const HANDLE: RuntimeHandle = { container: 'acc-test-alpha', remoteUser: 'vscode', workdir: '/workspaces/alpha', arch: 'x64', libc: 'glibc' };
 
@@ -73,7 +74,7 @@ describe('project skills in sessions', () => {
       },
     });
     app = await buildApp(ctx);
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
     alphaId = ctx.store.getByRelPath('alpha')!.id;
   });
   afterEach(async () => {

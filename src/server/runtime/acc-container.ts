@@ -23,7 +23,12 @@ export interface PlannedMount {
 
 export interface AccContainerInput {
   instance: Instance;
-  project: { id: number; slug: string; hostPath: string; account: Account };
+  /**
+   * A workspace project has a host path, which ACC bind-mounts. A volume
+   * project has its own Docker volume instead, which ACC mounts by name
+   * (milestone M19). Exactly one of the two is set.
+   */
+  project: { id: number; slug: string; hostPath: string | null; volumeName?: string | null; account: Account };
   /** Folders of nested projects, relative to the project folder, with forward slashes. */
   nestedRelPaths: string[];
   /** The host's home folder (HOST_USERPROFILE), or null when unset. */
@@ -96,14 +101,21 @@ export function planAccContainer(input: AccContainerInput): AccContainerPlan {
   }
 
   const mounts: PlannedMount[] = [];
-  // 1. Only this project's folder (spec section 6.4, item 6).
-  mounts.push({
-    type: 'bind',
-    source: normalizeHostPath(project.hostPath),
-    target: workspaceFolder,
-    readonly: false,
-    purpose: 'project folder',
-  });
+  // 1. Only this project's folder (spec section 6.4, item 6), or only this
+  //    project's own volume for a cloned project (milestone M19). The
+  //    container never mounts the workspace or another project's volume.
+  if (project.volumeName) {
+    mounts.push({ type: 'volume', source: project.volumeName, target: workspaceFolder, readonly: false, purpose: 'project volume' });
+  } else {
+    if (!project.hostPath) throw new Error('The project has neither a host path nor a volume.');
+    mounts.push({
+      type: 'bind',
+      source: normalizeHostPath(project.hostPath),
+      target: workspaceFolder,
+      readonly: false,
+      purpose: 'project folder',
+    });
+  }
 
   // 2. An empty volume over each nested project (spec 6.4, "Nested projects").
   for (const rel of [...new Set(input.nestedRelPaths)].sort()) {

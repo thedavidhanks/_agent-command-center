@@ -9,6 +9,7 @@ import { loadConfig } from '../src/server/config.js';
 import type { Project, SearchResult } from '../src/shared/types.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 describe('HTTP API', () => {
   let f: Fixture;
@@ -20,7 +21,7 @@ describe('HTTP API', () => {
     buildStandardWorkspace(f);
     ctx = createContext(f.config, { describer: new FakeDescriber() });
     app = await buildApp(ctx);
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
   });
   afterEach(async () => {
     await app.close();
@@ -70,9 +71,10 @@ describe('HTTP API', () => {
     expect(unlock.json().project.descriptionLocked).toBe(false);
   });
 
-  it('starts an index run on request', async () => {
+  it('has no route that starts a full index run, and still reports index status', async () => {
+    // Milestone M19 removed POST /api/index. ACC indexes a project when Dave adds it.
     const res = await app.inject({ method: 'POST', url: '/api/index' });
-    expect(res.statusCode).toBe(202);
+    expect(res.statusCode).toBe(404);
     const status = await app.inject({ method: 'GET', url: '/api/index' });
     expect(status.json()).toHaveProperty('running');
   });
@@ -82,7 +84,7 @@ describe('HTTP API', () => {
     expect(rebind.statusCode).toBe(403);
     const cross = await app.inject({
       method: 'POST',
-      url: '/api/index',
+      url: '/api/tasks/1/done',
       headers: { host: '127.0.0.1:4318', origin: 'https://evil.example' },
     });
     expect(cross.statusCode).toBe(403);

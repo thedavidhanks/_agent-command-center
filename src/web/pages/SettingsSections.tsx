@@ -12,9 +12,9 @@ import { localTime } from '../lib/format';
 import { asanaApi, nasApi } from '../phase3-api';
 import { GitHubVolumes } from './AccountSettings';
 
-type Msg = { text: string; error: boolean } | null;
+export type Msg = { text: string; error: boolean } | null;
 
-function Message({ msg }: { msg: Msg }) {
+export function Message({ msg }: { msg: Msg }) {
   if (!msg) return null;
   return (
     <p role={msg.error ? 'alert' : 'status'} className={msg.error ? 'error' : 'saved-note'}>

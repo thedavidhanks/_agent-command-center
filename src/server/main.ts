@@ -32,7 +32,8 @@ async function main(): Promise<void> {
     'Agent Command Center is running',
   );
 
-  // Index at startup and every 10 minutes (spec section 6.2, item 6).
+  // Refresh the added projects at startup and every 10 minutes (spec section 6.3).
+  // ACC never scans the workspace for new projects (milestone M19).
   ctx.indexer.run('startup').catch((err: unknown) => app.log.error(err, 'startup index failed'));
   ctx.indexer.start();
 

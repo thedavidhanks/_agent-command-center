@@ -10,6 +10,16 @@ export type Account = 'personal' | 'work' | 'none';
 /** Spec section 5, item 2, and section 6.4. */
 export type RuntimeChoice = 'devcontainer' | 'acc';
 
+/**
+ * Where a project's files live (milestone M19). A workspace project is a
+ * folder under ~/workspace. A volume project lives in its own Docker volume,
+ * which ACC created when it cloned the project.
+ */
+export type ProjectStorage = 'workspace' | 'volume';
+
+/** The path prefix of a volume project's relPath. No workspace folder can start with it. */
+export const VOLUME_REL_PREFIX = ':volume/';
+
 export interface Project {
   id: number;
   slug: string;
@@ -33,6 +43,9 @@ export interface Project {
   descriptionLocked: boolean;
   indexedAt: string | null;
   indexError: string | null;
+  storage: ProjectStorage;
+  /** The Docker volume of a volume project, such as acc-project-demo. Null for a workspace project. */
+  volumeName: string | null;
 }
 
 export interface SearchResult {
@@ -41,10 +54,14 @@ export interface SearchResult {
   rank: number;
 }
 
+/** One indexer run over the projects that Dave added (milestone M19). */
 export interface IndexRunStats {
-  discovered: number;
-  added: number;
-  removed: number;
+  /** Added projects whose folders the run read again. */
+  checked: number;
+  /** Missing projects whose folders came back. */
+  restored: number;
+  /** Projects whose folders are gone now. */
+  missing: number;
   described: number;
   skippedUnchanged: number;
   skippedLocked: number;

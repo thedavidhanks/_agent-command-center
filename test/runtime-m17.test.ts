@@ -17,6 +17,7 @@ import type { CommandResult } from '../src/server/runtime/command.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 
 describe('milestone M17 runtime and project gaps', () => {
   let f: Fixture;
@@ -41,7 +42,7 @@ describe('milestone M17 runtime and project gaps', () => {
       dockerRunner: fake,
       runtime: { hostUserProfile: 'C:\\Users\\example', localClaudeDir: claudeDir, definitionsDir: defsDir, now: () => fake.clock },
     });
-    await ctx.indexer.run('test');
+    await addProjects(ctx, STANDARD_PROJECTS);
     app = await buildApp({ ...ctx, logger: false });
   });
   afterEach(async () => {

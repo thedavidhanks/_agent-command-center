@@ -28,6 +28,7 @@ import type { Project } from '../src/shared/types.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture } from './helpers/git-fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 // Obviously fake tokens. The repo is public.
 const WORK_TOKEN = 'test-asana-token-not-real-123';
@@ -329,7 +330,7 @@ describe('the Asana service, routes, and task start', () => {
     const log = (msg: string, extra?: Record<string, unknown>) => logs.push(JSON.stringify({ msg, extra }));
     const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner, runtimeGit: new FixedRuntimeGit('git version 2.56.1'), log });
     cleanups.push(() => ctx.close());
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['workproj', 'homeproj', 'plainproj']);
     const work = ctx.store.patch(ctx.store.getByRelPath('workproj')!.id, { account: 'work' })!;
     const personal = ctx.store.patch(ctx.store.getByRelPath('homeproj')!.id, { account: 'personal' })!;
     const none = ctx.store.patch(ctx.store.getByRelPath('plainproj')!.id, { account: 'none' })!;

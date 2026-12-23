@@ -26,6 +26,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { until } from './helpers/fake-sdk.js';
 import { writeRecord } from './helpers/history-fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 const LIVE = process.env.ACC_DOCKER_TESTS === '1' && process.env.ACC_LIVE === '1';
 const MODEL = process.env.ACC_LIVE_MODEL ?? 'claude-haiku-4-5';
@@ -89,7 +90,7 @@ describe.skipIf(!LIVE)('live history in a throwaway container', () => {
       sessions: { runtime: new StaticRuntimeProvider(handle), docker: dockerClient, extraOptions: { maxTurns: 3 } },
     });
     app = await buildApp(ctx);
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['demo']);
     projectId = ctx.store.getByRelPath('demo')!.id;
   }, 120_000);
 

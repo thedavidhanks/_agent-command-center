@@ -15,6 +15,7 @@ import type { Project } from '../src/shared/types.js';
 import { buildClaudeConfig } from './helpers/catalog-fixture.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 interface Env {
   f: Fixture;
@@ -51,7 +52,7 @@ async function setup(): Promise<Env> {
   f.write('alpha/.claude/skills/deploy/SKILL.md', '---\nname: deploy\n---\n');
   const ctx = createContext(f.config, { describer: new FakeDescriber(), claudeConfigDir: claude.dir, claudeUserConfigFile: claude.userConfigFile });
   const app = await buildApp(ctx);
-  await ctx.indexer.run('test');
+  await addProjects(ctx, ['alpha']);
   ctx.catalog.scan();
   const project = ctx.store.patch(ctx.store.getByRelPath('alpha')!.id, { account: 'personal' })!;
   const env = { f, ctx, app, project, dir: path.join(f.workspace, 'alpha') };
@@ -192,7 +193,7 @@ describe('project file changes', () => {
     mkdirSync(linked);
     writeFileSync(path.join(linked, 'CLAUDE.md'), '# Beta\n');
     symlinkSync(outside, path.join(linked, '.claude'));
-    await e.ctx.indexer.run('test');
+    await addProjects(e.ctx, ['beta']);
     const beta = e.ctx.store.getByRelPath('beta')!;
     const res = await e.app.inject({ method: 'POST', url: `/api/projects/${beta.id}/settings/preview`, payload: { addAllow: ['Read'] } });
     expect(res.json().preview.problems.join(' ')).toMatch(/leads outside the project/);

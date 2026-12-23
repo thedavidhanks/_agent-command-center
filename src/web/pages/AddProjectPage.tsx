@@ -1,0 +1,662 @@
+// The Add project page (milestone M19). Dave decided on 2026-12-23 that ACC
+// never scans the workspace. He adds each project himself, in one of two
+// tabs:
+//   1. Folder: a folder inside the workspace mount. ACC writes nothing in it.
+//   2. Git origin: ACC clones the repo into the project's own Docker volume,
+//      never into ~/workspace.
+// Each tab shows a preview first. The confirm button names the change and
+// sends the preview's plan key. A stale plan shows the new preview.
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { AddClonePreview, AddCloneResult, AddFolderPreview, AddFolderResult, AddProjectStatus } from '../../shared/add-project';
+import type { Account } from '../../shared/types';
+import { addApi } from '../add-api';
+import { volumeOpenHint } from '../lib/project-place';
+import { HttpError } from '../phase3-api';
+import { Link, navigate, useSearch } from '../router';
+
+type Tab = 'folder' | 'origin';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'folder', label: 'Folder' },
+  { id: 'origin', label: 'Git origin' },
+];
+
+const ACCOUNT_LABEL: Record<Account, string> = {
+  personal: 'Personal',
+  work: 'Work',
+  none: 'None',
+};
+
+function AccountField({ value, onChange, name, hint }: { value: Account; onChange: (a: Account) => void; name: string; hint: string }) {
+  const id = useId();
+  return (
+    <fieldset className="field" aria-describedby={`${id}-hint`}>
+      <legend>Account</legend>
+      <div className="choice-row">
+        {(['personal', 'work', 'none'] as Account[]).map((a) => (
+          <label key={a} className="choice">
+            <input type="radio" name={name} checked={value === a} onChange={() => onChange(a)} />
+            <span>{ACCOUNT_LABEL[a]}</span>
+          </label>
+        ))}
+      </div>
+      <p className="hint" id={`${id}-hint`}>
+        {hint}
+      </p>
+    </fieldset>
+  );
+}
+
+function PreviewLists({ actions, problems, warnings, title }: { actions: string[]; problems: string[]; warnings: string[]; title: string }) {
+  return (
+    <>
+      {actions.length > 0 && (
+        <section className="preview" aria-label={title}>
+          <h3>{title}</h3>
+          <ol className="preview-actions">
+            {actions.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {problems.length > 0 && (
+        <div className="problems" role="alert" data-testid="add-problems">
+          <h3>Fix these before ACC can add the project</h3>
+          <ul className="error-list">
+            {problems.map((p) => (
+              <li key={p}>
+                {p}
+                {/settings page/.test(p) && (
+                  <>
+                    {' '}
+                    <Link to="/settings">Open Settings</Link>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="notice" data-testid="add-warnings">
+          <ul className="plain-list">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SuggestedAccount({ suggested, account, onUse }: { suggested: Account | null; account: Account; onUse: (a: Account) => void }) {
+  if (!suggested || suggested === account) return null;
+  return (
+    <p className="hint" data-testid="suggested-account">
+      The remote's owner belongs to the {suggested} account.{' '}
+      <button type="button" className="btn btn-sm btn-quiet" onClick={() => onUse(suggested)}>
+        Use the {suggested} account
+      </button>
+    </p>
+  );
+}
+
+// ---- Folder ------------------------------------------------------------------------
+
+function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOrigin: () => void }) {
+  const [path, setPath] = useState('');
+  const [account, setAccount] = useState<Account>('none');
+  const [preview, setPreview] = useState<AddFolderPreview | null>(null);
+  const [result, setResult] = useState<AddFolderResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  const show = async (e?: FormEvent, acct: Account = account) => {
+    e?.preventDefault();
+    setBusy(true);
+    setError(null);
+    setStale(false);
+    try {
+      setPreview(await addApi.previewFolder({ path: path.trim(), account: acct }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useAccount = (a: Account) => {
+    setAccount(a);
+    if (preview) void show(undefined, a);
+  };
+
+  const confirm = async () => {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await addApi.addFolder({ path: path.trim(), account }, preview.planKey));
+    } catch (err) {
+      const fresh = err instanceof HttpError ? err.preview<AddFolderPreview>() : null;
+      if (fresh) {
+        setPreview(fresh);
+        setStale(true);
+      }
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (result) {
+    return (
+      <section className="panel" aria-labelledby={`${id}-done`} data-testid="add-result">
+        <div className="panel-head">
+          <h2 id={`${id}-done`}>ACC added {result.project.name}.</h2>
+          <span className="tag tag--ok">added</span>
+        </div>
+        <ul className="plain-list">
+          {result.messages.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+        <div className="actions">
+          <Link className="btn btn-primary" to={`/projects/${result.project.id}`}>
+            Open the project
+          </Link>
+          <Link className="btn" to="/">
+            Back to Home
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  if (!status.workspaceMounted) {
+    return (
+      <section className="panel" aria-labelledby={`${id}-nomount`} data-testid="no-workspace-mount">
+        <div className="panel-head">
+          <h2 id={`${id}-nomount`}>This computer has no workspace mount</h2>
+        </div>
+        <p>
+          ACC's container has no folder at <code className="code-inline">{status.workspaceDir}</code>, so it can't add a project by folder here.
+        </p>
+        <p className="hint">Add the project by its git origin instead. ACC then keeps it in its own Docker volume.</p>
+        <div className="actions">
+          <button type="button" className="btn" onClick={onUseOrigin}>
+            Use the Git origin tab
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const f = preview?.folder ?? null;
+  return (
+    <div className="new-grid">
+      <form className="panel" onSubmit={show} aria-labelledby={`${id}-t`}>
+        <div className="panel-head">
+          <h2 id={`${id}-t`}>Add a folder</h2>
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-path`}>Folder path</label>
+          <input
+            id={`${id}-path`}
+            className="mono"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+            required
+            maxLength={1000}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={`${id}-path-hint`}
+          />
+          <p className="hint" id={`${id}-path-hint`}>
+            Type a host path under {status.hostWorkspaceDir ? <code className="code-inline">{status.hostWorkspaceDir}</code> : 'the workspace'}, a
+            path under <code className="code-inline">{status.workspaceDir}</code>, or a path relative to the workspace. ACC refuses any path that
+            leaves the workspace.
+          </p>
+        </div>
+        <AccountField
+          value={account}
+          onChange={useAccount}
+          name={`${id}-acct`}
+          hint="The account picks the GitHub login and the commit identity. Bitbucket needs the work account."
+        />
+        {error && !preview && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button type="submit" className="btn btn-primary" disabled={busy || !path.trim()} data-testid="folder-preview">
+            {busy && !preview ? 'Checking…' : 'Show the preview'}
+          </button>
+          <span className="hint">The preview writes nothing.</span>
+        </div>
+      </form>
+
+      {preview && (
+        <section className="panel" aria-labelledby={`${id}-p`} data-testid="folder-preview-panel">
+          <div className="panel-head">
+            <h2 id={`${id}-p`}>Preview</h2>
+          </div>
+          {stale && (
+            <p className="notice" role="status" data-testid="stale-plan">
+              The folder changed after you saw the preview, so ACC added nothing. This is the new preview. Check it again before you confirm.
+            </p>
+          )}
+          {f && (
+            <dl className="facts" data-testid="folder-facts">
+              <div className="facts-row">
+                <dt>Name</dt>
+                <dd>{f.name}</dd>
+              </div>
+              <div className="facts-row">
+                <dt>Slug</dt>
+                <dd>
+                  <code className="code-inline">{f.slug}</code>
+                </dd>
+              </div>
+              <div className="facts-row">
+                <dt>Folder</dt>
+                <dd>
+                  <code className="code-inline">{f.containerPath}</code>
+                  {f.hostPath && (
+                    <span className="hint">
+                      {' '}
+                      on the host <code className="code-inline">{f.hostPath}</code>
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div className="facts-row">
+                <dt>Git</dt>
+                <dd>
+                  {f.hasGit ? (
+                    f.gitRemote ? (
+                      <>
+                        A git repo from <code className="code-inline">{f.gitRemote}</code>
+                      </>
+                    ) : (
+                      'A git repo without a remote'
+                    )
+                  ) : (
+                    'No git repo'
+                  )}
+                </dd>
+              </div>
+              <div className="facts-row">
+                <dt>Dev container</dt>
+                <dd>{f.hasDevcontainer ? 'The folder has its own dev container.' : 'None'}</dd>
+              </div>
+              <div className="facts-row">
+                <dt>Runtime</dt>
+                <dd>{f.runtime === 'devcontainer' ? "The folder's own dev container" : 'An ACC container that mounts only this folder'}</dd>
+              </div>
+              <div className="facts-row">
+                <dt>Kind</dt>
+                <dd>{f.kind}</dd>
+              </div>
+              <div className="facts-row">
+                <dt>Account</dt>
+                <dd>{ACCOUNT_LABEL[preview.account]}</dd>
+              </div>
+            </dl>
+          )}
+          <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
+          <PreviewLists title="What the add button will do" actions={preview.actions} problems={preview.problems} warnings={preview.warnings} />
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || preview.problems.length > 0}
+              onClick={confirm}
+              data-testid="folder-confirm"
+            >
+              {busy ? 'Adding…' : f ? `Add ${f.relPath}: create ACC's record only` : 'Add the folder'}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ---- Git origin -------------------------------------------------------------------
+
+function OriginTab({ status }: { status: AddProjectStatus }) {
+  const [url, setUrl] = useState('');
+  const [slug, setSlug] = useState('');
+  const [account, setAccount] = useState<Account>('personal');
+  const [preview, setPreview] = useState<AddClonePreview | null>(null);
+  const [result, setResult] = useState<AddCloneResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  const input = (acct: Account = account) => ({
+    url: url.trim(),
+    account: acct,
+    slug: slug.trim() || null,
+  });
+
+  const show = async (e?: FormEvent, acct: Account = account) => {
+    e?.preventDefault();
+    setBusy(true);
+    setError(null);
+    setStale(false);
+    try {
+      setPreview(await addApi.previewClone(input(acct)));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useAccount = (a: Account) => {
+    setAccount(a);
+    if (preview) void show(undefined, a);
+  };
+
+  const confirm = async () => {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await addApi.clone(input(), preview.planKey));
+    } catch (err) {
+      const body = err instanceof HttpError ? err.body : null;
+      const failed = body?.result as AddCloneResult | undefined;
+      const fresh = err instanceof HttpError ? err.preview<AddClonePreview>() : null;
+      if (failed) setResult(failed);
+      else if (fresh) {
+        setPreview(fresh);
+        setStale(true);
+      }
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (result) {
+    return (
+      <section className="panel" aria-labelledby={`${id}-done`} data-testid="clone-result">
+        <div className="panel-head">
+          <h2 id={`${id}-done`}>{result.ok && result.project ? `ACC added ${result.project.name}.` : 'The clone failed.'}</h2>
+          <span className={`tag tag--${result.ok ? 'ok' : 'danger'}`}>{result.ok ? 'cloned' : 'failed'}</span>
+        </div>
+        <ul className="plain-list">
+          {result.messages.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+        {result.ok && result.project && preview?.place && <p className="hint">{volumeOpenHint(preview.place.container, preview.place.workFolder)}</p>}
+        <div className="actions">
+          {result.project ? (
+            <Link className="btn btn-primary" to={`/projects/${result.project.id}`}>
+              Open the project
+            </Link>
+          ) : (
+            <button type="button" className="btn" onClick={() => setResult(null)}>
+              Back to the preview
+            </button>
+          )}
+          <Link className="btn" to="/">
+            Back to Home
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <div className="new-grid">
+      <form className="panel" onSubmit={show} aria-labelledby={`${id}-t`}>
+        <div className="panel-head">
+          <h2 id={`${id}-t`}>Clone a git origin</h2>
+        </div>
+        <p className="hint">
+          ACC clones the repo into the project's own Docker volume, not into your workspace. The project's container mounts only that volume.
+        </p>
+        {!status.dockerEnabled && (
+          <p className="notice" data-testid="no-docker">
+            ACC can't reach Docker, so it can't create a project volume right now.
+          </p>
+        )}
+        <div className="field">
+          <label htmlFor={`${id}-url`}>Clone URL</label>
+          <input
+            id={`${id}-url`}
+            className="mono"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            required
+            maxLength={500}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={`${id}-url-hint`}
+          />
+          <p className="hint" id={`${id}-url-hint`}>
+            An https URL for GitHub or Bitbucket, or an ssh URL for the NAS.
+          </p>
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-slug`}>
+            Name <span className="optional">optional</span>
+          </label>
+          <input
+            id={`${id}-slug`}
+            className="mono"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            maxLength={63}
+            placeholder="ACC proposes one from the repo name"
+            aria-describedby={`${id}-slug-hint`}
+          />
+          <p className="hint" id={`${id}-slug-hint`}>
+            Lowercase letters, digits, and dashes. The name also names the volume.
+          </p>
+        </div>
+        <AccountField
+          value={account}
+          onChange={useAccount}
+          name={`${id}-acct`}
+          hint="The clone uses only this account's credentials. Bitbucket needs the work account."
+        />
+        {error && !preview && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button type="submit" className="btn btn-primary" disabled={busy || !url.trim()} data-testid="clone-preview">
+            {busy && !preview ? 'Checking…' : 'Show the preview'}
+          </button>
+          <span className="hint">The preview contacts nothing and writes nothing.</span>
+        </div>
+      </form>
+
+      {preview && (
+        <section className="panel" aria-labelledby={`${id}-p`} data-testid="clone-preview-panel">
+          <div className="panel-head">
+            <h2 id={`${id}-p`}>Preview</h2>
+          </div>
+          {stale && (
+            <p className="notice" role="status" data-testid="stale-plan">
+              The plan changed after you saw it, so ACC cloned nothing. This is the new preview. Check it again before you confirm.
+            </p>
+          )}
+          <dl className="facts" data-testid="clone-facts">
+            {preview.place && (
+              <>
+                <div className="facts-row">
+                  <dt>Storage</dt>
+                  <dd>Stored in ACC volume {preview.place.volume}</dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Container</dt>
+                  <dd>
+                    <code className="code-inline">{preview.place.container}</code> mounts the volume at{' '}
+                    <code className="code-inline">{preview.place.workFolder}</code>
+                  </dd>
+                </div>
+              </>
+            )}
+            {preview.url && (
+              <div className="facts-row">
+                <dt>Origin</dt>
+                <dd>
+                  <code className="code-inline">{preview.url}</code>
+                </dd>
+              </div>
+            )}
+            <div className="facts-row">
+              <dt>Account</dt>
+              <dd>{ACCOUNT_LABEL[preview.account]}</dd>
+            </div>
+            {preview.credentials && (
+              <div className="facts-row">
+                <dt>Credentials</dt>
+                <dd>{preview.credentials}</dd>
+              </div>
+            )}
+            {preview.contacts && (
+              <div className="facts-row">
+                <dt>Network</dt>
+                <dd>{preview.contacts}</dd>
+              </div>
+            )}
+          </dl>
+          {preview.command.length > 0 && (
+            <>
+              <h3 className="rules-title">The clone command</h3>
+              <p className="hint">
+                It runs in a throwaway container from <code className="code-inline">{preview.image}</code> that mounts only the new volume.
+              </p>
+              <pre className="code-block" aria-label="The clone command" data-testid="clone-command">
+                {preview.command.join(' ')}
+              </pre>
+            </>
+          )}
+          <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
+          <PreviewLists title="What the clone button will do" actions={preview.actions} problems={preview.problems} warnings={preview.warnings} />
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || preview.problems.length > 0}
+              onClick={confirm}
+              data-testid="clone-confirm"
+            >
+              {busy ? 'Cloning…' : preview.place ? `Clone into the volume ${preview.place.volume}` : 'Clone'}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ---- The page ------------------------------------------------------------------------
+
+export function AddProjectPage() {
+  const search = useSearch();
+  const initial: Tab = new URLSearchParams(search).get('tab') === 'origin' ? 'origin' : 'folder';
+  const [tab, setTab] = useState<Tab>(initial);
+  const [status, setStatus] = useState<AddProjectStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refs = useRef(new Map<Tab, HTMLButtonElement>());
+
+  useEffect(() => {
+    addApi.status().then(setStatus, (e: Error) => setError(e.message));
+  }, []);
+
+  const choose = (t: Tab, focus = false) => {
+    setTab(t);
+    navigate(`/projects/add${t === 'origin' ? '?tab=origin' : ''}`, {
+      replace: true,
+    });
+    if (focus) refs.current.get(t)?.focus();
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const i = TABS.findIndex((t) => t.id === tab);
+    const next =
+      e.key === 'Home'
+        ? TABS[0]!
+        : e.key === 'End'
+          ? TABS[TABS.length - 1]!
+          : TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]!;
+    choose(next.id, true);
+  };
+
+  return (
+    <div className="page page-add">
+      <nav aria-label="Breadcrumb" className="crumbs">
+        <ol>
+          <li>
+            <Link to="/">Home</Link>
+          </li>
+          <li aria-current="page">Add project</li>
+        </ol>
+      </nav>
+      <header className="page-head">
+        <div className="page-title">
+          <h1>Add project</h1>
+        </div>
+        <p className="page-desc">
+          ACC works only with the projects that you add. Point it at a folder in your workspace, or give it a git origin to clone into its own volume.
+          Nothing happens until you confirm the preview.
+        </p>
+      </header>
+      <div role="tablist" aria-label="How to add the project" className="tabs add-tabs" onKeyDown={onKey}>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            ref={(el) => {
+              if (el) refs.current.set(t.id, el);
+            }}
+            type="button"
+            role="tab"
+            id={`add-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`add-panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => choose(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`add-panel-${tab}`} aria-labelledby={`add-tab-${tab}`} className="add-panel">
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        {!status && !error && <p className="muted">Loading…</p>}
+        {status && tab === 'folder' && <FolderTab status={status} onUseOrigin={() => choose('origin', true)} />}
+        {status && tab === 'origin' && <OriginTab status={status} />}
+      </div>
+    </div>
+  );
+}

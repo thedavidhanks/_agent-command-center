@@ -15,6 +15,8 @@ import { AccOffer, DefinitionPicker, FailedChecks } from '../components/RuntimeC
 import { RefreshIcon } from '../components/icons';
 import { ChatPanel, PromptsPanel } from '../components/SessionPanels';
 import { localTime, plural } from '../lib/format';
+import { projectPlace, volumeOpenHint } from '../lib/project-place';
+import { RemoveProjectPanel } from '../components/RemoveProjectPanel';
 import { failureHeadline, offersAccContainer } from '../lib/runtime-logic';
 import { Link, navigate, useSearch } from '../router';
 import { asanaApi } from '../phase3-api';
@@ -61,9 +63,9 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
   const id = useId();
 
   useEffect(() => {
-    if (!project.hasGit) return;
+    if (!project.hasGit || project.storage === 'volume') return;
     tasksApi.branches(project.id).then(setBranches, () => setBranches(null));
-  }, [project.id, project.hasGit]);
+  }, [project.id, project.hasGit, project.storage]);
 
   const form: StartForm = {
     name,
@@ -346,7 +348,14 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
           </div>
         </div>
       )}
-      {!project.hasGit && <p className="hint">This project has no git repo, so the task works in the project folder.</p>}
+      {project.storage === 'volume' ? (
+        <p className="hint">
+          This project lives in an ACC volume, so the task works in the project folder inside its container. ACC creates no branch and no worktree for
+          it yet.
+        </p>
+      ) : (
+        !project.hasGit && <p className="hint">This project has no git repo, so the task works in the project folder.</p>
+      )}
       <details className="more">
         <summary>More options</summary>
         <div className="field-row">
@@ -509,6 +518,11 @@ function RuntimePanel({ project }: { project: Project }) {
               </div>
             )}
           </dl>
+          {project.storage === 'volume' && (
+            <p className="hint" data-testid="volume-open-hint">
+              {volumeOpenHint(status.containerName ?? "the project's ACC container", project.containerPath)}
+            </p>
+          )}
           {status.lastError && <p className="error">{status.lastError}</p>}
           {status.hint && <p className="notice">{status.hint}</p>}
           {offersAccContainer(status) && <AccOffer projectId={project.id} status={status} onChanged={load} />}
@@ -538,7 +552,7 @@ function RuntimePanel({ project }: { project: Project }) {
           <div className="subsection">
             <div className="subsection-head">
               <h3>Capability check</h3>
-              {project.hasDevcontainer && (
+              {project.hasDevcontainer && project.storage !== 'volume' && (
                 <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run(api.checkCapability(project.id))}>
                   Check now
                 </button>
@@ -546,8 +560,10 @@ function RuntimePanel({ project }: { project: Project }) {
             </div>
             {!cap ? (
               <p className="hint">
-                {project.hasDevcontainer
-                  ? 'ACC runs the check on the first start of the repo dev container.'
+                {project.storage === 'volume'
+                  ? "This project lives in an ACC volume, so it always uses an ACC container. ACC doesn't use the repo's own dev container."
+                  : project.hasDevcontainer
+                    ? 'ACC runs the check on the first start of the repo dev container.'
                   : 'The check applies only to a repo dev container. This project uses an ACC container.'}
               </p>
             ) : (
@@ -701,7 +717,8 @@ export function ProjectPage({ id }: { id: number }) {
 
   const open = (tasks ?? []).filter((t) => t.status !== 'done');
   const done = (tasks ?? []).filter((t) => t.status === 'done');
-  const top = project.relPath.includes('/') ? project.relPath.split('/').slice(0, -1).join('/') : null;
+  const isVolume = project.storage === 'volume';
+  const top = !isVolume && project.relPath.includes('/') ? project.relPath.split('/').slice(0, -1).join('/') : null;
 
   return (
     <div className="page page-project">
@@ -721,8 +738,8 @@ export function ProjectPage({ id }: { id: number }) {
           {project.account !== 'none' && <span className="tag">{project.account} account</span>}
           {project.hasGit && <span className="tag">git</span>}
         </div>
-        <p className="page-path">
-          <code className="code-inline">{project.relPath}</code>
+        <p className="page-path" data-testid="project-place">
+          {isVolume ? <span>{projectPlace(project)}</span> : <code className="code-inline">{project.relPath}</code>}
           {project.gitRemote && (
             <>
               {' '}
@@ -749,7 +766,11 @@ export function ProjectPage({ id }: { id: number }) {
             {tasks === null ? (
               <p className="muted">Loading tasks…</p>
             ) : open.length === 0 ? (
-              <p className="hint">No open tasks. Start one below. Each task in a git project gets its own branch and worktree.</p>
+              <p className="hint">
+                {isVolume
+                  ? "No open tasks. Start one below. Each task works in the project folder inside the project's container."
+                  : 'No open tasks. Start one below. Each task in a git project gets its own branch and worktree.'}
+              </p>
             ) : (
               <ul className="strips" data-testid="task-list">
                 {open.map((t) => (
@@ -777,7 +798,17 @@ export function ProjectPage({ id }: { id: number }) {
         <aside className="project-side" aria-label="Project details">
           <RuntimePanel project={project} />
           <LooseConversations projectId={project.id} current={conversationId} />
-          <HostConversations projectId={project.id} projectName={project.name} />
+          {isVolume ? (
+            <section className="panel" aria-labelledby="host-convs-none">
+              <div className="panel-head">
+                <h2 id="host-convs-none">Conversations outside ACC</h2>
+              </div>
+              <p className="hint">This project has no folder on the host, so no conversation outside ACC can belong to it.</p>
+            </section>
+          ) : (
+            <HostConversations projectId={project.id} projectName={project.name} />
+          )}
+          <RemoveProjectPanel project={project} />
         </aside>
       </div>
     </div>

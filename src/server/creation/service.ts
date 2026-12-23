@@ -36,6 +36,11 @@ import type { Db } from '../db/index.js';
 import { ConflictError, InvalidInputError } from '../git/errors.js';
 import type { GitRunner } from '../git/exec.js';
 import type { Indexer } from '../indexing/indexer.js';
+import type { BitbucketService } from '../bitbucket/service.js';
+import { BITBUCKET_API_URL, createRepoBody } from '../bitbucket/client.js';
+import { RecordFolderIndex } from '../claude-records.js';
+import { PathTranslator } from '../paths.js';
+import { inspectProjectFolder } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { GITHUB_LOGINS, GIT_IDENTITIES, type RuntimeManager } from '../runtime/index.js';
 import type { Settings } from '../settings.js';
@@ -46,7 +51,7 @@ import { resolveSelection } from './selection.js';
 export interface CreationServiceDeps {
   db: Db;
   bus: EventBus;
-  config: Pick<Config, 'accRepoDir' | 'workspaceDir' | 'vertexProjectId' | 'vertexRegion'>;
+  config: Pick<Config, 'accRepoDir' | 'workspaceDir' | 'vertexProjectId' | 'vertexRegion'> & Partial<Pick<Config, 'hostWorkspaceDir' | 'hostClaudeProjectsDir'>>;
   settings: Settings;
   catalog: CatalogService;
   runtime: RuntimeManager;
@@ -57,6 +62,8 @@ export interface CreationServiceDeps {
   ssh: SshExecutor;
   github: GitHubExecutor;
   push: PushExecutor;
+  /** Bitbucket repo creation (milestone M19). Without it, the Bitbucket remote is refused. */
+  bitbucket?: BitbucketService;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   now?: () => Date;
 }
@@ -65,6 +72,8 @@ export interface CreateInput extends CreationForm {
   planKey: string;
   /** Must equal the preview's remote.githubRepo when the remote is GitHub. */
   confirmGitHubRepo?: string | null;
+  /** Must equal the preview's remote.bitbucketRepo when the remote is Bitbucket (milestone M19). */
+  confirmBitbucketRepo?: string | null;
 }
 
 interface NormalForm {
@@ -74,7 +83,7 @@ interface NormalForm {
   instructions: string | null;
   kind: 'code' | 'topic';
   account: 'personal' | 'work';
-  remote: 'nas' | 'github';
+  remote: 'nas' | 'github' | 'bitbucket';
   githubLogin: string | null;
   template: AccTemplate | null;
   addons: AccAddon[];
@@ -140,9 +149,14 @@ export class CreationService {
     const account = form.account === 'work' ? 'work' : 'personal';
     if (form.account !== 'personal' && form.account !== 'work') problems.push('The account must be "personal" or "work".');
 
-    let remote: 'nas' | 'github' = 'nas';
+    let remote: 'nas' | 'github' | 'bitbucket' = 'nas';
     let githubLogin: string | null = null;
     if (form.remote === 'nas') remote = 'nas';
+    else if (form.remote === 'bitbucket') {
+      remote = 'bitbucket';
+      // Bitbucket is a work host only (spec section 6.10, item 5).
+      if (account !== 'work') problems.push('Only work projects can use Bitbucket. Pick the work account, or the NAS or GitHub personal.');
+    }
     else if (form.remote === 'github-personal' || form.remote === 'github-work') {
       remote = 'github';
       const remoteAccount = form.remote === 'github-work' ? 'work' : 'personal';
@@ -151,7 +165,7 @@ export class CreationService {
       if (remoteAccount !== account) {
         problems.push(`A ${account} project can't use the ${remoteAccount} GitHub account. Pick "github-${account}" or the NAS.`);
       }
-    } else problems.push('The remote must be "nas", "github-personal", or "github-work".');
+    } else problems.push('The remote must be "nas", "github-personal", "github-work", or "bitbucket".');
 
     const rawTemplate = form.template ?? null;
     let template: AccTemplate | null = null;
@@ -248,7 +262,7 @@ export class CreationService {
     actions.push(...gitCommands.map((c) => c.description));
     actions.push(...remote.commands.map((c) => c.description));
     actions.push(push.description);
-    actions.push('ACC indexes the new project so it appears on the home page.');
+    actions.push('ACC adds the new project to its list, so it appears on the home page.');
     actions.push(
       definition
         ? `ACC writes the container definition in ${definition.folder}. The project runs in its own ACC container.`
@@ -281,6 +295,32 @@ export class CreationService {
   }
 
   private planRemote(f: NormalForm, problems: string[]): CreationRemotePlan {
+    if (f.remote === 'bitbucket') {
+      const status = this.deps.bitbucket?.status();
+      if (!this.deps.bitbucket) problems.push('Bitbucket is not set up in this ACC.');
+      else if (!status?.configured || !status.workspace) problems.push('ACC has no Bitbucket token and workspace yet. Save them in the Bitbucket section of the settings page first.');
+      const workspace = status?.workspace ?? 'workspace';
+      const repo = `${workspace}/${f.slug}`;
+      const url = `https://bitbucket.org/${repo}.git`;
+      const body = createRepoBody({ projectKey: status?.projectKey ?? null, description: f.description });
+      const where = status?.projectKey ? ` in the project ${status.projectKey}` : '';
+      return {
+        kind: 'bitbucket',
+        url,
+        githubRepo: null,
+        githubLogin: null,
+        bitbucketRepo: repo,
+        nasPath: null,
+        commands: [
+          {
+            where: 'bitbucket',
+            argv: ['POST', `${BITBUCKET_API_URL}/repositories/${repo}`, JSON.stringify(body)],
+            description: `ACC creates the private Bitbucket repo ${repo}${where} through the Bitbucket Cloud REST API with its saved token. This step needs its own confirmation.`,
+          },
+          { where: 'local-git', argv: ['git', 'remote', 'add', 'origin', url], description: `ACC adds ${url} as origin.` },
+        ],
+      };
+    }
     if (f.remote === 'github') {
       const login = f.githubLogin!;
       const repo = `${login}/${f.slug}`;
@@ -393,6 +433,11 @@ export class CreationService {
     if (input.planKey !== preview.planKey) {
       throw new ConflictError('The plan changed since the preview. Check the new preview and confirm again.', { preview });
     }
+    if (preview.remote.kind === 'bitbucket' && input.confirmBitbucketRepo !== preview.remote.bitbucketRepo) {
+      throw new InvalidInputError(
+        `Creating the Bitbucket repo ${preview.remote.bitbucketRepo} needs its own confirmation. Send "confirmBitbucketRepo": "${preview.remote.bitbucketRepo}".`,
+      );
+    }
     if (preview.remote.kind === 'github' && input.confirmGitHubRepo !== preview.remote.githubRepo) {
       throw new InvalidInputError(
         `Creating the GitHub repo ${preview.remote.githubRepo} needs its own confirmation. Send "confirmGitHubRepo": "${preview.remote.githubRepo}".`,
@@ -469,6 +514,10 @@ export class CreationService {
       if (preview.remote.kind === 'nas') {
         const res = await this.deps.ssh.run(this.deps.nas.target(), create!.argv[0]!, { timeoutMs: 60_000 });
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `SSH exited with code ${res.code}.`);
+      } else if (preview.remote.kind === 'bitbucket') {
+        const [workspace, slug] = preview.remote.bitbucketRepo!.split('/');
+        const status = this.deps.bitbucket!.status();
+        await this.deps.bitbucket!.createRepo({ workspace: workspace!, slug: slug!, projectKey: status.projectKey, description: f.description });
       } else {
         const res = await this.deps.github.run(preview.remote.githubLogin!, create!.argv);
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `gh exited with code ${res.code}.`);
@@ -501,19 +550,22 @@ export class CreationService {
       steps.push({ step: 'push', ok: false, message: 'ACC skipped the push, because the remote is missing.' });
     }
 
-    // 5. Index the project, so it gets a row and appears on the home page.
+    // 5. Add the project, so it gets a row and appears on the home page.
+    //    ACC reads only this one folder. It never scans the workspace (milestone M19).
     let projectId: number | null = null;
     try {
-      const rel = path.posix.relative(this.deps.config.workspaceDir, projectDir.split(path.sep).join('/'));
-      for (let attempt = 0; attempt < 2 && projectId === null; attempt++) {
-        await this.deps.indexer.run('project created');
-        projectId = this.deps.store.getByRelPath(rel)?.id ?? null;
-      }
-      if (projectId === null) throw new Error('Discovery did not find the new folder.');
+      const translator = new PathTranslator(this.deps.config.workspaceDir, this.deps.config.hostWorkspaceDir ?? null);
+      const facts = inspectProjectFolder(projectDir.split(path.sep).join('/'), {
+        translator,
+        records: new RecordFolderIndex(this.deps.config.hostClaudeProjectsDir ?? path.join(this.deps.config.workspaceDir, '.no-records')),
+        accRepoDir: this.deps.config.accRepoDir,
+      });
+      projectId = this.deps.store.addProject(facts, f.account).id;
       this.deps.store.patch(projectId, { account: f.account, description: f.description, descriptionLocked: true });
-      steps.push({ step: 'index', ok: true, message: 'ACC indexed the project.' });
+      this.deps.bus.publish('project.updated', { projectId });
+      steps.push({ step: 'index', ok: true, message: 'ACC added the project to its list.' });
     } catch (err) {
-      steps.push({ step: 'index', ok: false, message: `ACC could not index the project. ${(err as Error).message}` });
+      steps.push({ step: 'index', ok: false, message: `ACC could not add the project to its list. ${(err as Error).message}` });
     }
 
     // 6. The container definition, through the runtime manager (spec 6.4).

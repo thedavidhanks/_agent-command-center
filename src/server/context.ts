@@ -54,6 +54,9 @@ import { createTrials, type TrialsModule, type TrialsOptions } from './trials/in
 import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
 import { Docker } from './runtime/docker.js';
 import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
+import { AddProjectService } from './add-project/service.js';
+import { ProjectVolumes } from './add-project/volumes.js';
+import { BitbucketService, refusingBitbucketFetch } from './bitbucket/service.js';
 
 export interface AppContext {
   config: Config;
@@ -99,6 +102,12 @@ export interface AppContext {
   ghVolumes: GhVolumeService;
   /** Reads a running runtime's effective Claude setup (milestone M17). */
   effectiveSetup: EffectiveSetupService;
+  /** Adding projects by folder or git origin, and removing them (milestone M19). */
+  addProject: AddProjectService;
+  /** The Docker volumes of cloned projects (milestone M19). */
+  projectVolumes: ProjectVolumes;
+  /** The Bitbucket token file, the connection test, and repo creation (milestone M19). */
+  bitbucket: BitbucketService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -158,6 +167,14 @@ export interface ContextOptions {
    * unless a test opts in.
    */
   ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
+  /** Replaces fetch for the Bitbucket client, for tests (milestone M19). Under Vitest the default refuses every call. */
+  bitbucketFetch?: FetchLike;
+  /**
+   * Replaces the Docker runner of the project volumes and the GitHub token
+   * reader of the clone, for tests (milestone M19). Under Vitest the volumes
+   * are off unless a test injects a runner or sets ACC_DOCKER_TESTS=1.
+   */
+  projectVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader };
   /** Replaces how the effective setup read finds and runs in a runtime, for the browser tests (milestone M17). */
   effectiveSetup?: Partial<Pick<EffectiveSetupDeps, 'getHandle' | 'exec'>>;
 }
@@ -179,18 +196,6 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
         })
       : new UnconfiguredDescriber());
 
-  const indexer = new Indexer({
-    db,
-    store,
-    settings,
-    describer,
-    translator,
-    bus,
-    workspaceDir: config.workspaceDir,
-    accRepoDir: config.accRepoDir,
-    hostClaudeProjectsDir: config.hostClaudeProjectsDir,
-    log: opts.log,
-  });
 
   // Tests never reach the real Docker daemon unless they inject a runner or
   // opt in with ACC_DOCKER_TESTS=1 (milestone M2).
@@ -206,6 +211,36 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
   const runtimeMonitor = new RuntimeMonitorAdapter(runtime);
+
+  // Milestone M19: cloned projects live in their own Docker volumes. Tests
+  // reach Docker only through an injected runner.
+  const volumeDocker = opts.projectVolumes?.runner ? new Docker(opts.projectVolumes.runner) : runtime.docker;
+  const volumesEnabled = opts.projectVolumes?.runner !== undefined || dockerEnabled;
+  const projectVolumes = new ProjectVolumes({
+    docker: volumeDocker,
+    instance: config.instance,
+    image: () => runtime.runnerImage,
+    ensureImage: opts.projectVolumes?.runner
+      ? undefined
+      : async () => {
+          if (!(await runtime.docker.imageExists(runtime.runnerImage))) await runtime.buildRunner();
+        },
+    extraLabels: runtime.extraLabels,
+    network: opts.runtime?.network ?? null,
+  });
+
+  const indexer = new Indexer({
+    db,
+    store,
+    settings,
+    describer,
+    translator,
+    bus,
+    accRepoDir: config.accRepoDir,
+    hostClaudeProjectsDir: config.hostClaudeProjectsDir,
+    volumes: volumesEnabled ? projectVolumes : null,
+    log: opts.log,
+  });
   const runtimeTasks = new RuntimeTaskAdapter(runtime);
 
   const git = new GitService(opts.gitRunner ?? new ExecGitRunner());
@@ -259,6 +294,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     sshDir: opts.sshDir ?? (underTest ? path.join(config.dataDir, 'ssh') : process.env.ACC_SSH_DIR?.trim() || '/home/vscode/.ssh'),
     ssh,
   });
+  // Milestone M19: the Bitbucket token file and client. Tests never reach
+  // Bitbucket unless they inject a fetch or set ACC_BITBUCKET_LIVE=1.
+  const bitbucket = new BitbucketService({
+    dataDir: config.dataDir,
+    fetch: opts.bitbucketFetch ?? (underTest && process.env.ACC_BITBUCKET_LIVE !== '1' ? refusingBitbucketFetch : fetch),
+    log: opts.log,
+  });
   const creation = new CreationService({
     db,
     bus,
@@ -272,7 +314,24 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     ssh,
     github: opts.githubExecutor ?? (underTest ? refusingGitHub : new GhCliExecutor()),
-    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor()),
+    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor(() => bitbucket.gitCredentials())),
+    bitbucket,
+    log: opts.log,
+  });
+  const addProject = new AddProjectService({
+    config,
+    store,
+    settings,
+    translator,
+    bus,
+    indexer,
+    volumes: projectVolumes,
+    dockerEnabled: volumesEnabled,
+    runtime,
+    nas,
+    bitbucket,
+    ghToken: opts.projectVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader),
+    image: () => runtime.runnerImage,
     log: opts.log,
   });
   const projectSettings = new ProjectSettingsService({ db, bus, store, catalog });
@@ -434,6 +493,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     review,
     trials,
     ghVolumes,
+    addProject,
+    projectVolumes,
+    bitbucket,
     async close() {
       hook.stop();
       review.stop();

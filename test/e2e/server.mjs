@@ -16,6 +16,9 @@
 //      the Phase 3 pages can show a success path. The fakes never reach the
 //      network. The Asana fake answers only GET requests from fixed data.
 //   6. auth.start(), runtime.start(), and indexer.start() are never called.
+//      ACC never scans the workspace (milestone M19), so the launcher adds
+//      the fixture projects itself. The folder garden-planner stays unadded,
+//      so the Add project page has a folder to add.
 //   7. The catalog scans a fixture Claude config folder under ACC_E2E_ROOT,
 //      never Dave's own folder.
 //   8. Milestone M15 points every other Claude folder into ACC_E2E_ROOT too.
@@ -37,6 +40,11 @@
 //      with in-memory volumes and a fake token reader. No test runs docker,
 //      reads a real gh volume or token, or reaches GitHub. The accounts use
 //      invented logins.
+//  11. Milestone M19 gives the project volumes a fake Docker CLI
+//      (test/helpers/fake-volume-docker.mjs). Each volume is a folder under
+//      ACC_E2E_ROOT, and the clone runs a real `git clone` from a local bare
+//      repo, so no test reaches the network or starts a container. The
+//      Bitbucket client gets a recording fake that answers from fixed data.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -100,6 +108,28 @@ write('employee-portal/.devcontainer/devcontainer.json', '{ "image": "mcr.micros
 write('claude-convos/CLAUDE.md', '# Topic conversations\n');
 write('claude-convos/travel-assistant/CLAUDE.md', '# Travel assistant\n');
 write('claude-convos/meal-planner/.claude/settings.json', '{}\n');
+
+// Milestone M19: a folder that the launcher does not add, for the Add project page.
+write('garden-planner/CLAUDE.md', '# Garden planner\n');
+write('garden-planner/.devcontainer/devcontainer.json', '{ "image": "mcr.microsoft.com/devcontainers/base:bookworm" }\n');
+git('garden-planner', 'init', '-q');
+git('garden-planner', 'add', '-A');
+git('garden-planner', 'commit', '-q', '-m', 'Start the garden planner');
+git('garden-planner', 'remote', 'add', 'origin', 'https://github.com/octo-home/garden-planner.git');
+
+// Milestone M19: a local bare repo that stands in for a GitHub origin. The
+// fake Docker clones from it, so the clone never reaches the network.
+const seedDir = path.join(root, 'origins', 'seed-notes-src');
+const seedBare = path.join(root, 'origins', 'seed-notes.git');
+mkdirSync(seedDir, { recursive: true });
+writeFileSync(path.join(seedDir, 'CLAUDE.md'), '# Seed notes\n\nA notebook of seed varieties and sowing dates.\n');
+writeFileSync(path.join(seedDir, 'README.md'), '# Seed notes\n');
+execFileSync('git', ['init', '-q'], { cwd: seedDir });
+execFileSync('git', ['add', '-A'], { cwd: seedDir });
+execFileSync('git', ['commit', '-q', '-m', 'Start the seed notes'], { cwd: seedDir });
+execFileSync('git', ['clone', '-q', '--bare', seedDir, seedBare]);
+
+const ADDED_PROJECTS = ['climbing-log', 'rice-link-shortener', 'employee-portal', 'claude-convos', 'claude-convos/travel-assistant', 'claude-convos/meal-planner'];
 
 const DESCRIPTIONS = {
   'climbing-log': ['A small web app that tracks climbing routes, grades, and gym sessions.', ['climbing', 'bouldering', 'routes', 'grades']],
@@ -343,6 +373,34 @@ const { buildApp } = await import(path.join(repo, 'dist/node/server/app.js'));
 const { StaticRuntimeProvider } = await import(path.join(repo, 'dist/node/server/sessions/runtime-port.js'));
 const { RuntimeClaudeStorage } = await import(path.join(repo, 'dist/node/server/history/runtime-storage.js'));
 const { createFakeSdk } = await import('./fake-sdk.mjs');
+const { createFakeVolumeDocker } = await import('../helpers/fake-volume-docker.mjs');
+const { inspectProjectFolder } = await import(path.join(repo, 'dist/node/server/project-folder.js'));
+const { RecordFolderIndex } = await import(path.join(repo, 'dist/node/server/claude-records.js'));
+const { inferAccount } = await import(path.join(repo, 'dist/node/server/projects-store.js'));
+
+// ---- Fake project volumes and a fake Bitbucket (milestone M19) -------------------
+const volumeDocker = createFakeVolumeDocker({
+  root: path.join(root, 'volumes'),
+  sources: {
+    'https://github.com/octo-home/seed-notes.git': seedBare,
+    'https://github.com/octo-home/seed-notes': seedBare,
+  },
+});
+/** Answers like Bitbucket Cloud's REST API from fixed data. It records every call and never sends the token anywhere. */
+async function bitbucketFetch(url, init = {}) {
+  const method = init.method ?? 'GET';
+  const auth = String(init.headers?.Authorization ?? '');
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const u = new URL(url);
+  fakeCalls.push({ kind: 'bitbucket', method, path: u.pathname, body: init.body ? JSON.parse(String(init.body)) : null });
+  const expected = `Basic ${Buffer.from('builder@example.invalid:bb-e2e-good-token').toString('base64')}`;
+  if (auth !== expected) return reply(401, { type: 'error', error: { message: 'Unauthorized' } });
+  if (method === 'GET' && u.pathname === '/2.0/user') return reply(200, { display_name: 'Test Builder', nickname: 'test-builder' });
+  if (method === 'GET' && /^\/2\.0\/workspaces\/[^/]+$/.test(u.pathname)) return reply(200, { slug: u.pathname.split('/').pop() });
+  const repoPath = /^\/2\.0\/repositories\/([^/]+)\/([^/]+)$/.exec(u.pathname);
+  if (method === 'POST' && repoPath) return reply(200, { full_name: `${repoPath[1]}/${repoPath[2]}` });
+  return reply(404, { type: 'error', error: { message: 'Not found' } });
+}
 
 const config = loadConfig({
   ...process.env,
@@ -521,6 +579,8 @@ const ctx = createContext(config, {
   githubExecutor,
   pushExecutor,
   asanaFetch,
+  bitbucketFetch,
+  projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
   ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
@@ -582,6 +642,19 @@ app.post('/__e2e/alerts', async (req) => ({ alert: ctx.alerts.raise(req.body) })
 
 /** The commands that the SSH, GitHub, push, and Asana fakes received. */
 app.get('/__e2e/calls', async () => ({ calls: fakeCalls }));
+/**
+ * The fake project volumes and the docker calls that reached them (milestone
+ * M19). Stdin is reported only as flags, so a test can prove that a token
+ * travelled on stdin and in no argument without the route echoing it.
+ */
+app.get('/__e2e/project-volumes', async () => ({
+  volumes: [...volumeDocker.volumes.values()].map((v) => ({ name: v.name, labels: v.labels, files: volumeDocker.list(v.name) })),
+  calls: volumeDocker.calls.map((c) => ({
+    args: c.args,
+    stdinHasToken: Object.keys(GH_TOKENS).some((t) => (c.stdin ?? '').includes(t)),
+    argsHaveToken: c.args.some((a) => Object.keys(GH_TOKENS).some((t) => a.includes(t))),
+  })),
+}));
 /** Sets what the fake GitHub login volumes hold, such as { "volumes": { "gh-config-work": [] }, "imageReady": false }. */
 app.post('/__e2e/gh-volumes', async (req) => {
   const b = req.body ?? {};
@@ -829,6 +902,13 @@ app.post('/__e2e/runtime-running', async (req) => {
 });
 
 // ---- Start --------------------------------------------------------------------
+// ACC never scans the workspace (milestone M19). The launcher adds the
+// fixture projects the way Dave does, parent folders first.
+const recordIndex = new RecordFolderIndex(ctx.config.hostClaudeProjectsDir);
+for (const rel of ADDED_PROJECTS) {
+  const facts = inspectProjectFolder(path.posix.join(ctx.config.workspaceDir, rel), { translator: ctx.translator, records: recordIndex, accRepoDir: ctx.config.accRepoDir });
+  ctx.store.addProject(facts, inferAccount(facts.gitRemote, ctx.settings.get('accounts.ownerMap')));
+}
 await ctx.indexer.run('startup');
 for (const p of ctx.store.list()) {
   const d = DESCRIPTIONS[p.relPath];

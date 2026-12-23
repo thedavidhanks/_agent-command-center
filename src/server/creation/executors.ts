@@ -13,6 +13,7 @@
 // appears on a command line or in a log.
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { gitAuthConfig, type GitAuth } from './git-auth.js';
 
 export interface ExecResult {
   code: number;
@@ -40,7 +41,7 @@ export interface GitHubExecutor {
 
 export interface PushRequest {
   projectDir: string;
-  remoteKind: 'nas' | 'github';
+  remoteKind: 'nas' | 'github' | 'bitbucket';
   branch: string;
   /** The GitHub login for a GitHub remote. */
   githubLogin: string | null;
@@ -83,7 +84,7 @@ export function shellQuote(word: string): string {
   return `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-function run(
+export function run(
   file: string,
   args: string[],
   opts: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number } = {},
@@ -129,7 +130,7 @@ export class OpenSshExecutor implements SshExecutor {
 }
 
 /** Reads one account's token from ACC's gh-config volume. The token stays in memory. */
-async function ghToken(login: string): Promise<string> {
+export async function ghToken(login: string): Promise<string> {
   const res = await run('gh', ['auth', 'token', '--user', login], { timeoutMs: 15_000 });
   const token = res.stdout.trim();
   if (res.code !== 0 || !token) {
@@ -147,20 +148,25 @@ export class GhCliExecutor implements GitHubExecutor {
   }
 }
 
-/** Pushes with ACC's own git. */
+/** Pushes with ACC's own git. A Bitbucket push reads the token from ACC's Bitbucket settings file (milestone M19). */
 export class GitPushExecutor implements PushExecutor {
+  constructor(private readonly bitbucket: () => { username: string; token: string } | null = () => null) {}
+
   async push(req: PushRequest): Promise<ExecResult & { argv: string[] }> {
     const argv = ['git', 'push', '-u', 'origin', req.branch];
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-    const config = ['-c', 'core.hooksPath=/dev/null'];
+    let auth: GitAuth;
     if (req.remoteKind === 'nas') {
       if (!req.sshKeyPath) throw new Error('A NAS push needs ACC\'s SSH key.');
-      env.GIT_SSH_COMMAND = ['ssh', ...sshOptions(req.sshKeyPath)].map(shellQuote).join(' ');
+      auth = { kind: 'nas', keyPath: req.sshKeyPath };
+    } else if (req.remoteKind === 'bitbucket') {
+      const creds = this.bitbucket();
+      if (!creds) throw new Error('A Bitbucket push needs the Bitbucket token from the settings page.');
+      auth = { kind: 'bitbucket', ...creds };
     } else {
       if (!req.githubLogin) throw new Error('A GitHub push needs the account login.');
-      env.GH_TOKEN = await ghToken(req.githubLogin);
-      config.push('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential');
+      auth = { kind: 'github', token: await ghToken(req.githubLogin) };
     }
+    const { config, env } = gitAuthConfig(auth);
     const res = await run('git', [...config, ...argv.slice(1)], { env, cwd: req.projectDir, timeoutMs: 120_000 });
     return { ...res, argv };
   }

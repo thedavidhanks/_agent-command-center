@@ -17,7 +17,6 @@ export const api = {
   search: (q: string) =>
     getJson<{ results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.results),
   indexStatus: () => getJson<IndexStatus>('/api/index'),
-  reindex: () => getJson<{ started: boolean }>('/api/index', { method: 'POST' }),
   alerts: () => getJson<AlertList>('/api/alerts'),
   openAlert: (id: number) => getJson<{ alert: Alert; counts: AlertCounts }>(`/api/alerts/${id}/open`, { method: 'POST' }),
   laterAlert: (id: number) =>

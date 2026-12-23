@@ -35,6 +35,7 @@ import { DiffView } from './TaskPage';
 import { EffectiveSetupPanel } from '../components/EffectiveSetup';
 import { DescriptionSection } from '../components/ProjectEdits';
 import { RuntimeChoiceSection } from '../components/RuntimeChoice';
+import { projectPlace } from '../lib/project-place';
 
 type Saved = { text: string[]; error: boolean } | null;
 
@@ -591,7 +592,7 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
           <div className="facts-row">
             <dt>Created by ACC</dt>
             <dd>
-              {localTime(view.creation.createdAt)} with a {view.creation.remoteKind === 'nas' ? 'NAS' : 'GitHub'} remote ({view.creation.status})
+              {localTime(view.creation.createdAt)} with a {view.creation.remoteKind === 'nas' ? 'NAS' : view.creation.remoteKind === 'bitbucket' ? 'Bitbucket' : 'GitHub'} remote ({view.creation.status})
             </dd>
           </div>
         )}
@@ -1098,7 +1099,7 @@ export function ProjectSettingsPage({ id }: { id: number }) {
           {project && project.account !== 'none' && <span className="tag">{project.account} account</span>}
         </div>
         <p className="page-path">
-          <code className="code-inline">{project?.relPath ?? view.folder}</code>
+          {project?.storage === 'volume' ? <span>{projectPlace(project)}</span> : <code className="code-inline">{project?.relPath ?? view.folder}</code>}
         </p>
         <p className="page-desc">
           The left column changes the project's files. Each file change shows its diff first and needs your Apply. The right column lives in ACC's
@@ -1113,25 +1114,36 @@ export function ProjectSettingsPage({ id }: { id: number }) {
       <div className="settings-page-grid">
         <div className="settings-files">
           <EffectiveSetupPanel projectId={id} />
-          <PluginsSection {...draftProps} />
-          <McpSection {...draftProps} />
-          <PermissionsSection {...draftProps} />
-          <ClaudeMdSection {...draftProps} />
-          <ChangePanel
-            projectId={id}
-            change={change}
-            anchor={anchor}
-            preview={preview}
-            setPreview={setPreview}
-            onApplied={(w) => {
-              setChangeState({});
-              setPreview(null);
-              setWritten(w);
-              load();
-            }}
-            onDiscard={() => setChange({})}
-          />
-          {!empty && !preview && (
+          {view.filesUnavailable ? (
+            <section className="panel" aria-labelledby="files-unavailable" data-testid="files-unavailable">
+              <div className="panel-head">
+                <h2 id="files-unavailable">Project files</h2>
+              </div>
+              <p className="notice">{view.filesUnavailable}</p>
+            </section>
+          ) : (
+            <>
+              <PluginsSection {...draftProps} />
+              <McpSection {...draftProps} />
+              <PermissionsSection {...draftProps} />
+              <ClaudeMdSection {...draftProps} />
+              <ChangePanel
+                projectId={id}
+                change={change}
+                anchor={anchor}
+                preview={preview}
+                setPreview={setPreview}
+                onApplied={(w) => {
+                  setChangeState({});
+                  setPreview(null);
+                  setWritten(w);
+                  load();
+                }}
+                onDiscard={() => setChange({})}
+              />
+            </>
+          )}
+          {!empty && !preview && !view.filesUnavailable && (
             <div className="change-bar" data-testid="change-bar">
               <span>The draft holds file changes that ACC has not written.</span>
               <button type="button" className="btn btn-primary" onClick={runPreview} disabled={previewing} data-testid="preview-change">

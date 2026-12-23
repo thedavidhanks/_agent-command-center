@@ -1,8 +1,9 @@
 // Reads and writes the projects table and keeps the FTS5 index in sync
-// (spec sections 6.2, 6.3, and 6.18).
-import type { Account, Project, ProjectKind, RuntimeChoice, SearchResult } from '../shared/types.js';
+// (spec sections 6.3 and 6.18). Since milestone M19, a row appears only when
+// Dave adds a project or ACC creates one. ACC never scans for projects.
+import { VOLUME_REL_PREFIX, type Account, type Project, type ProjectKind, type ProjectStorage, type RuntimeChoice, type SearchResult } from '../shared/types.js';
 import type { Db } from './db/index.js';
-import type { DiscoveredProject } from './discovery.js';
+import type { ProjectFacts } from './project-folder.js';
 
 interface ProjectRow {
   id: number;
@@ -25,6 +26,9 @@ interface ProjectRow {
   indexed_at: string | null;
   index_error: string | null;
   missing: number;
+  storage: ProjectStorage;
+  volume_name: string | null;
+  removed_at: string | null;
 }
 
 function parseKeywords(json: string): string[] {
@@ -57,7 +61,14 @@ function toProject(row: ProjectRow): Project {
     descriptionLocked: row.description_locked === 1,
     indexedAt: row.indexed_at,
     indexError: row.index_error,
+    storage: row.storage ?? 'workspace',
+    volumeName: row.volume_name ?? null,
   };
+}
+
+/** The folder where a volume project's ACC container mounts its volume. */
+export function volumeWorkFolder(slug: string): string {
+  return `/workspaces/${slug}`;
 }
 
 /** Turns a workspace-relative path into a slug for container names. */
@@ -95,12 +106,6 @@ export function buildFtsQuery(q: string, mode: 'and' | 'or'): string | null {
   return tokens.map((t) => `("${t}" OR "${t}"*)`).join(mode === 'and' ? ' AND ' : ' OR ');
 }
 
-export interface SyncResult {
-  added: number;
-  removed: number;
-  idsByRelPath: Map<string, number>;
-}
-
 export interface ProjectPatch {
   description?: string;
   keywords?: string[];
@@ -113,7 +118,7 @@ export class ProjectsStore {
 
   list(opts: { includeMissing?: boolean } = {}): Project[] {
     const rows = this.db
-      .prepare(`SELECT * FROM projects ${opts.includeMissing ? '' : 'WHERE missing = 0'} ORDER BY rel_path COLLATE NOCASE`)
+      .prepare(`SELECT * FROM projects WHERE removed_at IS NULL ${opts.includeMissing ? '' : 'AND missing = 0'} ORDER BY rel_path COLLATE NOCASE`)
       .all() as ProjectRow[];
     return rows.map(toProject);
   }
@@ -128,7 +133,8 @@ export class ProjectsStore {
     return row ? toProject(row) : null;
   }
 
-  private uniqueSlug(relPath: string): string {
+  /** A slug made from the text that no project uses yet. */
+  uniqueSlug(relPath: string): string {
     const base = slugify(relPath);
     const taken = this.db.prepare('SELECT 1 FROM projects WHERE slug = ?');
     let slug = base;
@@ -136,94 +142,188 @@ export class ProjectsStore {
     return slug;
   }
 
-  /** Writes discovery results. Projects that vanished are marked missing, not deleted. */
-  syncDiscovered(
-    discovered: DiscoveredProject[],
-    ownerMap: Record<string, 'personal' | 'work'>,
-    now: string = new Date().toISOString(),
-  ): SyncResult {
-    const result: SyncResult = { added: 0, removed: 0, idsByRelPath: new Map() };
-    const selectByRel = this.db.prepare('SELECT * FROM projects WHERE rel_path = ?');
-    const insert = this.db.prepare(`INSERT INTO projects (
-        slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
-        account, runtime, discovered_at, last_seen_at, created_at, updated_at
-      ) VALUES (
-        @slug, @name, @relPath, @kind, @containerPath, @hostPath, @hasDevcontainer, @hasGit, @gitRemote,
-        @account, @runtime, @now, @now, @now, @now
-      )`);
-    const update = this.db.prepare(`UPDATE projects SET
-        name = @name, kind = @kind, container_path = @containerPath, host_path = @hostPath,
-        has_devcontainer = @hasDevcontainer, has_git = @hasGit, git_remote = @gitRemote,
-        container_choice_pending = @containerChoicePending, missing = 0, last_seen_at = @now,
-        updated_at = CASE WHEN missing = 1 OR kind <> @kind OR has_devcontainer <> @hasDevcontainer
-          OR IFNULL(git_remote, '') <> IFNULL(@gitRemote, '') OR IFNULL(host_path, '') <> IFNULL(@hostPath, '')
-          THEN @now ELSE updated_at END
-      WHERE id = @id`);
-
+  /**
+   * Adds a project that Dave added or that ACC created (milestone M19). A row
+   * that went missing earlier comes back with fresh facts. Its description,
+   * tasks, and settings stay. The nearest added project above the folder
+   * becomes its parent, and added projects below it take it as their parent.
+   */
+  addProject(facts: ProjectFacts, account: Account, now: string = new Date().toISOString()): Project {
+    const existing = this.db.prepare('SELECT * FROM projects WHERE rel_path = ?').get(facts.relPath) as ProjectRow | undefined;
+    if (existing && existing.missing === 0 && existing.removed_at === null) throw new Error(`The project ${facts.relPath} is already added.`);
+    let id: number;
     const tx = this.db.transaction(() => {
-      for (const d of discovered) {
-        const existing = selectByRel.get(d.relPath) as ProjectRow | undefined;
-        const base = {
-          name: d.name,
-          relPath: d.relPath,
-          kind: d.kind,
-          containerPath: d.containerPath,
-          hostPath: d.hostPath,
-          hasDevcontainer: d.hasDevcontainer ? 1 : 0,
-          hasGit: d.hasGit ? 1 : 0,
-          gitRemote: d.gitRemote,
-          now,
-        };
-        if (!existing) {
-          const runtime: RuntimeChoice = d.kind !== 'created' && d.hasDevcontainer ? 'devcontainer' : 'acc';
-          const info = insert.run({
-            ...base,
+      if (existing) {
+        id = existing.id;
+        this.db.prepare('UPDATE projects SET removed_at = NULL WHERE id = ?').run(id);
+        this.refreshFacts(id, facts, now);
+        this.db.prepare('UPDATE projects SET account = ?, updated_at = ? WHERE id = ?').run(account, now, id);
+      } else {
+        const runtime: RuntimeChoice = facts.kind !== 'created' && facts.hasDevcontainer ? 'devcontainer' : 'acc';
+        const info = this.db
+          .prepare(`INSERT INTO projects (
+              slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
+              account, runtime, discovered_at, last_seen_at, created_at, updated_at
+            ) VALUES (
+              @slug, @name, @relPath, @kind, @containerPath, @hostPath, @hasDevcontainer, @hasGit, @gitRemote,
+              @account, @runtime, @now, @now, @now, @now
+            )`)
+          .run({
             // A created project keeps its folder name as its slug, so projects/<slug>/
             // and containers/<slug>/ match (spec sections 6.4 and 6.11).
-            slug: this.uniqueSlug(d.kind === 'created' ? d.relPath.slice(d.relPath.lastIndexOf('/') + 1) : d.relPath),
-            account: inferAccount(d.gitRemote, ownerMap),
+            slug: this.uniqueSlug(facts.kind === 'created' ? facts.name : facts.relPath),
+            name: facts.name,
+            relPath: facts.relPath,
+            kind: facts.kind,
+            containerPath: facts.containerPath,
+            hostPath: facts.hostPath,
+            hasDevcontainer: facts.hasDevcontainer ? 1 : 0,
+            hasGit: facts.hasGit ? 1 : 0,
+            gitRemote: facts.gitRemote,
+            account,
             runtime,
+            now,
           });
-          const id = Number(info.lastInsertRowid);
-          result.added++;
-          result.idsByRelPath.set(d.relPath, id);
-          this.syncFts(id);
-        } else {
-          // A project that gains its own dev container while it uses an ACC
-          // container needs Dave's choice (spec section 6.4). A project that
-          // loses its dev container again has nothing left to choose, so the
-          // flag clears (milestone M17).
-          const gainedDevcontainer = existing.has_devcontainer === 0 && d.hasDevcontainer;
-          const pending =
-            d.hasDevcontainer &&
-            d.kind !== 'created' &&
-            (existing.container_choice_pending === 1 || (gainedDevcontainer && existing.runtime === 'acc'));
-          update.run({ ...base, id: existing.id, containerChoicePending: pending ? 1 : 0 });
-          result.idsByRelPath.set(d.relPath, existing.id);
-          if (existing.name !== d.name || existing.missing === 1) this.syncFts(existing.id);
-        }
+        id = Number(info.lastInsertRowid);
       }
-
-      const setParent = this.db.prepare('UPDATE projects SET parent_id = ? WHERE id = ?');
-      for (const d of discovered) {
-        const id = result.idsByRelPath.get(d.relPath)!;
-        const parentId = d.parentRelPath ? (result.idsByRelPath.get(d.parentRelPath) ?? null) : null;
-        setParent.run(parentId, id);
-      }
-
-      const seen = new Set(result.idsByRelPath.values());
-      const present = this.db.prepare('SELECT id FROM projects WHERE missing = 0').all() as { id: number }[];
-      const markMissing = this.db.prepare('UPDATE projects SET missing = 1, updated_at = ? WHERE id = ?');
-      for (const { id } of present) {
-        if (!seen.has(id)) {
-          markMissing.run(now, id);
-          this.db.prepare('DELETE FROM project_index WHERE rowid = ?').run(id);
-          result.removed++;
-        }
-      }
+      this.linkParents(id, facts.relPath);
+      this.syncFts(id);
     });
     tx();
-    return result;
+    return this.get(id!)!;
+  }
+
+  /**
+   * Adds a project that lives in its own Docker volume (milestone M19). Its
+   * relPath is ":volume/<volume name>", which no workspace folder can have.
+   * Its containerPath is the folder where its ACC container mounts the volume.
+   */
+  addVolumeProject(
+    input: { slug: string; name: string; volumeName: string; facts: Pick<ProjectFacts, 'kind' | 'hasDevcontainer' | 'hasGit' | 'gitRemote'> },
+    account: Account,
+    now: string = new Date().toISOString(),
+  ): Project {
+    const relPath = `${VOLUME_REL_PREFIX}${input.volumeName}`;
+    if (this.getByRelPath(relPath) || this.db.prepare('SELECT 1 FROM projects WHERE slug = ?').get(input.slug)) {
+      throw new Error(`ACC already has a project with the slug "${input.slug}".`);
+    }
+    const info = this.db
+      .prepare(`INSERT INTO projects (
+          slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
+          account, runtime, storage, volume_name, discovered_at, last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'acc', 'volume', ?, ?, ?, ?, ?)`)
+      .run(
+        input.slug,
+        input.name,
+        relPath,
+        input.facts.kind,
+        volumeWorkFolder(input.slug),
+        input.facts.hasDevcontainer ? 1 : 0,
+        input.facts.hasGit ? 1 : 0,
+        input.facts.gitRemote,
+        account,
+        input.volumeName,
+        now,
+        now,
+        now,
+        now,
+      );
+    const id = Number(info.lastInsertRowid);
+    this.syncFts(id);
+    return this.get(id)!;
+  }
+
+  /** Deletes a row that ACC added a moment ago, when the clone behind it failed. */
+  discardNew(id: number): void {
+    this.db.prepare('DELETE FROM project_index WHERE rowid = ?').run(id);
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  }
+
+  /** Whether a slug is free for a new project. */
+  slugFree(slug: string): boolean {
+    return !this.db.prepare('SELECT 1 FROM projects WHERE slug = ?').get(slug);
+  }
+
+  /** Removes a project from ACC's lists (milestone M19). The row stays, so its tasks and history stay. */
+  markRemoved(id: number, now: string = new Date().toISOString()): void {
+    const parent = (this.db.prepare('SELECT parent_id FROM projects WHERE id = ?').get(id) as { parent_id: number | null } | undefined)?.parent_id ?? null;
+    // Projects inside the removed one move up to its own parent.
+    this.db.prepare('UPDATE projects SET parent_id = ? WHERE parent_id = ?').run(parent, id);
+    this.db.prepare('UPDATE projects SET removed_at = ?, updated_at = ? WHERE id = ?').run(now, now, id);
+    this.db.prepare('DELETE FROM project_index WHERE rowid = ?').run(id);
+  }
+
+  /** The slug that addProject would give a folder. */
+  proposeSlug(facts: Pick<ProjectFacts, 'kind' | 'name' | 'relPath'>): string {
+    const existing = this.getByRelPath(facts.relPath);
+    if (existing) return existing.slug;
+    return this.uniqueSlug(facts.kind === 'created' ? facts.name : facts.relPath);
+  }
+
+  /** Sets the parent of a project and adopts the added projects inside its folder. */
+  private linkParents(id: number, relPath: string): void {
+    const rows = this.db.prepare('SELECT id, rel_path, parent_id FROM projects WHERE missing = 0 AND removed_at IS NULL AND id <> ?').all(id) as {
+      id: number;
+      rel_path: string;
+      parent_id: number | null;
+    }[];
+    const isInside = (child: string, parent: string) => child.startsWith(`${parent}/`);
+    const parent = rows.filter((r) => isInside(relPath, r.rel_path)).sort((a, b) => b.rel_path.length - a.rel_path.length)[0];
+    this.db.prepare('UPDATE projects SET parent_id = ? WHERE id = ?').run(parent?.id ?? null, id);
+    const relOf = new Map(rows.map((r) => [r.id, r.rel_path]));
+    const setParent = this.db.prepare('UPDATE projects SET parent_id = ? WHERE id = ?');
+    for (const r of rows) {
+      if (!isInside(r.rel_path, relPath)) continue;
+      const current = r.parent_id === null ? null : (relOf.get(r.parent_id) ?? null);
+      // The new project sits between the child and its current parent, or the child had none.
+      if (current === null || isInside(relPath, current)) setParent.run(id, r.id);
+    }
+  }
+
+  /**
+   * Writes the facts that the indexer read again from an added project's
+   * folder. A project that gains its own dev container while it uses an ACC
+   * container needs Dave's choice (spec section 6.4). A project that loses
+   * its dev container again has nothing left to choose, so the flag clears
+   * (milestone M17).
+   */
+  refreshFacts(id: number, facts: ProjectFacts, now: string = new Date().toISOString()): void {
+    const existing = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
+    if (!existing) return;
+    const gainedDevcontainer = existing.has_devcontainer === 0 && facts.hasDevcontainer;
+    const pending =
+      facts.hasDevcontainer &&
+      facts.kind !== 'created' &&
+      existing.storage !== 'volume' &&
+      (existing.container_choice_pending === 1 || (gainedDevcontainer && existing.runtime === 'acc'));
+    this.db
+      .prepare(`UPDATE projects SET
+          name = @name, kind = @kind, container_path = @containerPath, host_path = @hostPath,
+          has_devcontainer = @hasDevcontainer, has_git = @hasGit, git_remote = @gitRemote,
+          container_choice_pending = @pending, missing = 0, last_seen_at = @now,
+          updated_at = CASE WHEN missing = 1 OR kind <> @kind OR has_devcontainer <> @hasDevcontainer
+            OR IFNULL(git_remote, '') <> IFNULL(@gitRemote, '') OR IFNULL(host_path, '') <> IFNULL(@hostPath, '')
+            THEN @now ELSE updated_at END
+        WHERE id = @id`)
+      .run({
+        id,
+        name: facts.name,
+        kind: facts.kind,
+        containerPath: facts.containerPath,
+        hostPath: facts.hostPath,
+        hasDevcontainer: facts.hasDevcontainer ? 1 : 0,
+        hasGit: facts.hasGit ? 1 : 0,
+        gitRemote: facts.gitRemote,
+        pending: pending ? 1 : 0,
+        now,
+      });
+    if (existing.name !== facts.name || existing.missing === 1) this.syncFts(id);
+  }
+
+  /** Marks an added project whose folder is gone. The row stays, so its history stays. */
+  markMissing(id: number, now: string = new Date().toISOString()): void {
+    this.db.prepare('UPDATE projects SET missing = 1, updated_at = ? WHERE id = ? AND missing = 0').run(now, id);
+    this.db.prepare('DELETE FROM project_index WHERE rowid = ?').run(id);
   }
 
   /** Stores the indexer's description and keywords, unless Dave locked them. */
@@ -263,14 +363,16 @@ export class ProjectsStore {
 
   /** Rewrites one project's row in the FTS5 index. */
   syncFts(id: number): void {
-    const row = this.db.prepare('SELECT name, rel_path, description, keywords_json, missing FROM projects WHERE id = ?').get(id) as
-      | Pick<ProjectRow, 'name' | 'rel_path' | 'description' | 'keywords_json' | 'missing'>
+    const row = this.db.prepare('SELECT name, rel_path, description, keywords_json, missing, removed_at, storage FROM projects WHERE id = ?').get(id) as
+      | Pick<ProjectRow, 'name' | 'rel_path' | 'description' | 'keywords_json' | 'missing' | 'removed_at' | 'storage'>
       | undefined;
     this.db.prepare('DELETE FROM project_index WHERE rowid = ?').run(id);
-    if (!row || row.missing === 1) return;
+    if (!row || row.missing === 1 || row.removed_at !== null) return;
+    // A volume project's relPath names its volume, which is not a useful search word.
+    const where = row.storage === 'volume' ? '' : ` ${row.rel_path}`;
     this.db
       .prepare('INSERT INTO project_index (rowid, name, description, keywords) VALUES (?, ?, ?, ?)')
-      .run(id, `${row.name} ${row.rel_path}`, row.description ?? '', parseKeywords(row.keywords_json).join(' '));
+      .run(id, `${row.name}${where}`, row.description ?? '', parseKeywords(row.keywords_json).join(' '));
   }
 
   /**
@@ -284,7 +386,7 @@ export class ProjectsStore {
       const rows = this.db
         .prepare(`SELECT p.*, bm25(project_index, 10.0, 2.0, 5.0) AS rank
           FROM project_index JOIN projects p ON p.id = project_index.rowid
-          WHERE project_index MATCH ? AND p.missing = 0
+          WHERE project_index MATCH ? AND p.missing = 0 AND p.removed_at IS NULL
           ORDER BY rank LIMIT ?`)
         .all(query, limit) as (ProjectRow & { rank: number })[];
       if (rows.length > 0 || mode === 'or') {

@@ -205,7 +205,7 @@ async function main() {
   const home = path.join(FIXTURE, 'home');
   mkdirSync(path.join(ws, 'demo-project'), { recursive: true });
   writeFileSync(path.join(ws, 'demo-project', 'README.md'), '# Demo project\n\nA fixture for the smoke test.\n');
-  // Discovery counts a folder with CLAUDE.md as a repo (spec section 6.2).
+  // ACC never scans the workspace (milestone M19). The check below adds this folder by its path.
   writeFileSync(path.join(ws, 'demo-project', 'CLAUDE.md'), '# Demo project\n');
   execFileSync('git', ['init', '-q', path.join(ws, 'demo-project')]);
   mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
@@ -319,18 +319,17 @@ async function main() {
   check('ACC_CLAUDE_BIN_DIR is set', (await exec(['printenv', 'ACC_CLAUDE_BIN_DIR'])).stdout.trim() === '/opt/acc/claude-bin');
 
   step('workspace and data');
-  await get('/api/index', { method: 'POST' });
-  let projects = [];
-  for (let i = 0; i < 15; i++) {
-    const r = await get('/api/projects');
-    projects = r.status === 200 ? (JSON.parse(r.body).projects ?? []) : [];
-    if (Array.isArray(projects) && projects.some((p) => p.name === 'demo-project')) break;
-    await new Promise((res) => setTimeout(res, 2000));
-  }
+  // Add the fixture folder the way Dave does: preview first, then confirm with the plan key.
+  const addInput = { path: 'demo-project', account: 'none' };
+  const addPreview = await get('/api/projects/add/folder/preview', { method: 'POST', body: addInput });
+  const planKey = addPreview.status === 200 ? JSON.parse(addPreview.body).preview?.planKey : null;
+  const added = planKey ? await get('/api/projects/add/folder', { method: 'POST', body: { ...addInput, planKey } }) : addPreview;
+  const listed = await get('/api/projects');
+  const projects = listed.status === 200 ? (JSON.parse(listed.body).projects ?? []) : [];
   check(
-    'the app discovers the fixture project through the workspace bind',
-    Array.isArray(projects) && projects.some((p) => p.name === 'demo-project'),
-    `${Array.isArray(projects) ? projects.length : 0} projects`,
+    'the app adds the fixture project through the workspace bind',
+    added.status === 201 && Array.isArray(projects) && projects.some((p) => p.name === 'demo-project'),
+    `${added.status} ${added.body.slice(0, 200)}`,
   );
   const fixtureMd = (await exec(['cat', '/home/vscode/.claude/CLAUDE.md'])).stdout;
   check('the host CLAUDE.md is mounted read-only', fixtureMd.includes('Fixture CLAUDE.md') && (await exec(['sh', '-c', 'echo x >> /home/vscode/.claude/CLAUDE.md'])).status !== 0);

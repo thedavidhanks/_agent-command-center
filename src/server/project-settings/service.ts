@@ -11,6 +11,7 @@
 // account, and the provider live only in ACC's database (spec section 6.19,
 // item 15). Changing them changes no project file, so they need no preview.
 // Each call returns what changed. ACC never writes .claude/settings.local.json.
+import { isVolumeProject, volumeWhere } from '../volume-project.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -156,6 +157,9 @@ export class ProjectSettingsService {
     return {
       projectId,
       folder: project.containerPath,
+      filesUnavailable: isVolumeProject(project)
+        ? `${volumeWhere(project)} ACC can't read or change its Claude files from outside yet, so this page shows only the settings that live in ACC's database.`
+        : null,
       files: {
         settings,
         settingsLocal,
@@ -198,7 +202,7 @@ export class ProjectSettingsService {
   private creation(projectId: number): ProjectSettingsView['creation'] {
     const r = this.deps.db
       .prepare('SELECT remote_kind, remote_url, status, created_at FROM project_creations WHERE project_id = ? ORDER BY id DESC LIMIT 1')
-      .get(projectId) as { remote_kind: 'nas' | 'github'; remote_url: string | null; status: string; created_at: string } | undefined;
+      .get(projectId) as { remote_kind: 'nas' | 'github' | 'bitbucket'; remote_url: string | null; status: string; created_at: string } | undefined;
     return r ? { remoteKind: r.remote_kind, remoteUrl: r.remote_url, status: r.status, createdAt: r.created_at } : null;
   }
 
@@ -216,7 +220,8 @@ export class ProjectSettingsService {
     const description: string[] = [];
     const files: FileChangePreview[] = [];
     const writes: { abs: string; after: string }[] = [];
-    if (!existsSync(project.containerPath)) problems.push('The project folder is missing.');
+    if (isVolumeProject(project)) problems.push(`${volumeWhere(project)} ACC can't change its files from outside yet. Edit them in the project's container.`);
+    else if (!existsSync(project.containerPath)) problems.push('The project folder is missing.');
 
     const settingsFile = this.read(project, SETTINGS);
     const mcpFile = this.read(project, MCP);

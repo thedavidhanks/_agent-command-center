@@ -18,6 +18,7 @@ import type { Project } from '../src/shared/types.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
+import { addProjects } from './helpers/add-projects.js';
 
 describe('branch name proposals', () => {
   it('uses issue-<number>-<short-title> for an issue', () => {
@@ -128,7 +129,7 @@ async function setup(runtimeGitVersion: string | null = 'git version 2.56.1'): P
   const events: ServerEvent[] = [];
   ctx.bus.subscribe((e) => events.push(e));
   const app = await buildApp(ctx);
-  await ctx.indexer.run('test');
+  await addProjects(ctx, ['proj', 'notes', 'ghproj']);
   const proj = ctx.store.getByRelPath('proj')!;
   const env = { f, g, ctx, app, events, proj, projDir };
   envs.push(env);
@@ -497,7 +498,7 @@ describe('task API', () => {
     const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner });
     const app = await buildApp(ctx);
     envs.push({ f, g, ctx, app, events: [], proj: null as unknown as Project, projDir: '' });
-    await ctx.indexer.run('test');
+    await addProjects(ctx, ['gh']);
     const id = ctx.store.getByRelPath('gh')!.id;
     // M2 runs gh only as the project's own account (spec 6.10 and 6.13, item 1.3).
     const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });

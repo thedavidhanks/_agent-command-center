@@ -51,6 +51,10 @@ import type { GhVolumeService } from './accounts/gh-volumes.js';
 import { effectiveSetupRoutes } from './project-settings/effective-routes.js';
 import type { EffectiveSetupService } from './project-settings/effective.js';
 import { modelChoicesRoutes } from './routes/model-choices.js';
+import { addProjectRoutes } from './add-project/routes.js';
+import type { AddProjectService } from './add-project/service.js';
+import { bitbucketRoutes } from './bitbucket/routes.js';
+import type { BitbucketService } from './bitbucket/service.js';
 
 export interface AppDeps {
   config: Config;
@@ -84,6 +88,9 @@ export interface AppDeps {
   ghVolumes?: GhVolumeService;
   /** Milestone M17. Optional, so older callers still build an app. */
   effectiveSetup?: EffectiveSetupService;
+  /** Milestone M19. Optional, so older callers still build an app. */
+  addProject?: AddProjectService;
+  bitbucket?: BitbucketService;
   logger?: boolean;
 }
 
@@ -120,6 +127,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(accountRoutes, { settings: deps.settings, ghVolumes: deps.ghVolumes });
   if (deps.effectiveSetup) await app.register(effectiveSetupRoutes, { effectiveSetup: deps.effectiveSetup });
   await app.register(modelChoicesRoutes, { settings: deps.settings });
+  if (deps.addProject) await app.register(addProjectRoutes, { add: deps.addProject });
+  if (deps.bitbucket) await app.register(bitbucketRoutes, { bitbucket: deps.bitbucket });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

@@ -3,18 +3,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDatabase, type Db } from '../src/server/db/index.js';
-import type { DiscoveredProject } from '../src/server/discovery.js';
+import type { ProjectFacts } from '../src/server/project-folder.js';
 import { buildFtsQuery, inferAccount, ProjectsStore, remoteOwner, slugify } from '../src/server/projects-store.js';
 import { DEFAULT_SETTINGS } from '../src/server/settings.js';
 
-function discovered(relPath: string, extra: Partial<DiscoveredProject> = {}): DiscoveredProject {
+function facts(relPath: string, extra: Partial<ProjectFacts> = {}): ProjectFacts {
   return {
     relPath,
     name: path.posix.basename(relPath),
     kind: 'repo',
     containerPath: `/workspace/${relPath}`,
     hostPath: null,
-    parentRelPath: null,
     hasClaudeFiles: true,
     hasDevcontainer: false,
     hasGit: false,
@@ -34,17 +33,16 @@ describe('ProjectsStore search', () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'acc-search-'));
     db = openDatabase(path.join(dir, 'x.db'));
     store = new ProjectsStore(db);
-    const sync = store.syncDiscovered(
-      [
-        discovered('claude-convos/travel-assistant', { kind: 'topic' }),
-        discovered('claude-convos/meal-planner'),
-        discovered('rice-link-shortener'),
-        discovered('BCC-rentals'),
-      ],
-      owners,
-    );
+    for (const f of [
+      facts('claude-convos/travel-assistant', { kind: 'topic' }),
+      facts('claude-convos/meal-planner'),
+      facts('rice-link-shortener'),
+      facts('BCC-rentals'),
+    ]) {
+      store.addProject(f, inferAccount(f.gitRemote, owners));
+    }
     const at = new Date().toISOString();
-    const id = (rel: string) => sync.idsByRelPath.get(rel)!;
+    const id = (rel: string) => store.getByRelPath(rel)!.id;
     store.saveIndexResult(id('claude-convos/travel-assistant'), {
       description: 'Plans trips, compares flights and hotels, and keeps itineraries.',
       keywords: ['travel', 'booking', 'flights', 'hotels', 'itinerary', 'trip planning'],
@@ -112,12 +110,42 @@ describe('ProjectsStore search', () => {
     expect(store.search('***')).toEqual([]);
   });
 
-  it('drops projects that vanish from discovery and restores them when they return', () => {
-    store.syncDiscovered([discovered('BCC-rentals')], owners);
+  it('drops a missing project from search and restores it when its folder returns', () => {
+    const travel = store.getByRelPath('claude-convos/travel-assistant')!;
+    store.markMissing(travel.id);
     expect(store.search('flights')).toEqual([]);
-    expect(store.list().map((p) => p.relPath)).toEqual(['BCC-rentals']);
-    store.syncDiscovered([discovered('BCC-rentals'), discovered('claude-convos/travel-assistant', { kind: 'topic' })], owners);
+    expect(store.list().map((p) => p.relPath)).not.toContain('claude-convos/travel-assistant');
+    expect(store.list({ includeMissing: true }).map((p) => p.relPath)).toContain('claude-convos/travel-assistant');
+    store.refreshFacts(travel.id, facts('claude-convos/travel-assistant', { kind: 'topic' }));
+    expect(store.list().map((p) => p.relPath)).toContain('claude-convos/travel-assistant');
     expect(store.search('flights')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+  });
+
+  it('restores a missing project when Dave adds its folder again', () => {
+    const meal = store.getByRelPath('claude-convos/meal-planner')!;
+    store.markMissing(meal.id);
+    expect(store.search('groceries')).toEqual([]);
+    const back = store.addProject(facts('claude-convos/meal-planner'), 'none');
+    expect(back.id).toBe(meal.id);
+    expect(back.description).toBe('Plans weekly meals and grocery lists.');
+    expect(store.search('groceries')[0]!.project.relPath).toBe('claude-convos/meal-planner');
+  });
+
+  it('refuses to add a folder that is already listed', () => {
+    expect(() => store.addProject(facts('BCC-rentals'), 'none')).toThrow(/already added/);
+  });
+
+  it('hides a removed project from the list and search until Dave adds it again', () => {
+    const rentals = store.getByRelPath('BCC-rentals')!;
+    store.markRemoved(rentals.id);
+    expect(store.list().map((p) => p.relPath)).not.toContain('BCC-rentals');
+    expect(store.list({ includeMissing: true }).map((p) => p.relPath)).not.toContain('BCC-rentals');
+    expect(store.search('rentals').map((r) => r.project.relPath)).not.toContain('BCC-rentals');
+    const back = store.addProject(facts('BCC-rentals'), 'work');
+    expect(back.id).toBe(rentals.id);
+    expect(back.account).toBe('work');
+    expect(store.list().map((p) => p.relPath)).toContain('BCC-rentals');
+    expect(store.search('rentals')[0]!.project.relPath).toBe('BCC-rentals');
   });
 
   it('locks an edited description against the indexer', () => {
@@ -158,9 +186,9 @@ describe('store helpers', () => {
     const db = openDatabase(path.join(dir, 'y.db'));
     const store = new ProjectsStore(db);
     const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
-    store.syncDiscovered([discovered('employee-portal')], owners);
-    expect(store.getByRelPath('employee-portal')!.runtime).toBe('acc');
-    store.syncDiscovered([discovered('employee-portal', { hasDevcontainer: true })], owners);
+    const added = store.addProject(facts('employee-portal'), inferAccount(null, owners));
+    expect(added.runtime).toBe('acc');
+    store.refreshFacts(added.id, facts('employee-portal', { hasDevcontainer: true }));
     const p = store.getByRelPath('employee-portal')!;
     expect(p.containerChoicePending).toBe(true);
     expect(p.runtime).toBe('acc');

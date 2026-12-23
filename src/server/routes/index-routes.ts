@@ -1,4 +1,6 @@
-// On-demand indexing (spec section 6.2, item 6).
+// The indexer's status (spec section 6.3). Since milestone M19 ACC never
+// scans the workspace, so there is no route that starts a scan. The indexer
+// reads only the projects that Dave added.
 import type { FastifyPluginAsync } from 'fastify';
 import type { Indexer } from '../indexing/indexer.js';
 
@@ -8,13 +10,4 @@ export interface IndexRoutesOptions {
 
 export const indexRoutes: FastifyPluginAsync<IndexRoutesOptions> = async (app, { indexer }) => {
   app.get('/api/index', async () => indexer.status());
-
-  // Starts a run and returns at once. Progress arrives over /ws.
-  app.post<{ Querystring: { force?: string } }>('/api/index', async (req, reply) => {
-    const alreadyRunning = indexer.status().running;
-    indexer.run('request', { force: req.query.force === '1' || req.query.force === 'true' }).catch(() => {
-      // The indexer records the error in its status and on the event bus.
-    });
-    return reply.code(202).send({ started: !alreadyRunning, status: indexer.status() });
-  });
 };
