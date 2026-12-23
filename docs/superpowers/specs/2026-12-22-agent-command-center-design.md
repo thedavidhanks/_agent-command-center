@@ -1295,9 +1295,10 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
        2. Otherwise, when the project runs in its repository's own dev
           container, ACC uses that container's `ANTHROPIC_MODEL` setting.
        3. Otherwise, ACC uses its default provider.
-    5. Otherwise ACC uses the default lead model, Opus, unless the project
-       runs in its repository's own dev container. In that case ACC passes
-       no model, and the container's own setting decides.
+    5. Otherwise ACC uses the default lead model, Opus, unless the session's
+       provider came from sub-item 2 above, the project's own dev container.
+       In that case ACC passes no model, and the container's own setting
+       decides.
 
 #### Usage records
 
@@ -2209,10 +2210,8 @@ which names the work that added it.
          path. Nobody has confirmed whether that username is the real
          account on Dave's MacBook. Those files are
          `test/claude-records.test.ts`, `test/history.test.ts`,
-         `test/hook-server.test.ts`, `test/paths.test.ts`,
-         `test/runtime-acc-container.test.ts`,
-         `test/runtime-devcontainer.test.ts`, and
-         `test/runtime-manager.test.ts`.
+         `test/paths.test.ts`, `test/runtime-acc-container.test.ts`, and
+         `test/runtime-devcontainer.test.ts`.
 
      Dave has not decided whether to replace any of it.
 136. Section 6.20, item 11, describes the order in which a session picks its
