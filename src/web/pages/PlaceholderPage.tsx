@@ -1,4 +1,4 @@
-// Pages that later milestones build. Each one says what it will hold, so the
+// Pages that later milestones build, and the page for unknown paths. Each one says what it will hold, so the
 // navigation never leads to a blank screen.
 import { useAlerts } from '../alerts-store';
 import { Link } from '../router';
@@ -17,15 +17,6 @@ export function PlaceholderPage({ title, children }: { title: string; children: 
   );
 }
 
-export function CatalogPage() {
-  return (
-    <PlaceholderPage title="Catalog">
-      <p>The catalog will list every plugin, skill, agent, and MCP server that ACC finds, each with its review state (spec section 6.12).</p>
-      <p className="hint">You will approve or reject items here and build permission bundles. Phase 3 builds this page.</p>
-    </PlaceholderPage>
-  );
-}
-
 export function ReviewPage() {
   const { list } = useAlerts();
   const n = list.counts.openFindings;
@@ -36,20 +27,6 @@ export function ReviewPage() {
         until you choose to review them (spec section 6.19).
       </p>
       <p className="hint">This page will show warning signs, the judge's findings, and proposed changes with Apply, Dismiss, and Later. Phase 5 builds it.</p>
-    </PlaceholderPage>
-  );
-}
-
-export function ProjectSettingsPage({ id }: { id: number }) {
-  return (
-    <PlaceholderPage title="Project settings">
-      <p>
-        This page will show the project's installed plugins, skills, agents, MCP servers, permissions, provider, GitHub account, remote, and
-        production targets (spec section 6.12). It will preview every file change before it saves.
-      </p>
-      <p>
-        <Link to={`/projects/${id}`}>Back to the project</Link>
-      </p>
     </PlaceholderPage>
   );
 }

@@ -342,7 +342,9 @@ They were designed with the impeccable skill.
 4. `api.ts` calls the main API. Its `subscribeEvents()` shares one WebSocket to `/ws` across the page and reconnects after a drop.
 5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and the needs-you bay read it.
 6. `tasks-api.ts` calls the task, branch, and file API.
-7. `pages/` holds Home, Project, Task, Settings, and the placeholder pages for Catalog, Review, project settings, and unknown paths.
+7. `pages/` holds Home, Project, Task, Settings, Catalog, New project, and Project settings.
+   `PlaceholderPage.tsx` holds the Review placeholder and the page for unknown paths.
+   The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
 8. `components/` holds the needs-you bay (`NeedsYou.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
 9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
@@ -1440,6 +1442,73 @@ ACC plans again and answers 409 with the new preview when anything changed or th
 1. `test/review-signs.test.ts` covers each sign with synthetic messages, idempotence, outside sessions, and the Phase 5 acceptance item for an interrupted reply and a denied permission.
 2. `test/review.test.ts` covers Went wrong, the judge's schedule with a fake clock, the daily limit, the restart, every proposal target, the manual change check, the before and after rates, "always allow", interactions, and the transcript.
 3. `test/helpers/review-fixture.ts` holds the fake classifier, the fake judge, and the message builders.
+
+## Phase 3 pages (milestone M13)
+
+Milestone M13 built the pages for the Phase 3 API (spec section 8, Phase 3).
+They were designed with the impeccable skill and extend the "strip bay" system in `src/web/DESIGN.md`.
+
+### Pages and parts
+
+1. `pages/CatalogPage.tsx` is the catalog at `/catalog` (spec sections 6.12, items 1 to 3, and 6.16, item 6).
+   1. Each item is a strip whose holder names its review state. Dave approves, rejects, or marks it unreviewed in place.
+   2. A plugin strip opens to list its skills, agents, and MCP servers.
+   3. The filters are the review state, the kind, a text filter, and "Show missing items". The page filters in the browser.
+   4. The Rescan button calls `POST /api/catalog/scan` and reports the counts in a sentence.
+   5. The bundles panel lists, creates, edits, and deletes permission bundles. The editor checks the rules with `POST /api/bundles/validate` after each pause in typing.
+   6. A built-in bundle, such as "trial-safe", is read-only on this page. The page shows its rules but offers no Edit and no Delete.
+2. `pages/NewProjectPage.tsx` is the new project page at `/projects/new` (spec sections 6.11 and 6.16, item 5).
+   1. The form step applies the account rules as Dave types. A personal project can't pick the work GitHub, and only work projects can pick Salesforce or the Bitbucket login.
+   2. The form offers approved plugins and approved user-level MCP servers. It does not offer single skills or agents, because Claude Code turns on whole plugins.
+   3. The preview step shows every file with its contents, every git command, the remote and its commands, the first push, and the container definition.
+   4. The create button names the folder, the remote, and the single push.
+   5. A GitHub remote needs Dave to type the exact owner/name. The page sends it as `confirmGitHubRepo`.
+   6. A 409 answer shows the new preview with a notice, and ACC creates nothing.
+   7. The result step lists each step with Done or Failed.
+3. `pages/ProjectSettingsPage.tsx` is the project settings page at `/projects/:id/settings` (spec sections 6.12, items 4 and 5, 6.16, item 4, and 6.7, item 19).
+   1. The left column shows the plugins, skills, agents, MCP servers, permissions, `settings.local.json` (read-only), and `CLAUDE.md`.
+   2. Dave marks file changes into one draft. "Preview the change" calls the preview route, and the page shows each file's unified diff.
+   3. The apply button names each file and sends the preview's plan key. A 409 answer shows the new preview with a notice.
+   4. Any edit to the draft drops the old preview, so Dave can never apply a preview that does not match the draft.
+   5. The right column holds the account, the provider, the ACC project rules, the project permission rules, the ACC project agents (read-only), the production targets, and the runtime facts.
+      These save at once, and the page turns each `changes` entry into a sentence.
+   6. The project rules panel says that the rules reach only ACC sessions. Each rule has a Copy button, so Dave can paste it into the repo's `CLAUDE.md` himself (spec section 6.19, item 15a).
+4. `pages/SettingsSections.tsx` adds three sections to the settings page (spec section 6.16, item 7).
+   1. The NAS section saves the NAS details, generates or replaces the key, shows the public key with a Copy button, and runs the connection test. A failed test lists the setup steps.
+   2. The Asana section saves a token per account in a password field. The field clears after the save, and no answer ever holds the token.
+      A token whose user has more than one workspace offers a workspace list. The section also tests and removes tokens.
+   3. The GitHub section lists the `gh` checks that the sign-in monitor reports for running runtimes. The API has no per-account status yet, so a note says that a later milestone adds it.
+5. The task start form on the project page has a "Pick an Asana task" button (spec section 6.13, item 1.2).
+   1. It lists Dave's open tasks from `GET /api/projects/:id/asana/tasks`.
+   2. Picking a task fills the name and the description and sends `asanaTaskGid` with the preview. The preview's first-message seed then carries the task's notes and link.
+   3. A project with the account "none" gets a note with a link to its settings, and the page makes no request.
+   4. The GitHub issue picker stays. A 503 answer says that the runtime must be ready first.
+6. The rail has a "New project" link, and Home's project panel has a "New project" button.
+7. `phase3-api.ts` calls the Phase 3 routes. Its `HttpError` keeps the status and the body, so a page can read the fresh preview from a 409 answer.
+8. `lib/phase3-logic.ts` holds the pure logic: the catalog grouping and filter, the account rules, the button labels, the settings draft, and the sentences for database-only changes.
+   `test/web-phase3.test.ts` covers it.
+9. `components/CopyButton.tsx` copies text and announces the result in a live region.
+
+### Browser test fakes
+
+`test/e2e/server.mjs` injects recording fakes, so the Phase 3 tests can follow a success path without the network.
+
+1. The catalog scans a fixture Claude config folder at `<ACC_E2E_ROOT>/claude`. It holds the `github-workflows`, `impeccable`, and `claude-plugins-official` marketplaces and two user-level MCP servers.
+2. The SSH fake answers the connection test with exit code 255 by default, so the page shows the setup steps.
+   `POST /__e2e/fakes` with `{ "sshTest": "ok" }` makes the test pass. Every other SSH command succeeds.
+3. The GitHub and push fakes succeed and record their arguments.
+4. The Asana fake answers only GET requests from fixed data. The token `asana-test-work-token` has two workspaces, and `asana-test-personal-token` has one.
+5. `GET /__e2e/calls` returns every recorded call.
+6. `test/e2e/phase3.spec.ts` runs in the "core" project. It covers approval, bundles, creation with the GitHub confirm, a stale creation plan, a settings change with a stale plan, a project rule, the Asana picker, and the settings sections.
+   It runs axe in light and dark mode on every new page.
+7. `test/e2e/screenshots.spec.ts` also saves `catalog`, `catalog-bundle-editor`, `new-project`, `new-project-preview`, `project-settings`, `settings`, and `project-asana`.
+
+### API gaps that the pages work around
+
+1. No route reports whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route fills them (spec section 6.10, item 1a). The GitHub section shows only the monitor's `gh` checks.
+2. The project settings view does not read the running runtime's effective setup yet (spec section 6.12, item 4). The page says that it reads the project's files.
+3. The project settings view has no ACC project agents (spec section 6.19, item 13.3).
+   The page reads them from M12's `GET /api/projects/:id/settings/agents` and lists them read-only. The Review page milestone adds editing.
 
 ## Phase 6: agent suggestions and trials (milestone M14)
 

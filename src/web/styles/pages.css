@@ -681,3 +681,392 @@
     text-align: left;
   }
 }
+
+/* ---- Catalog (milestone M13) --------------------------------------------- */
+.catalog-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(22rem, 4fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.filters .segmented button {
+  min-height: 1.85rem;
+}
+.filter-q {
+  flex: 1 1 14rem;
+  width: auto !important;
+}
+.filters .inline-select select {
+  min-height: 1.85rem;
+}
+.catalog-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.catalog-loose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-2);
+}
+.catalog-desc {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  max-width: 80ch;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.catalog-children {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.catalog-child {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.catalog-child:last-child {
+  border-bottom: 0;
+}
+.catalog-child .state-tag {
+  justify-self: start;
+  margin-top: 0.1rem;
+}
+.catalog-child-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.catalog-child-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bundle-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.bundle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.bundle-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.bundle-name {
+  font-weight: 650;
+}
+.bundle-counts {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.bundle-desc {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  max-width: 70ch;
+}
+.bundle-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--s-3);
+}
+.bundle-rules .code-block {
+  max-height: 16rem;
+}
+.bundle-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.bundle-editor textarea,
+.bundle-editor input {
+  background: var(--panel);
+}
+
+/* ---- New project (milestone M13) ------------------------------------------ */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  list-style: none;
+  counter-reset: step;
+  margin-left: auto;
+}
+.steps li {
+  counter-increment: step;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.6rem 0.15rem 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  background: var(--panel);
+}
+.steps li::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  background: var(--panel-2);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.steps li[aria-current='step'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.steps li[aria-current='step']::before {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.new-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(20rem, 5fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.new-grid > .panel .field + .field,
+.new-grid > .panel .field + .field-row,
+.new-grid > .panel .field-row + .field,
+.new-grid > .panel .field-row + .field-row {
+  margin-top: var(--s-1);
+}
+.new-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.choice-hint {
+  display: block;
+}
+.new-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 22rem);
+  gap: var(--s-4);
+  align-items: start;
+}
+.create-panel {
+  position: sticky;
+  top: calc(var(--rail-h) + var(--s-4));
+}
+.creation-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.preview-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.preview-section > h3 {
+  font-size: var(--fs-md);
+}
+.problems {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+}
+.problems h3 {
+  font-size: var(--fs-sm);
+}
+.problems .error-list {
+  color: var(--ink);
+}
+.command-list {
+  padding-left: 1.2rem;
+  display: grid;
+  gap: var(--s-2);
+}
+.command-list li {
+  display: grid;
+  gap: 0.25rem;
+}
+.command-list .code-block {
+  max-height: 10rem;
+}
+.planned-files {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.planned-files summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  cursor: pointer;
+  padding: 0.15rem 0;
+  font-size: var(--fs-sm);
+}
+.planned-files .code-block {
+  margin-top: var(--s-1);
+}
+.github-confirm label {
+  line-height: 1.6;
+}
+
+/* ---- Project settings (milestone M13) ------------------------------------- */
+.settings-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(22rem, 5fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.settings-files,
+.settings-db {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.perm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--s-3);
+}
+.claude-md {
+  min-height: 12rem;
+}
+.change-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.file-change .diff {
+  max-height: 28rem;
+}
+.change-bar {
+  position: sticky;
+  bottom: var(--s-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-sm);
+  z-index: 2;
+}
+.target-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.target-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(6rem, 1fr) minmax(6rem, 1fr) auto;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+/* ---- Settings additions (milestone M13) ----------------------------------- */
+.form-grid-wide {
+  grid-column: 1 / -1;
+}
+.key-block {
+  font-size: var(--fs-xs);
+  max-height: 8rem;
+}
+.setup-steps {
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: var(--fs-sm);
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+.asana-accounts {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.asana-account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+}
+.placeholder-note {
+  padding: var(--s-2) var(--s-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 1100px) {
+  .catalog-grid,
+  .new-grid,
+  .new-preview,
+  .settings-page-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .create-panel {
+    position: static;
+  }
+}
+@media (max-width: 720px) {
+  .catalog-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-1);
+  }
+  .target-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .strip--review {
+    grid-template-columns: var(--holder-w) minmax(0, 1fr);
+  }
+  .strip--review .strip-side {
+    grid-row: 2;
+    grid-column: 2;
+    padding-top: 0;
+  }
+}

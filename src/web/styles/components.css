@@ -810,3 +810,239 @@ pre.code-inline {
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* ---- Phase 3 shared parts (milestone M13) -------------------------------- */
+.plain-list {
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+}
+.saved-note {
+  font-size: var(--fs-sm);
+  color: var(--ok);
+  display: grid;
+  gap: 0.15rem;
+}
+.copy {
+  display: inline-flex;
+}
+
+/* A review state named in words on its holder tint (the Holder Rule). */
+.state-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.25rem;
+  padding: 0 0.45rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: var(--h-neutral-bg);
+  color: var(--h-neutral-ink);
+}
+.state-tag--approved {
+  background: var(--h-done-bg);
+  color: var(--h-done-ink);
+}
+.state-tag--unreviewed {
+  background: var(--h-question-bg);
+  color: var(--h-question-ink);
+}
+
+/* Review strips: the holder names the review state. Unreviewed waits on Dave, so it takes the buff holder. */
+.strip--review-approved {
+  --h-bg: var(--h-done-bg);
+  --h-ink: var(--h-done-ink);
+}
+.strip--review-unreviewed {
+  --h-bg: var(--h-question-bg);
+  --h-ink: var(--h-question-ink);
+}
+.strip--review-rejected {
+  background: var(--panel-2);
+}
+.strip.is-missing .strip-title {
+  color: var(--ink-2);
+}
+.strip-side {
+  grid-row: 1;
+  display: flex;
+  align-items: flex-start;
+  padding: 0.45rem 0.6rem;
+}
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-1);
+}
+
+/* Rows of settings with a mark-for-change control on the right. */
+.setting-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.setting-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-1);
+  border-bottom: 1px solid var(--line);
+}
+.setting-row.is-marked {
+  background: var(--accent-soft);
+}
+.setting-row.is-off .rule-text {
+  color: var(--ink-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+.setting-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.setting-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mark-choice {
+  flex: none;
+  font-size: var(--fs-sm);
+  padding-top: 0.1rem;
+}
+.row-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  flex: none;
+}
+.rule-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inline-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.inline-add > input,
+.inline-add > select {
+  flex: 1 1 12rem;
+  width: auto;
+}
+.inline-add > select.narrow,
+.inline-add > .narrow {
+  flex: 0 0 auto;
+  width: auto;
+}
+.inline-add > label:not(.visually-hidden) {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+.rules-title {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  margin: 0 0 var(--s-1);
+}
+.rule-rows {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.rule-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: 0.1rem 0.25rem;
+  border-radius: var(--radius-sm);
+}
+.rule-rows li.is-marked {
+  background: var(--accent-soft);
+}
+.rule-rows li.is-marked .code-inline {
+  text-decoration: line-through;
+}
+.rule-findings {
+  list-style: none;
+  display: grid;
+  gap: 0.25rem;
+  font-size: var(--fs-sm);
+}
+.rule-finding {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+.rule-finding .tag {
+  flex: none;
+}
+.rule-finding--problem {
+  color: var(--danger);
+}
+
+/* A list that opens under a form's tools, such as the Asana task picker. */
+.picker {
+  display: grid;
+  gap: var(--s-2);
+}
+.picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.issue-list .picker-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.picker-title {
+  font-weight: 550;
+  color: var(--ink);
+}
+.issue-list .btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+}
+
+.seg-count {
+  margin-left: 0.35rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.segmented button[aria-pressed='true'] .seg-count {
+  color: inherit;
+}
+.mono::placeholder {
+  font-family: var(--font-ui);
+}
+.option.is-disabled label {
+  cursor: not-allowed;
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+.option.is-disabled .option-label {
+  font-weight: 400;
+}
+/* Neutral context about where a setting applies. It is not a warning, so it stays off the warm tints. */
+.scope-note {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-size: var(--fs-sm);
+  max-width: 75ch;
+}

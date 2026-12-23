@@ -201,6 +201,9 @@ export function HomePage() {
             <span className="hint" aria-live="polite">
               {indexLine}
             </span>
+            <Link to="/projects/new" className="btn btn-sm">
+              New project
+            </Link>
             <button
               type="button"
               className="btn btn-sm btn-quiet"

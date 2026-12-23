@@ -93,6 +93,7 @@ components:
 # Design System: Agent Command Center
 
 This file records the visual system that the M7 front end ships.
+Milestone M13 extended it for the Phase 3 pages: Catalog, New project, Project settings, and the new Settings sections.
 `PRODUCT.md` beside it records the product facts that the design serves.
 The tokens live in `styles/tokens.css`. The frontmatter repeats the light values, and `tokens.css` holds the dark values.
 
@@ -139,11 +140,11 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
 ### Holders
 
 - **Rose** (`--h-signin-*`): Sign-in alerts and reminders.
-- **Buff** (`--h-question-*`): Agent questions and tasks that wait on Dave.
+- **Buff** (`--h-question-*`): Agent questions, tasks that wait on Dave, and catalog items that wait on his review.
 - **Blue** (`--h-permission-*`): Permission prompts and modified files.
 - **Brick** (`--h-failure-*`): Failed runtimes, conversation errors, and deleted files.
 - **Violet** (`--h-container-*`): Container choices and renamed files.
-- **Green** (`--h-done-*`): Finished tasks, active tasks, and added files.
+- **Green** (`--h-done-*`): Finished tasks, active tasks, added files, and approved catalog items.
 
 ### Named Rules
 
@@ -170,8 +171,12 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
 2. Home splits into the bay (5 parts, sticky, with its own scroll) and the project list (7 parts).
 3. The project page splits 7 to 4 between tasks and the runtime side column.
 4. The task page splits 2 to 1 between the chat and the prompts and usage column. Branch files span the full width below.
-5. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
-6. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
+5. The catalog splits 7 to 4 between the catalog and the permission bundles.
+6. The new project form splits 7 to 5 between the project facts and the container, catalog, and bundle choices.
+   Its preview step fills the width, with a sticky 22rem create panel on the right.
+7. Project settings split 7 to 5 between the file sections and the settings that live in ACC's database.
+8. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
+9. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
 
 ## Elevation & Depth
 
@@ -195,6 +200,38 @@ Two shadows exist.
 2. The title is a button that opens the strip in place. An open strip lifts and continues its holder tint down the left side.
 3. The Later rack drops the holder tint to a quiet grey, so postponed strips recede.
 4. Task rows on the project page use the same strip with a status holder.
+
+### Review strips (milestone M13)
+
+1. A catalog item is a strip whose holder names its review state in words.
+2. Approved takes the green holder. Unreviewed takes the buff holder, because the item waits on Dave.
+3. Rejected keeps a quiet grey holder on the shelf ground, so a rejected item recedes like a Later strip.
+4. The review buttons sit in the strip's third column, where a queue strip shows its waiting time.
+5. A plugin strip opens in place to list its skills, agents, and MCP servers.
+   Each child row carries a state tag, which is a small holder-tinted label that names the state.
+
+### Previews that name the change (milestone M13)
+
+1. A preview lists its actions as numbered sentences first, then the problems, then the warnings.
+2. The creation preview shows every file's full contents, every command in a code block under its sentence, the remote, the first push, and the container definition.
+3. The create button names the folder, the remote, and the single push.
+4. A GitHub remote adds a confirm field. The create button stays off until Dave types the exact owner/name.
+5. A stale plan shows a notice above the new preview. ACC never acts on a plan that Dave did not see.
+6. Project settings gather file changes into one draft.
+   A row marked for the draft takes the accent-soft tint, and a removed rule is struck through.
+7. A sticky change bar offers "Preview the change" while the draft holds anything.
+   The apply button names each file that it writes, such as "Apply: write .claude/settings.json".
+8. A panel whose settings live only in ACC's database carries a "saves at once" tag.
+   After a save, a green note says in full sentences what changed.
+
+### Scope notes
+
+A scope note is a shelf-toned box with a strong rule. It gives context that is not a warning, such as where ACC project rules apply.
+It never uses the warm warn tint.
+
+### Steps
+
+The new project page names its steps in a row of pills. The current step takes the accent-soft fill and a numbered signal-blue dot.
 
 ### Buttons
 
@@ -230,6 +267,7 @@ Every interactive element shows a 2px focus ring with a 2px offset. Inside a str
 - **Do** keep standard controls: native radios, checkboxes, selects, and buttons.
 - **Do** name the change on every button that changes a file, such as "Start: create branch x in .claude/worktrees/x".
 - **Do** check new colours against both modes with axe.
+- **Do** keep a saved token, key, or secret out of every field after a save. Show only its status.
 
 ### Don't:
 

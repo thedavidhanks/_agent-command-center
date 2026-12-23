@@ -1,9 +1,11 @@
 // The settings page (spec section 6.16, item 7): the sign-in status and
-// reminder hours (section 6.8), the login checks of each running runtime, and
-// places for the NAS, the GitHub accounts, and the judge limit.
+// reminder hours (section 6.8), the login checks of each running runtime, the
+// GitHub login checks, the NAS details and key (section 6.11, item 5), the
+// Asana tokens (section 6.10, items 8 to 10), and a place for the judge limit.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
+import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
 const OUTCOME_LABEL: Record<string, string> = { pass: 'Signed in', fail: 'Failed', absent: 'Not installed', error: 'Could not check' };
@@ -209,12 +211,11 @@ export function SettingsPage() {
       <div className="settings-grid">
         <div className="settings-main">
           <SigninSection />
+          <GitHubSection />
         </div>
         <div className="settings-side">
-          <Placeholder title="GitHub accounts">
-            This section will show whether the personal and work GitHub logins work in each runtime (spec section 6.10).
-          </Placeholder>
-          <Placeholder title="NAS">This section will hold the Synology NAS details for projects that use it as their git remote.</Placeholder>
+          <NasSection />
+          <AsanaSection />
           <Placeholder title="Judge runs per day">
             This section will hold the daily limit on judge runs for flagged conversations (spec section 6.19).
           </Placeholder>

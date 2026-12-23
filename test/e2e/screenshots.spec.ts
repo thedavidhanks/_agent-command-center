@@ -12,13 +12,15 @@ test.skip(!!process.env.CI, 'Screenshots are for local design review.');
 async function shoot(page: Page, name: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    // A sticky rail would land mid-page in a full-page shot taken after a scroll.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${OUT}/${name}-${scheme}.png`, fullPage: true });
   }
 }
 
 test('capture every page', async ({ page, request, baseURL }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   mkdirSync(OUT, { recursive: true });
   await clearAlerts(request);
   const climbing = await projectId(request, 'climbing-log');
@@ -97,14 +99,56 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.waitForTimeout(400);
   await shoot(page, 'task');
 
-  await page.goto('/settings');
-  await page.getByTestId('signin-status').waitFor();
-  await shoot(page, 'settings');
 
   await page.goto('/review');
   await shoot(page, 'review');
+
+  // Phase 3 pages (milestone M13).
   await page.goto('/catalog');
+  await page.locator('li.strip').filter({ hasText: 'Issue, pull request' }).getByRole('button', { name: /^Show/ }).click();
+  await page.waitForTimeout(300);
   await shoot(page, 'catalog');
+  await page.getByTestId('bundles-panel').getByRole('button', { name: 'New bundle' }).click();
+  await page.getByTestId('bundle-editor').getByLabel('Name').fill('docs-writer');
+  await page.getByTestId('bundle-editor').getByLabel('Allow rules').fill('Read\nEdit(./docs/**)\nbash(ls)');
+  await page.getByTestId('bundle-editor').getByText('1 rule has a problem').waitFor();
+  await shoot(page, 'catalog-bundle-editor');
+
+  await page.goto('/projects/new');
+  await page.getByLabel('Name', { exact: true }).fill('Reading list');
+  await page.getByLabel('Description').fill('Books to read, with a short note on each one.');
+  await page.getByRole('radio', { name: /GitHub personal/ }).check();
+  await page.getByLabel('Template').selectOption('node');
+  await page.getByRole('checkbox', { name: /impeccable/ }).check();
+  await page.getByRole('checkbox', { name: /read-only/ }).check();
+  await shoot(page, 'new-project');
+  await page.getByTestId('show-preview').click();
+  await page.getByTestId('creation-preview').waitFor();
+  await page.getByTestId('github-confirm').getByRole('textbox').fill('thedavidhanks/reading-list');
+  await shoot(page, 'new-project-preview');
+
+  await request.post(`/api/projects/${climbing}/settings/rules`, { data: { text: 'Run npm test before you commit, and paste the summary in the chat.' } });
+  await request.post(`/api/projects/${climbing}/settings/permission-rules`, { data: { behavior: 'allow', rule: 'Bash(npm run lint:*)' } });
+  await page.goto(`/projects/${climbing}/settings`);
+  await page.getByLabel('Permission rule for the settings file').fill('Bash(npm test:*)');
+  await page.getByLabel('Permission rule for the settings file').press('Enter');
+  await page.getByTestId('preview-change').click();
+  await page.getByTestId('settings-preview').waitFor();
+  await shoot(page, 'project-settings');
+
+  await request.post('/api/settings/nas/key', { data: {} });
+  await request.put('/api/settings/asana/work', { data: { token: 'asana-test-work-token' } });
+  await request.put('/api/settings/asana/work/workspace', { data: { workspaceGid: '1001' } });
+  await page.goto('/settings');
+  await page.getByTestId('nas-section').getByRole('button', { name: 'Test connection' }).click();
+  await page.getByTestId('nas-test').waitFor();
+  await shoot(page, 'settings');
+
+  await request.patch(`/api/projects/${climbing}`, { data: { account: 'work' } });
+  await page.goto(`/projects/${climbing}`);
+  await page.getByRole('button', { name: 'Pick an Asana task' }).click();
+  await page.getByTestId('asana-picker').waitFor();
+  await shoot(page, 'project-asana');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
