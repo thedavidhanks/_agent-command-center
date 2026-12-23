@@ -27,6 +27,20 @@ import { TaskStore } from './tasks/store.js';
 import { AsanaService } from './asana/service.js';
 import type { FetchLike } from './asana/client.js';
 import { CatalogService } from './catalog/service.js';
+import {
+  GhCliExecutor,
+  GitPushExecutor,
+  OpenSshExecutor,
+  refusingGitHub,
+  refusingPush,
+  refusingSsh,
+  type GitHubExecutor,
+  type PushExecutor,
+  type SshExecutor,
+} from './creation/executors.js';
+import { NasService } from './creation/nas.js';
+import { CreationService } from './creation/service.js';
+import { ProjectSettingsService } from './project-settings/service.js';
 
 export interface AppContext {
   config: Config;
@@ -50,6 +64,12 @@ export interface AppContext {
   catalog: CatalogService;
   /** The read-only Asana client and its token file (milestone M9). */
   asana: AsanaService;
+  /** NAS settings, ACC's SSH key, and the connection test (milestone M9). */
+  nas: NasService;
+  /** Project creation (milestone M9). */
+  creation: CreationService;
+  /** The project settings page (milestone M9). */
+  projectSettings: ProjectSettingsService;
   close(): void;
 }
 
@@ -79,6 +99,14 @@ export interface ContextOptions {
   claudeConfigDir?: string;
   /** The user-level Claude config file with mcpServers (milestone M9). */
   claudeUserConfigFile?: string | null;
+  /** Runs SSH on the NAS (milestone M9). Under Vitest the default refuses every call. */
+  sshExecutor?: SshExecutor;
+  /** Runs gh as one account (milestone M9). Under Vitest the default refuses every call. */
+  githubExecutor?: GitHubExecutor;
+  /** Pushes the first commit of a created project (milestone M9). Under Vitest the default refuses every call. */
+  pushExecutor?: PushExecutor;
+  /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
+  sshDir?: string;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -169,6 +197,32 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     runtimes: opts.runtimeSource ?? runtimeMonitor,
     log: opts.log,
   });
+  // Milestone M9: creation, the NAS, and project settings. Tests never reach
+  // SSH, GitHub, or a push unless they inject an executor.
+  const underTest = Boolean(process.env.VITEST);
+  const ssh = opts.sshExecutor ?? (underTest ? refusingSsh : new OpenSshExecutor());
+  const nas = new NasService({
+    settings,
+    sshDir: opts.sshDir ?? (underTest ? path.join(config.dataDir, 'ssh') : process.env.ACC_SSH_DIR?.trim() || '/home/vscode/.ssh'),
+    ssh,
+  });
+  const creation = new CreationService({
+    db,
+    bus,
+    config,
+    settings,
+    catalog,
+    runtime,
+    indexer,
+    store,
+    git: opts.gitRunner ?? new ExecGitRunner(),
+    nas,
+    ssh,
+    github: opts.githubExecutor ?? (underTest ? refusingGitHub : new GhCliExecutor()),
+    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor()),
+    log: opts.log,
+  });
+  const projectSettings = new ProjectSettingsService({ db, bus, store, catalog });
   const disconnectAlerts = connectAlertEvents({
     bus,
     alerts,
@@ -206,6 +260,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     clock,
     catalog,
     asana,
+    nas,
+    creation,
+    projectSettings,
     close() {
       indexer.stop();
       runtime.stopTimers();

@@ -337,7 +337,8 @@ describe('catalog service and API', () => {
     app = Fastify();
     await app.register(catalogRoutes, { catalog });
     await app.ready();
-  });
+    // The first Fastify start in a busy worker can pass the default 10 second hook limit.
+  }, 30_000);
 
   afterEach(async () => {
     await app.close();

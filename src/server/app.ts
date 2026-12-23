@@ -29,6 +29,11 @@ import { asanaRoutes } from './asana/routes.js';
 import type { AsanaService } from './asana/service.js';
 import { catalogRoutes } from './catalog/routes.js';
 import type { CatalogService } from './catalog/service.js';
+import { creationRoutes } from './creation/routes.js';
+import type { CreationService } from './creation/service.js';
+import type { NasService } from './creation/nas.js';
+import { projectSettingsRoutes } from './project-settings/routes.js';
+import type { ProjectSettingsService } from './project-settings/service.js';
 
 export interface AppDeps {
   config: Config;
@@ -45,6 +50,9 @@ export interface AppDeps {
   /** Milestone M9. Optional, so older callers still build an app. */
   catalog?: CatalogService;
   asana?: AsanaService;
+  creation?: CreationService;
+  nas?: NasService;
+  projectSettings?: ProjectSettingsService;
   logger?: boolean;
 }
 
@@ -67,6 +75,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(signinRoutes, { auth: deps.auth, clock: deps.clock });
   if (deps.catalog) await app.register(catalogRoutes, { catalog: deps.catalog });
   if (deps.asana) await app.register(asanaRoutes, { asana: deps.asana });
+  if (deps.creation && deps.nas) await app.register(creationRoutes, { creation: deps.creation, nas: deps.nas });
+  if (deps.projectSettings) await app.register(projectSettingsRoutes, { projectSettings: deps.projectSettings });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

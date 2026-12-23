@@ -29,6 +29,14 @@ export const DEFAULT_SETTINGS = {
     'rice-dh55': 'work',
     ricews: 'work',
   } as Record<string, 'personal' | 'work'>,
+  /**
+   * The NAS git remote (spec section 6.11, item 5, and section 12, item 12).
+   * The defaults come from the existing meal-planner remote.
+   */
+  'nas.host': '192.168.1.85',
+  'nas.user': 'dphanks',
+  'nas.port': 22,
+  'nas.basePath': '/volume1/Backup/git-workspace',
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;

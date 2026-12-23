@@ -546,6 +546,28 @@ export class RuntimeManager {
     return result;
   }
 
+  /**
+   * Previews the definition of a project that does not exist yet, such as a
+   * project in the creation form (spec section 6.11, item 3). It writes
+   * nothing. Returns null when the choice needs no definition files.
+   */
+  previewNewDefinition(slug: string, account: Project['account'], template: AccTemplate | null, addons: AccAddon[]): DefinitionPreview | null {
+    const unique = [...new Set(addons)];
+    try {
+      validateChoice(template, unique, account);
+    } catch (err) {
+      throw new RuntimeError((err as Error).message, null, 400);
+    }
+    if (template === null && unique.length === 0) return null;
+    const def = renderDefinition({ slug, template, addons: unique, baseImage: this.opts.baseImage, volumes: this.volumes });
+    return previewDefinition(this.opts.definitionsDir, slug, def);
+  }
+
+  /** The folder that holds per-project definitions, `containers/` in ACC's repo. */
+  get definitionsDir(): string {
+    return this.opts.definitionsDir;
+  }
+
   private render(project: Project, template: AccTemplate | null, addons: AccAddon[]): Definition {
     return renderDefinition({ slug: project.slug, template, addons, baseImage: this.opts.baseImage, volumes: this.volumes });
   }
