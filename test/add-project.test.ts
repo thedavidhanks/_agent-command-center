@@ -442,11 +442,12 @@ describe('volume project guards', () => {
     const { project } = await cloneDemo(e);
 
     // This test's runtime has no working Docker (milestone M22 needs the
-    // project's own container for its git), so the task still falls back to
-    // the project folder, now because that container can't start here.
-    const task = await post<{ preview: { mode: string; actions: string[] } }>(e, `/api/projects/${project.id}/tasks/preview`, { name: 'fix beds' });
+    // project's own container for its git). ACC cannot reach that
+    // container, so the preview reports a blocking problem instead of a
+    // quiet project-folder fallback, and the Start button stays disabled.
+    const task = await post<{ preview: { mode: string; problems: string[] } }>(e, `/api/projects/${project.id}/tasks/preview`, { name: 'fix beds' });
     expect(task.preview.mode).toBe('project_folder');
-    expect(task.preview.actions.join(' ')).toContain('The task works in the project folder inside its ACC container.');
+    expect(task.preview.problems.join(' ')).toContain("ACC could not reach this project's container, so it cannot create the task's branch and worktree.");
 
     const settings = await e.app.inject({ method: 'GET', url: `/api/projects/${project.id}/settings` });
     expect(settings.statusCode).toBe(200);

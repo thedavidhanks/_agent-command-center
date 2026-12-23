@@ -607,12 +607,20 @@ describe('volume project tasks (milestone M22)', () => {
     // The branch and worktree lists, and the file views, all read through
     // the container (the fake exec), the same as for a workspace project.
     g.commit(wt, 'dark mode', { 'src/app.ts': 'export const v = 2;\n' });
+    // An untracked file's content comes from the container too (a verifier
+    // finding on GitService.readWorkingFile): ACC's own filesystem has no
+    // copy of a volume project's worktree to read it from instead.
+    g.write(wt, { 'draft.md': 'notes\n' });
     const changes = await ctx.tasks.changes(task.id);
-    expect(changes.files.map((x) => x.path)).toEqual(['src/app.ts']);
+    expect(changes.files.map((x) => `${x.status}:${x.path}`).sort()).toEqual(['modified:src/app.ts', 'untracked:draft.md']);
     expect((await ctx.tasks.diff(task.id, 'src/app.ts')).diff).toContain('+export const v = 2;');
+    expect((await ctx.tasks.diff(task.id, 'draft.md')).diff).toContain('+notes');
     expect((await ctx.tasks.tree(task.id)).entries.map((x) => x.name)).toEqual(['src', 'CLAUDE.md']);
     expect((await ctx.tasks.file(task.id, 'src/app.ts')).content).toBe('export const v = 2;\n');
     expect((await ctx.tasks.file(task.id, 'src/app.ts', 'main')).content).toBe('export const v = 1;\n');
+    // Commit the untracked file so the worktree is clean again for the
+    // removal below, which refuses a dirty worktree.
+    g.commit(wt, 'add draft', { 'draft.md': 'notes\n' });
 
     const branches = await ctx.tasks.branches(project.id);
     expect(branches.local.map((b) => b.name).sort()).toEqual(['add-dark-mode', 'main']);
@@ -662,7 +670,7 @@ describe('volume project tasks (milestone M22)', () => {
     expect(preview.problems).toEqual(['The project folder is missing.']);
   });
 
-  it('falls back to the project folder, with no blocking problem, when ACC has no executor for the container at all', async () => {
+  it('blocks the task, instead of offering a quiet project-folder fallback, when ACC has no executor for the container at all', async () => {
     const f = makeFixture();
     const g = makeGitFixture(f.root);
     const root = path.join(f.root, 'vol-unwired-container');
@@ -693,8 +701,37 @@ describe('volume project tasks (milestone M22)', () => {
     });
     const preview = await bareTasks.preview(project.id, { name: 'Add dark mode' });
     expect(preview.mode).toBe('project_folder');
+    expect(preview.problems).toEqual([
+      "ACC could not reach this project's container, so it cannot create the task's branch and worktree. ACC has no way to run git inside this project's own container yet. Retry once the container can start.",
+    ]);
+  });
+
+  it('still offers a non-blocking project-folder task when the project reaches its container but truly has no git repo', async () => {
+    const f = makeFixture();
+    const g = makeGitFixture(f.root);
+    const root = path.join(f.root, 'vol-no-git');
+    // A plain folder, never `git init`-ed, so it has no .git at all.
+    g.write(root, { 'README.md': '# No Git\n' });
+    const exec = createFakeContainerExec(root, g.env);
+    const ctx = createContext(f.config, {
+      describer: new FakeDescriber(),
+      gitRunner: g.runner,
+      runtimeGit: new FixedRuntimeGit('git version 2.56.1'),
+      volumeExec: exec,
+    });
+    let project = ctx.store.addVolumeProject(
+      { slug: 'vol-no-git', name: 'Vol No Git', volumeName: 'acc-dev-project-vol-no-git', facts: { kind: 'repo', hasDevcontainer: false, hasGit: false, gitRemote: null } },
+      'none',
+    );
+    ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
+    project = ctx.store.get(project.id)!;
+
+    // The container is reachable and the folder exists, but it is not a git
+    // repo at all. This is not a reachability problem, so Start stays
+    // enabled and the task works in the project folder, as before M22.
+    const preview = await ctx.tasks.preview(project.id, { name: 'Add dark mode' });
+    expect(preview.mode).toBe('project_folder');
     expect(preview.problems).toEqual([]);
-    expect(preview.actions.join(' ')).toContain('The task works in the project folder inside its ACC container.');
-    expect(preview.actions.join(' ')).toContain("ACC has no way to run git inside this project's own container yet.");
+    expect(preview.actions.join(' ')).toContain('The project has no git repo, so ACC creates no branch and no worktree.');
   });
 });

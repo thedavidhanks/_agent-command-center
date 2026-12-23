@@ -108,6 +108,12 @@ describe.skipIf(!ENABLED)('volume project task worktrees on real Docker (milesto
       },
     });
 
+    // Pre-create every shared volume with the test labels before the runtime
+    // touches them, the same as test/runtime-docker.test.ts. Left to itself
+    // the runtime auto-creates these on first use with no labels, so the
+    // cleanup below would skip them and leak acc-test-m22-<pid>-claude and
+    // -gcloud on every run.
+    for (const v of Object.values(VOLUMES)) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
     docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, PROJECT_VOLUME);
     const project = ctx.store.addVolumeProject(
       {
