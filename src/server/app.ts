@@ -16,6 +16,8 @@ import { localOnlyHook } from './security.js';
 import { projectRoutes } from './routes/projects.js';
 import { indexRoutes } from './routes/index-routes.js';
 import { wsRoutes } from './routes/ws.js';
+import { taskRoutes } from './routes/tasks.js';
+import type { TaskService } from './tasks/service.js';
 import type { Settings } from './settings.js';
 
 export interface AppDeps {
@@ -25,6 +27,7 @@ export interface AppDeps {
   store: ProjectsStore;
   settings: Settings;
   indexer: Indexer;
+  tasks: TaskService;
   logger?: boolean;
 }
 
@@ -41,6 +44,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(projectRoutes, { store: deps.store, bus: deps.bus });
   await app.register(indexRoutes, { indexer: deps.indexer });
+  await app.register(taskRoutes, { tasks: deps.tasks });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

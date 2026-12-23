@@ -8,6 +8,12 @@ import { Indexer } from './indexing/indexer.js';
 import { PathTranslator } from './paths.js';
 import { ProjectsStore } from './projects-store.js';
 import { Settings } from './settings.js';
+import { ExecGitRunner, type GitRunner } from './git/exec.js';
+import { GitService } from './git/service.js';
+import { GhIssueSource, UnavailableExecutor, type CommandExecutor } from './tasks/issues.js';
+import { UnknownRuntimeGit, type RuntimeGitProbe } from './tasks/runtime-git.js';
+import { TaskService } from './tasks/service.js';
+import { TaskStore } from './tasks/store.js';
 
 export interface AppContext {
   config: Config;
@@ -17,6 +23,8 @@ export interface AppContext {
   store: ProjectsStore;
   translator: PathTranslator;
   indexer: Indexer;
+  git: GitService;
+  tasks: TaskService;
   close(): void;
 }
 
@@ -24,6 +32,12 @@ export interface ContextOptions {
   /** Replaces the Vertex describer, for tests. */
   describer?: ProjectDescriber;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
+  /** Replaces the git runner, for tests that need an isolated git config. */
+  gitRunner?: GitRunner;
+  /** Reports each runtime's git version. M2's runtime manager provides it (spec 6.13, item 8b). */
+  runtimeGit?: RuntimeGitProbe;
+  /** Runs gh in a project's runtime. M2's runtime manager provides it (spec 6.13, item 1.3). */
+  commandExecutor?: CommandExecutor;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -56,6 +70,16 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  const git = new GitService(opts.gitRunner ?? new ExecGitRunner());
+  const tasks = new TaskService({
+    store,
+    tasks: new TaskStore(db),
+    git,
+    bus,
+    runtimeGit: opts.runtimeGit ?? new UnknownRuntimeGit(),
+    issues: new GhIssueSource(opts.commandExecutor ?? new UnavailableExecutor()),
+  });
+
   return {
     config,
     db,
@@ -64,6 +88,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     store,
     translator,
     indexer,
+    git,
+    tasks,
     close() {
       indexer.stop();
       db.close();
