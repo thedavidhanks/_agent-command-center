@@ -2209,12 +2209,17 @@ which names the work that added it.
         `test/paths.test.ts`, now show a placeholder folder instead.
      7. This sub-item is partly resolved. `docs/spikes/2026-12-23-phase2-spikes.md`
         now shows a placeholder Vertex project instead of Dave's real one.
-        `.devcontainer/login.sh`, `CLAUDE.md`, and `README.md` still show
-        Dave's real Vertex project, beyond the devcontainer file named in
-        sub-item 3. Dave owns all three of those files.
-     8. This sub-item is not resolved. `.claude/settings.json`,
-        `.devcontainer/login.sh`, and `README.md` still show Dave's real
-        GitHub and Google accounts. Dave owns all three files.
+        `README.md` also now shows a placeholder Vertex project, after
+        Dave's 2026-12-23 22:47 UTC instruction to update the README.
+        `.devcontainer/login.sh` and `CLAUDE.md` still show Dave's real
+        Vertex project, beyond the devcontainer file named in sub-item 3.
+        Dave owns both of those files.
+     8. This sub-item is partly resolved. `README.md` now shows placeholders
+        instead of Dave's real GitHub and Google accounts, after Dave's
+        2026-12-23 22:47 UTC instruction to update the README. It also shows
+        a generic owner for the clone URL instead of Dave's real one.
+        `.claude/settings.json` and `.devcontainer/login.sh` still show
+        Dave's real GitHub and Google accounts. Dave owns both files.
      9. Dave decided on 2026-12-23 that `.devcontainer/post-create.sh` must
         not hard-code his commit name and email. The script now reads
         `GIT_USER_NAME` and `GIT_USER_EMAIL` from the repo root's
