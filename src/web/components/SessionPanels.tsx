@@ -160,7 +160,7 @@ function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean;
       return (
         <li className={`chat-entry chat-entry--tool${entry.helper ? ' is-helper' : ''}${entry.isError ? ' is-error' : ''}${mark}`} {...attrs}>
           <span className="chat-who">{entry.helper ? 'Helper' : ''}</span>
-          <div className="chat-body">
+          <div className="chat-cell">
             <details className="chat-tool">
               <summary>
                 <ChevronIcon />
@@ -180,7 +180,7 @@ function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean;
       return (
         <li className={`chat-entry chat-entry--result${entry.ok ? '' : ' is-error'}${mark}`} {...attrs}>
           <span className="chat-who" />
-          <div className="chat-body">
+          <div className="chat-cell">
             <p className="chat-meta">{entry.text}</p>
           </div>
           {flag}

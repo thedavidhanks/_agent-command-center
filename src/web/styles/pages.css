@@ -1084,6 +1084,10 @@
 .chat-flag-done {
   grid-column: 2 / -1;
 }
+/* A tool or result entry wraps its row in a plain cell, so the Went wrong column fits beside it. */
+.chat-cell {
+  min-width: 0;
+}
 .chat-actions {
   display: flex;
   align-items: flex-start;
@@ -1115,6 +1119,7 @@
 }
 /* A message that a Review link names. A full accent border marks it. */
 .chat-entry.is-target > .chat-body,
+.chat-entry.is-target > .chat-cell,
 .chat-entry.is-target > .chat-meta {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
