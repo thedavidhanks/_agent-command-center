@@ -260,6 +260,11 @@ export class SessionManager {
   async stop(id: number): Promise<void> {
     const row = this.store.row(id);
     if (!row) throw new SessionError(404, 'Conversation not found');
+    // The review module reads this note as the "interrupted" warning sign (spec section 6.19, item 4.1).
+    if (row.state === 'running' || row.state === 'waiting') {
+      const message = this.store.appendMessage({ conversationId: id, origin: 'acc', type: 'acc_note', subtype: 'stop', content: { text: 'Dave stopped the reply.' } });
+      this.o.bus.publish('conversation.message', { conversationId: id, message });
+    }
     const live = this.live.get(id) ?? (await this.starting.get(id)?.catch(() => undefined));
     if (!live) {
       if (row.state === 'running' || row.state === 'waiting') this.setState(id, 'idle');

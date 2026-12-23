@@ -44,6 +44,7 @@ import {
 import { NasService } from './creation/nas.js';
 import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
+import { createReview, type ReviewOptions, type ReviewService } from './review/index.js';
 
 export interface AppContext {
   config: Config;
@@ -77,6 +78,8 @@ export interface AppContext {
   creation: CreationService;
   /** The project settings page (milestone M9). */
   projectSettings: ProjectSettingsService;
+  /** Warning signs, findings, the judge, and proposed changes (milestone M12). */
+  review: ReviewService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -120,6 +123,8 @@ export interface ContextOptions {
   pushExecutor?: PushExecutor;
   /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
   sshDir?: string;
+  /** Replaces the review module's classifier, judge, or global file paths (milestone M12). Under Vitest the default classifier and judge refuse every call. */
+  review?: ReviewOptions;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -274,6 +279,10 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     ...opts.sessions,
   });
   sessions.init();
+  const review = createReview(
+    { config, db, bus, settings, clock, catalog, tasks, alertCounts: () => alerts.counts(), log: opts.log },
+    opts.review,
+  );
 
   return {
     config,
@@ -297,13 +306,17 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     creation,
     projectSettings,
+    review,
     async close() {
+      review.stop();
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();
       auth.stop();
       disconnectAlerts();
       await sessions.shutdown();
+      // Sign checks that the shutdown started finish before the database closes.
+      await Promise.race([review.settled(), new Promise((r) => setTimeout(r, 2000).unref?.())]);
       db.close();
     },
   };

@@ -40,6 +40,8 @@ async function main(): Promise<void> {
   ctx.runtime.start();
   // Auth checks every 15 minutes and sign-in reminders (spec section 6.8).
   ctx.auth.start();
+  // Warning signs after restart and the judge's schedule (spec section 6.19).
+  ctx.review.start();
 }
 
 main().catch((err: unknown) => {

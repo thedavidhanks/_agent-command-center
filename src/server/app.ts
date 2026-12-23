@@ -38,6 +38,8 @@ import type { PromptBroker } from './prompts/broker.js';
 import { promptRoutes } from './prompts/routes.js';
 import type { SessionManager } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
+import { reviewRoutes } from './review/routes.js';
+import type { ReviewService } from './review/service.js';
 
 export interface AppDeps {
   config: Config;
@@ -59,6 +61,8 @@ export interface AppDeps {
   creation?: CreationService;
   nas?: NasService;
   projectSettings?: ProjectSettingsService;
+  /** Milestone M12. Optional, so older callers still build an app. */
+  review?: ReviewService;
   logger?: boolean;
 }
 
@@ -85,6 +89,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.asana) await app.register(asanaRoutes, { asana: deps.asana });
   if (deps.creation && deps.nas) await app.register(creationRoutes, { creation: deps.creation, nas: deps.nas });
   if (deps.projectSettings) await app.register(projectSettingsRoutes, { projectSettings: deps.projectSettings });
+  if (deps.review) await app.register(reviewRoutes, { review: deps.review });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;
