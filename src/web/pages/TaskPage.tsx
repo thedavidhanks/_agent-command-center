@@ -12,6 +12,7 @@ import { Link, useSearch } from '../router';
 import { clearFirstMessage, peekFirstMessage } from '../sessions/first-message';
 import { useTaskSessions } from '../sessions/useTaskSessions';
 import { tasksApi, type WorkingFolder } from '../tasks-api';
+import { ModelPinFact } from '../components/ProjectEdits';
 
 const STATUS_LETTER: Record<string, string> = {
   added: 'A',
@@ -502,12 +503,7 @@ export function TaskPage({ id }: { id: number }) {
               {folder.worktreeRemoved && ' (worktree removed)'}
             </dd>
           </div>
-          {task.modelPin && (
-            <div className="facts-row">
-              <dt>Model pin</dt>
-              <dd className="mono">{task.modelPin}</dd>
-            </div>
-          )}
+          <ModelPinFact task={task} onSaved={load} />
           {task.issueUrl && (
             <div className="facts-row">
               <dt>Issue</dt>

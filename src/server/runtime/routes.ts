@@ -1,7 +1,7 @@
 // Runtime routes under /api/projects/:id/runtime (spec sections 6.4 and 6.16).
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { ACC_ADDONS, ACC_TEMPLATES, type AccAddon, type AccTemplate, type RuntimeKind } from '../../shared/runtime.js';
-import { RuntimeError, type RuntimeManager } from './manager.js';
+import { DefinitionConflictError, RuntimeError, type RuntimeManager } from './manager.js';
 
 export interface RuntimeRoutesOptions {
   runtime: RuntimeManager;
@@ -10,6 +10,7 @@ export interface RuntimeRoutesOptions {
 type IdParams = { Params: { id: string } };
 
 function sendError(reply: FastifyReply, err: unknown) {
+  if (err instanceof DefinitionConflictError) return reply.code(409).send({ error: err.message, hint: null, preview: err.preview });
   if (err instanceof RuntimeError) return reply.code(err.statusCode).send({ error: err.message, hint: err.hint });
   const e = err as Error & { hint?: string };
   return reply.code(500).send({ error: e.message ?? String(err), hint: e.hint ?? null });
@@ -103,10 +104,22 @@ export const runtimeRoutes: FastifyPluginAsync<RuntimeRoutesOptions> = async (ap
     },
   );
 
+  // What "Use an ACC container instead" would do (spec 6.4, item 7, and
+  // milestone M17). It reads the plan only and starts nothing.
+  app.get<IdParams>(`${base}/acc-preview`, async (req, reply) => {
+    try {
+      return { preview: await runtime.accPreview(Number(req.params.id)) };
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
   // The template and add-ons (spec 6.4, item 4). Without confirm: true the
-  // route only returns a preview of the files. With it, ACC writes them in
-  // containers/<slug>/ (spec section 10, item 5).
-  app.put<IdParams & { Body: { template: AccTemplate | null; addons?: AccAddon[]; confirm?: boolean } }>(
+  // route only returns a preview of the files with a plan key. With it, ACC
+  // writes them in containers/<slug>/ (spec section 10, item 5). A confirm
+  // call must send the preview's planKey. A stale key gets 409 with the new
+  // preview (milestone M17).
+  app.put<IdParams & { Body: { template: AccTemplate | null; addons?: AccAddon[]; confirm?: boolean; planKey?: string } }>(
     `${base}/definition`,
     {
       schema: {
@@ -118,6 +131,7 @@ export const runtimeRoutes: FastifyPluginAsync<RuntimeRoutesOptions> = async (ap
             template: { anyOf: [{ type: 'string', enum: [...ACC_TEMPLATES] }, { type: 'null' }] },
             addons: { type: 'array', maxItems: 10, items: { type: 'string', enum: [...ACC_ADDONS] } },
             confirm: { type: 'boolean' },
+            planKey: { type: 'string', maxLength: 100 },
           },
         },
       },
@@ -125,7 +139,11 @@ export const runtimeRoutes: FastifyPluginAsync<RuntimeRoutesOptions> = async (ap
     async (req, reply) => {
       try {
         const id = Number(req.params.id);
-        const result = runtime.setDefinition(id, req.body.template, req.body.addons ?? [], req.body.confirm === true);
+        const confirm = req.body.confirm === true;
+        if (confirm && !req.body.planKey) {
+          return reply.code(400).send({ error: 'Preview the definition first, then confirm with the preview\'s planKey.', hint: null });
+        }
+        const result = runtime.setDefinition(id, req.body.template, req.body.addons ?? [], confirm, confirm ? req.body.planKey : undefined);
         return { ...result, status: await runtime.status(id) };
       } catch (err) {
         return sendError(reply, err);

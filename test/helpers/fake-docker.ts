@@ -61,6 +61,8 @@ export class FakeDocker implements CommandRunner {
   readonly containers = new Map<string, FakeContainer>();
   readonly images = new Map<string, { id: string; labels: Record<string, string> }>();
   readonly calls: { command: string; args: string[]; opts?: CommandOptions }[] = [];
+  /** Answers an exec before the built-in answers when it returns a result (milestone M17). */
+  onExec: ((container: FakeContainer, argv: string[], user: string) => CommandResult | undefined) | null = null;
   /** Answers devcontainer CLI calls. */
   devcontainer: (args: string[], opts?: CommandOptions) => CommandResult = () => fail('devcontainer: not set up');
   clock = Date.parse('2026-12-23T10:00:00Z');
@@ -240,6 +242,8 @@ export class FakeDocker implements CommandRunner {
     if (!c) return fail('Error: No such container');
     if (!c.State.Running) return fail(`Error response from daemon: container ${c.Id} is not running`);
     const argv = args.slice(i + 1);
+    const hooked = this.onExec?.(c, argv, user);
+    if (hooked) return hooked;
     if (argv[0] === 'sh' && argv[2] === PROBE_SCRIPT) {
       const p = { ...DEFAULT_PROBE, ...(c.probe ?? {}) };
       const tools = { ...DEFAULT_PROBE.tools, ...(c.probe?.tools ?? {}) };

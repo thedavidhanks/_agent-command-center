@@ -9,8 +9,10 @@ import './events.js';
 import type { EventBus } from '../../shared/events.js';
 import type {
   AccAddon,
+  AccSwitchPreview,
   AccTemplate,
   CapabilityResult,
+  DefinitionPlan,
   RuntimeHandle,
   RuntimeKind,
   RuntimeState,
@@ -28,12 +30,14 @@ import {
   DEFAULT_VOLUMES,
   GITHUB_LOGINS,
   LABELS,
+  TARGETS,
   VSCODE_USER,
   gitSupportsRelativeWorktrees,
   type VolumeNames,
 } from './constants.js';
 import {
   hashText,
+  planDefinition,
   previewDefinition,
   readDefinition,
   renderDefinition,
@@ -66,6 +70,14 @@ export class RuntimeError extends Error {
   ) {
     super(message);
     this.name = 'RuntimeError';
+  }
+}
+
+/** A confirm call whose plan key no longer matches (milestone M17). It carries the new preview. */
+export class DefinitionConflictError extends RuntimeError {
+  constructor(readonly preview: DefinitionPlan) {
+    super('The definition changed since the preview. Check the new preview and confirm again.', null, 409);
+    this.name = 'DefinitionConflictError';
   }
 }
 
@@ -307,7 +319,8 @@ export class RuntimeManager {
     template: AccTemplate | null,
     addons: AccAddon[],
     confirm: boolean,
-  ): { written: boolean; preview: DefinitionPreview } {
+    planKey?: string,
+  ): { written: boolean; preview: DefinitionPlan } {
     const project = this.project(projectId);
     const unique = [...new Set(addons)];
     try {
@@ -316,11 +329,61 @@ export class RuntimeManager {
       throw new RuntimeError((err as Error).message, null, 400);
     }
     const def = this.render(project, template, unique);
-    if (!confirm) return { written: false, preview: previewDefinition(this.opts.definitionsDir, project.slug, def) };
-    const preview = writeDefinition(this.opts.definitionsDir, project.slug, def);
+    const plan = planDefinition(this.opts.definitionsDir, project.slug, def);
+    if (!confirm) return { written: false, preview: plan };
+    // The route always sends the key of the preview that Dave saw (milestone
+    // M17). Project creation confirms through its own creation plan instead.
+    if (planKey !== undefined && planKey !== plan.planKey) throw new DefinitionConflictError(plan);
+    writeDefinition(this.opts.definitionsDir, project.slug, def);
     this.store.setTemplate(projectId, template, unique);
     this.opts.bus.publish('runtime.settings', { projectId });
-    return { written: true, preview };
+    return { written: true, preview: { ...plan, changed: false, files: plan.files.map((f) => ({ ...f, existed: true, before: f.content, changed: false })) } };
+  }
+
+  /**
+   * Describes what "Use an ACC container instead" would do (spec section 6.4,
+   * item 7). It builds the same plan that `docker run` would use, but it
+   * starts, builds, and writes nothing (milestone M17).
+   */
+  async accPreview(projectId: number): Promise<AccSwitchPreview> {
+    const project = this.project(projectId);
+    let plan: AccContainerPlan;
+    try {
+      plan = await this.planFor(projectId);
+    } catch (err) {
+      if (err instanceof RuntimeError) throw err;
+      throw new RuntimeError((err as Error).message, 'Change the template or add-ons on the project page.', 409);
+    }
+    const def = this.definitionFor(project);
+    const ghVolume = plan.mounts.find((m) => m.target === TARGETS.gh);
+    const nested = plan.mounts.filter((m) => m.type === 'volume' && m.source === null).length;
+    const what = def.template ? `the ${def.template} template` : 'the base image';
+    const extras = def.addons.length > 0 ? ` with the ${def.addons.join(' and ')} add-on${def.addons.length > 1 ? 's' : ''}` : '';
+    const sentences = [
+      'ACC stores the choice in its own database. It changes no file in the repo.',
+      `New conversations run in the container ${plan.name}. ACC builds it from ${what}${extras}.`,
+      `The container mounts only the project folder at ${plan.workspaceFolder}, the shared Claude and gcloud volumes, and the host's global CLAUDE.md read-only.`,
+      ghVolume?.source
+        ? `It mounts only the GitHub login volume ${ghVolume.source}, which holds the ${project.account} account.`
+        : 'It mounts no GitHub login volume, because the project has the account "none".',
+      ...(nested > 0 ? [`It hides ${nested === 1 ? 'one nested project folder' : `${nested} nested project folders`} behind empty volumes.`] : []),
+      "The repo's dev container keeps running. ACC does not stop it or change it.",
+      'Conversations that already run stay in the container where they started.',
+      'You can switch back on the project settings page.',
+    ];
+    return {
+      projectId,
+      containerName: plan.name,
+      image: plan.image,
+      workspaceFolder: plan.workspaceFolder,
+      template: def.template,
+      addons: def.addons,
+      mounts: plan.mounts.map((m) => ({ type: m.type, source: m.source, target: m.target, readonly: m.readonly, purpose: m.purpose })),
+      envNames: Object.keys(plan.env).sort(),
+      sentences,
+      // A sentence above already says when the project has no GitHub account.
+      notes: plan.notes.filter((n) => !(project.account === 'none' && /GitHub/.test(n))),
+    };
   }
 
   /** Marks a conversation as working. A container with a working conversation never idles out. */
