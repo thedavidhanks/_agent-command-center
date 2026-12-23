@@ -231,6 +231,8 @@ test('Settings signs in to Google in a throwaway container when no runtime runs'
 
 test('a split GitHub volume signs in in a throwaway container that mounts only that volume', async ({ page, request }) => {
   await request.post('/__e2e/gh-volumes', { data: { volumes: { 'gh-config-personal': null, 'gh-config-work': ['octo-office', 'octo-home'] }, imageReady: true } });
+  // The volume service keeps its last report, which another spec may have left. Check again first.
+  expect((await request.post('/api/settings/github/volumes/check')).ok()).toBeTruthy();
   await page.goto('/settings');
   const personal = page.getByTestId('gh-volume-personal');
   const work = page.getByTestId('gh-volume-work');
