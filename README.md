@@ -22,11 +22,13 @@ ACC runs in two ways.
    container. It listens on port 4318. Vite serves the front end separately
    on port 5173 during development.
 2. The daily instance runs as a Docker Compose service. It listens on port
-   4317. Docker Compose manages the daily instance, so it keeps running
-   after Dave closes VS Code.
+   4317. Docker Compose manages the daily instance. It keeps running after
+   Dave closes VS Code.
 
-Both instances need two things that a new clone of the repo does not set up
-by itself.
+The dev container workflow (`npm run dev`, `npm test`, `npm run build`)
+needs two things that a new clone of the repo does not set up by itself.
+The daily instance needs neither one, because `deploy/Dockerfile` copies
+`.npmrc` into the image and runs `npm ci` itself on Node 22.
 
 1. ACC needs Node 22. The dev container's default `node` command points to a
    newer version. Run this line in every shell before `node` or `npm`:
@@ -35,10 +37,11 @@ by itself.
    export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
    ```
 
-2. The repo's `.npmrc` sets `ignore-scripts=true`. As a result, `npm ci`
-   never runs an install script, including `better-sqlite3`'s. `better-sqlite3`
-   ships a prebuilt binary for every platform ACC supports. The install
-   therefore needs no compiler and no full Python.
+2. The repo's `.npmrc` sets `ignore-scripts=true`. As a result, `npm ci` in
+   the dev container never runs an install script, including
+   `better-sqlite3`'s. `better-sqlite3` ships a prebuilt binary for every
+   platform ACC supports. The install therefore needs no compiler and no
+   full Python.
 
 ## Documentation
 
@@ -64,10 +67,13 @@ ACC enforces these rules in code, not only by convention.
    that describes the change.
 3. ACC never runs `gh pr merge`, and it never pushes to a base branch. A
    deny list and a `PreToolUse` hook enforce this for every agent.
-4. The app listens only on `127.0.0.1`. Nothing outside Dave's own machine
+4. The outside-session hook exits with code 0 and no output whenever it hits
+   a fault or finds `ACC_MANAGED=1` set.
+5. The app listens only on `127.0.0.1`. Nothing outside Dave's own machine
    can reach it.
-5. ACC fetches each GitHub token per conversation. ACC never stores a token
+6. ACC fetches each GitHub token per conversation. ACC never stores a token
    in its own database.
+7. ACC never writes to Asana.
 
 ## Set up a dev container on a new machine
 
@@ -95,12 +101,17 @@ seconds.
    git clone <this repository's clone URL, from its GitHub page>
    ```
 
-6. Copy `.env.example` to `.env` at the repo root, and set `GIT_USER_NAME`
-   and `GIT_USER_EMAIL` to your own git identity. `.devcontainer/post-create.sh`
-   reads these two keys when it sets the container's global git config, and
-   it leaves a key unchanged when `.env` does not set it. Leave
-   `NFTY_CHANNEL` unset unless you want agents to send alerts to your phone
-   through ntfy.
+6. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` to your own git identity. `.devcontainer/post-create.sh`
+   reads these two keys when it sets the container's global git config. It
+   leaves a key unchanged when `.env` does not set it. `.env.example` also
+   lists `NFTY_CHANNEL`, a different kind of key. `NFTY_CHANNEL` sets the
+   ntfy topic that Claude Code agents working in this repo use to message
+   the repo owner's phone directly. It does not configure the app's own
+   phone alerts feature. Dave turns the app's phone alerts on from the
+   Settings page's Phone push panel, and ACC stores that setting in its data
+   folder, not in `.env`. Leave `NFTY_CHANNEL` unset unless you want agents
+   working in this repo to message your phone this way.
 7. Copy `CLAUDE.md` and `style-examples.md` from `~/.claude/` on the desktop
    into `~/.claude/` on the laptop. This step is optional. Without it, the
    container mounts empty copies. Agents in the container then miss your
@@ -117,8 +128,8 @@ seconds.
 2. Install VS Code and the Dev Containers extension.
 3. Install Git for Windows.
 4. Clone the repo into `%USERPROFILE%\workspace\_agent-command-center`.
-5. Copy `.env.example` to `.env` at the repo root, and set `GIT_USER_NAME`
-   and `GIT_USER_EMAIL` to your own git identity, as the Mac steps above
+5. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` to your own git identity, as the Mac steps above
    describe.
 6. Open the folder in VS Code.
 7. Choose **Reopen in Container** when VS Code offers it.
@@ -142,13 +153,12 @@ other folder instead of your projects.
    starts with five empty volumes: `gcloud-config`, `gh-config`,
    `claude-code-config`, `acc-data-dev`, and `acc-ssh`.
 4. `post-create.sh` sets your git identity from `GIT_USER_NAME` and
-   `GIT_USER_EMAIL` in your `.env` file, and it installs the devcontainer
+   `GIT_USER_EMAIL` in your `.env` file. It also installs the devcontainer
    CLI.
 5. `login.sh` signs in to its owner's two GitHub accounts and one Google
-   account. The script hardcodes those three account names, because the repo
-   is public and the script is written for Dave's own machines. Edit
-   `.devcontainer/login.sh` to use your own accounts before you reuse this
-   setup. `login.sh` asks for three sign-ins in the VS Code terminal:
+   account. The script hardcodes its owner's three account names. To reuse
+   the setup with other accounts, edit `.devcontainer/login.sh`. `login.sh`
+   asks for three sign-ins in the VS Code terminal:
    1. It signs in to GitHub as the personal account. A browser opens. Enter
       the code that the terminal shows.
    2. It signs in to GitHub as the work account. Sign out of GitHub in the
