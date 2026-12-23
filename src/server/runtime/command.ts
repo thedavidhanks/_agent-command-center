@@ -58,8 +58,17 @@ export class ExecFileRunner implements CommandRunner {
         child.stdout?.on('data', (c: Buffer | string) => opts.onOutput!(String(c), 'stdout'));
         child.stderr?.on('data', (c: Buffer | string) => opts.onOutput!(String(c), 'stderr'));
       }
+      // With no input, stdin stays open until the command exits. The docker
+      // client returns from `docker exec` about half a second after its
+      // stdin closes, even without -i, and drops the rest of the output
+      // (seen with client 29.10.2 and Docker Desktop 29.8.1 on 2026-12-23).
       if (opts.input !== undefined) child.stdin?.end(opts.input);
-      else child.stdin?.end();
+      else {
+        child.stdin?.on('error', () => {
+          // The command exited first.
+        });
+        child.once('exit', () => child.stdin?.destroy());
+      }
     });
   }
 }

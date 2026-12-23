@@ -294,7 +294,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
     const r = await ctx.runtime.exec(handle, ['git', 'status'], { env: { GH_TOKEN: 'secret-value' } });
     expect(r.code).toBe(0);
     const call = fake.calls[fake.calls.length - 1]!;
-    expect(call.args).toEqual(['exec', '-u', 'vscode', '-w', '/workspaces/claude-convos', '-e', 'GH_TOKEN', handle.containerId, 'git', 'status']);
+    expect(call.args).toEqual(['exec', '-i', '-u', 'vscode', '-w', '/workspaces/claude-convos', '-e', 'GH_TOKEN', handle.containerId, 'git', 'status']);
     expect(call.args.join(' ')).not.toContain('secret-value');
     expect(call.opts?.env).toEqual({ GH_TOKEN: 'secret-value' });
   });

@@ -41,6 +41,11 @@ export interface ExecOptions {
    * (spike 3).
    */
   env?: Record<string, string>;
+  /**
+   * Text for the process's stdin. Stdin closes after it. The docker client
+   * drops output that arrives more than about half a second after its stdin
+   * closes, so a long-running process should not rely on input here.
+   */
   input?: string | Buffer;
   timeoutMs?: number;
   onOutput?: CommandOptions['onOutput'];
@@ -57,6 +62,17 @@ interface RawInspect {
 }
 
 const ZERO_TIME = '0001-01-01T00:00:00Z';
+
+/**
+ * Docker Desktop on Windows reports some bind sources, such as file binds, as
+ * /run/desktop/mnt/host/c/Users/... in docker inspect. This turns that form
+ * back into the Windows path that ACC passed, so comparisons still work.
+ */
+export function desktopHostPath(source: string): string {
+  const m = /^\/run\/desktop\/mnt\/host\/([a-zA-Z])(?:\/(.*))?$/.exec(source);
+  if (!m) return source;
+  return `${m[1]!.toLowerCase()}:\\${(m[2] ?? '').split('/').join('\\')}`;
+}
 
 export function parseInspect(raw: RawInspect): ContainerInfo {
   const env: Record<string, string> = {};
@@ -76,7 +92,7 @@ export function parseInspect(raw: RawInspect): ContainerInfo {
     labels: raw.Config?.Labels ?? {},
     mounts: (raw.Mounts ?? []).map((m) => ({
       type: m.Type,
-      source: m.Source,
+      source: m.Type === 'bind' ? desktopHostPath(m.Source) : m.Source,
       name: m.Name ?? null,
       destination: m.Destination,
       rw: m.RW,
@@ -155,8 +171,10 @@ export class Docker {
 
   /** Builds the `docker exec` argument list. Exported for the session manager's spawn function. */
   static execArgs(container: string, argv: string[], opts: ExecOptions = {}): string[] {
-    const args = ['exec'];
-    if (opts.input !== undefined) args.push('-i');
+    // Always -i. The docker client 29.10.2 dropped output and the exit code of
+    // a `docker exec` without -i after about half a second. With -i it works
+    // while the client's stdin stays open (seen on 2026-12-23).
+    const args = ['exec', '-i'];
     if (opts.user) args.push('-u', opts.user);
     if (opts.workdir) args.push('-w', opts.workdir);
     for (const name of Object.keys(opts.env ?? {})) args.push('-e', name);
