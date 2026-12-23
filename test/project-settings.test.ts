@@ -7,6 +7,9 @@ import path from 'node:path';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { unifiedDiff } from '../src/server/project-settings/diff.js';
+import { salesforceProductionOrgs } from '../src/server/project-settings/targets.js';
+import { checkBaseline } from '../src/server/prompts/baseline.js';
+import { ConversationsStore } from '../src/server/sessions/store.js';
 import type { ProjectSettingsView, SettingsChangePreview } from '../src/shared/creation.js';
 import type { Project } from '../src/shared/types.js';
 import { buildClaudeConfig } from './helpers/catalog-fixture.js';
@@ -238,6 +241,36 @@ describe('database-only settings', () => {
     expect(view.githubLogin).toBe('rice-dh55');
 
     expect(['CLAUDE.md', '.claude/settings.json', '.mcp.json'].map((f) => fileText(e, f))).toEqual(files);
+  });
+});
+
+describe('production targets reach the baseline check', () => {
+  const repo = { currentBranch: 'feature', upstream: null, baseBranch: 'main', defaultBranch: 'main' };
+
+  it('denies a Salesforce deploy to an org that the settings API named as production', async () => {
+    const e = await setup();
+    const res = await e.app.inject({
+      method: 'PUT',
+      url: `/api/projects/${e.project.id}/settings/production-targets`,
+      payload: { targets: [{ kind: 'salesforce-org', value: 'acme-prod' }, { kind: 'other', value: 'billing-api' }] },
+    });
+    expect(res.statusCode).toBe(200);
+
+    // The session manager reads the project through this store (spec 6.7, item 18).
+    const facts = new ConversationsStore(e.ctx.db).project(e.project.id)!;
+    expect(facts.productionTargets).toEqual(['acme-prod']);
+    const ctx = { ...repo, productionTargets: facts.productionTargets };
+    const denied = checkBaseline('sf project deploy start --target-org acme-prod', ctx);
+    expect(denied.allowed).toBe(false);
+    expect(checkBaseline('sf project deploy start -o ACME-PROD', ctx).allowed).toBe(false);
+    expect(checkBaseline('sf project deploy start', ctx).allowed).toBe(false);
+    expect(checkBaseline('sf project deploy start --target-org acme-sandbox', ctx).allowed).toBe(true);
+  });
+
+  it('reads legacy plain strings and skips targets that are not Salesforce orgs', () => {
+    expect(salesforceProductionOrgs('["prod", {"kind":"salesforce-org","value":"uat"}, {"kind":"other","value":"api"}, 5, "prod"]')).toEqual(['prod', 'uat']);
+    expect(salesforceProductionOrgs('not json')).toEqual([]);
+    expect(salesforceProductionOrgs(null)).toEqual([]);
   });
 });
 
