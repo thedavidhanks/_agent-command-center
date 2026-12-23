@@ -506,11 +506,29 @@ describe('task API', () => {
     const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res.statusCode).toBe(503);
     expect(res.json().error).toMatch(/no GitHub account/);
-    // With an account, the runtime must start first. Docker is disabled in tests.
+    // With an account and a real identity, the runtime must start first. Docker is disabled in tests.
     ctx.store.patch(id, { account: 'personal' });
+    ctx.settings.set('accounts.identities', { ...ctx.settings.get('accounts.identities'), personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@personal.example' } });
     const res2 = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res2.statusCode).toBe(503);
     expect(res2.json().error).toMatch(/container is not ready/);
+  });
+
+  it('reports 503 for issues when the account still has the placeholder GitHub login (milestone M23, upgrade safety)', async () => {
+    const f = makeFixture();
+    const g = makeGitFixture(f.root);
+    g.initRepo(path.join(f.workspace, 'gh-placeholder'), { 'CLAUDE.md': '# x' });
+    g.git(path.join(f.workspace, 'gh-placeholder'), 'remote', 'add', 'origin', 'https://github.com/example/gh-placeholder.git');
+    const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner });
+    const app = await buildApp(ctx);
+    envs.push({ f, g, ctx, app, events: [], proj: null as unknown as Project, projDir: '' });
+    await addProjects(ctx, ['gh-placeholder']);
+    const id = ctx.store.getByRelPath('gh-placeholder')!.id;
+    // No identity was configured, so the account still has the ship-time placeholder login.
+    ctx.store.patch(id, { account: 'personal' });
+    const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toMatch(/placeholder/);
   });
 
   it('marks done and removes the worktree only with confirmation', async () => {

@@ -10,8 +10,18 @@
 //    with the preview's key. A 409 answer shows the new preview and writes
 //    nothing (anti-goal 2).
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { GH_ACCOUNTS, type GhAccount, type GhFillPreview, type GhVolumeStatus, type GhVolumesReport, type ModelSettings, type ModelSettingsView } from '../../shared/accounts';
-import { ghVolumesApi, modelsApi } from '../accounts-api';
+import {
+  GH_ACCOUNTS,
+  type AccountIdentity,
+  type GhAccount,
+  type GhFillPreview,
+  type GhVolumeStatus,
+  type GhVolumesReport,
+  type IdentitySettingsView,
+  type ModelSettings,
+  type ModelSettingsView,
+} from '../../shared/accounts';
+import { accountsApi, ghVolumesApi, modelsApi } from '../accounts-api';
 import { localTime } from '../lib/format';
 import {
   canPreviewFill,
@@ -186,6 +196,186 @@ export function ModelsSection() {
         </form>
       )}
       <Message msg={msg} testId="models-message" />
+    </section>
+  );
+}
+
+// ---- Accounts and the owner map (milestone M23, spec section 12, items 70 and 2) ---------
+
+const IDENTITY_ACCOUNTS = ['personal', 'work'] as const;
+type IdentityAccount = (typeof IDENTITY_ACCOUNTS)[number];
+const IDENTITY_TITLE: Record<IdentityAccount, string> = { personal: 'Personal account', work: 'Work account' };
+
+function IdentityForm({
+  account,
+  identity,
+  isPlaceholder,
+  onSaved,
+}: {
+  account: IdentityAccount;
+  identity: AccountIdentity;
+  isPlaceholder: boolean;
+  onSaved: (v: IdentitySettingsView) => void;
+}) {
+  const [draft, setDraft] = useState(identity);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  useEffect(() => setDraft(identity), [identity]);
+
+  const save = () => {
+    setBusy(true);
+    setMsg(null);
+    accountsApi
+      .saveIdentity(account, draft)
+      .then(
+        (r) => {
+          onSaved(r);
+          setMsg({ text: r.changes.length > 0 ? `ACC saved the ${account} identity.` : 'Nothing changed.', error: false });
+        },
+        (e: Error) => setMsg({ text: e.message, error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="subsection" data-testid={`identity-${account}`} aria-labelledby={`${id}-t`}>
+      <div className="subsection-head">
+        <h3 id={`${id}-t`}>{IDENTITY_TITLE[account]}</h3>
+        {isPlaceholder && <span className="tag tag--warn">placeholder</span>}
+      </div>
+      <form
+        className="form-grid"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div className="field">
+          <label htmlFor={`${id}-login`}>GitHub login</label>
+          <input id={`${id}-login`} autoComplete="off" value={draft.login} onChange={(e) => setDraft({ ...draft, login: e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-name`}>Commit name</label>
+          <input id={`${id}-name`} autoComplete="off" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-email`}>Commit email</label>
+          <input id={`${id}-email`} type="email" autoComplete="off" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+        </div>
+        <div className="actions form-grid-actions">
+          <button type="submit" className="btn btn-sm" disabled={busy} data-testid={`identity-save-${account}`}>
+            Save the {account} identity
+          </button>
+        </div>
+      </form>
+      <Message msg={msg} testId={`identity-message-${account}`} />
+    </div>
+  );
+}
+
+function OwnerMapEditor({ ownerMap, onSaved }: { ownerMap: Record<string, IdentityAccount>; onSaved: (v: IdentitySettingsView) => void }) {
+  const toRows = (m: Record<string, IdentityAccount>) => Object.entries(m).map(([owner, account]) => ({ owner, account }));
+  const [rows, setRows] = useState(() => toRows(ownerMap));
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  useEffect(() => setRows(toRows(ownerMap)), [ownerMap]);
+
+  const set = (i: number, patch: Partial<{ owner: string; account: IdentityAccount }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  const save = () => {
+    const map: Record<string, IdentityAccount> = {};
+    for (const r of rows) {
+      const owner = r.owner.trim();
+      if (owner) map[owner] = r.account;
+    }
+    setBusy(true);
+    setMsg(null);
+    accountsApi
+      .saveOwnerMap(map)
+      .then(
+        (r) => {
+          onSaved(r);
+          setMsg({ text: 'ACC saved the owner map.', error: false });
+        },
+        (e: Error) => setMsg({ text: e.message, error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="subsection" data-testid="owner-map" aria-labelledby={`${id}-t`}>
+      <div className="subsection-head">
+        <h3 id={`${id}-t`}>GitHub owner map</h3>
+      </div>
+      <p className="hint">ACC picks a project&rsquo;s account by the GitHub owner in its remote URL, for an owner listed here.</p>
+      {rows.length > 0 && (
+        <ul className="target-list">
+          {rows.map((r, i) => (
+            <li key={i} className="target-row">
+              <label className="visually-hidden" htmlFor={`${id}-o${i}`}>
+                GitHub owner {i + 1}
+              </label>
+              <input id={`${id}-o${i}`} className="mono" value={r.owner} onChange={(e) => set(i, { owner: e.target.value })} placeholder="my-org" maxLength={100} />
+              <label className="visually-hidden" htmlFor={`${id}-a${i}`}>
+                Account for owner {i + 1}
+              </label>
+              <select id={`${id}-a${i}`} value={r.account} onChange={(e) => set(i, { account: e.target.value as IdentityAccount })}>
+                <option value="personal">Personal</option>
+                <option value="work">Work</option>
+              </select>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove owner ${r.owner || i + 1}`}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-sm" onClick={() => setRows([...rows, { owner: '', account: 'personal' as IdentityAccount }])}>
+          Add an owner
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={save} data-testid="owner-map-save">
+          Save the owner map
+        </button>
+      </div>
+      <Message msg={msg} testId="owner-map-message" />
+    </div>
+  );
+}
+
+export function AccountsSection() {
+  const [view, setView] = useState<IdentitySettingsView | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const id = useId();
+
+  useEffect(() => {
+    accountsApi.get().then(setView, (e: Error) => setMsg({ text: e.message, error: true }));
+  }, []);
+
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="accounts-section" id="accounts">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Accounts</h2>
+      </div>
+      <p className="hint">
+        ACC uses these GitHub logins and commit identities for the personal and work accounts, and uses the owner map to pick an account by a
+        project&rsquo;s GitHub owner. A value you save here always wins, over both the private defaults file and ACC&rsquo;s own placeholder.
+      </p>
+      {!view ? (
+        msg ? <Message msg={msg} testId="accounts-message" /> : <p className="muted">Loading the accounts…</p>
+      ) : (
+        <>
+          {IDENTITY_ACCOUNTS.map((a) => (
+            <IdentityForm key={a} account={a} identity={view.identities[a]} isPlaceholder={view.placeholders[a]} onSaved={setView} />
+          ))}
+          <OwnerMapEditor ownerMap={view.ownerMap} onSaved={setView} />
+        </>
+      )}
     </section>
   );
 }

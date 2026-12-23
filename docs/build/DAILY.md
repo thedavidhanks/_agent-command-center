@@ -43,30 +43,40 @@ Do these steps once on each machine.
 
 Git ignores `deploy/.env`, so each machine keeps its own copy.
 
-5. Optional, but recommended. The repo's code ships only placeholder personal
+5. Required, not optional. The repo's code ships only placeholder personal
    details (a GitHub login of `your-personal-login`, a NAS user of
    `your-nas-user`, a Vertex project of `your-gcp-project`, and so on), because
-   the repo is public. Write Dave's real values into a private defaults file
-   instead, so Settings shows them without Dave typing them in by hand:
+   the repo is public. Until Dave replaces every placeholder that his instance
+   needs, GitHub logins, NAS SSH, commit identity, and Vertex all stay broken,
+   and Settings and Home both show a warning that names the placeholders still
+   in place. Fix each one with either of these, and a value fixed one way
+   always wins over the other:
 
-   ```sh
-   docker run --rm -v acc-data:/data busybox sh -c 'cat > /data/private-defaults.json' <<'JSON'
-   {
-     "accounts": {
-       "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
-       "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
-     },
-     "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
-     "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
-     "vertexProjectId": "your-gcp-project"
-   }
-   JSON
-   ```
+   1. On the Settings page, under Accounts, type Dave's real GitHub logins,
+      commit names, and commit emails, and save them. This also works on an
+      instance that is already running.
+   2. Write Dave's real values into a private defaults file before the first
+      start, so Settings shows them without Dave typing them in by hand:
 
-   Replace every placeholder with Dave's real value first. The file lives in
-   the `acc-data` volume, never in the repo, so git never sees it. A value
-   Dave later saves on a settings page always wins over this file. See
-   "Private defaults file" in `docs/build/DEVELOPING.md` for the full shape.
+      ```sh
+      docker run --rm -v acc-data:/data busybox sh -c 'cat > /data/private-defaults.json' <<'JSON'
+      {
+        "accounts": {
+          "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
+          "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
+        },
+        "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
+        "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
+        "vertexProjectId": "your-gcp-project"
+      }
+      JSON
+      ```
+
+      Replace every placeholder with Dave's real value first. The file lives
+      in the `acc-data` volume, never in the repo, so git never sees it. A
+      value Dave later saves on a settings page always wins over this file.
+      See "Private defaults file" in `docs/build/DEVELOPING.md` for the full
+      shape.
 
 ## First start
 
@@ -97,6 +107,14 @@ They point at the same folders, so the result is the same.
 git pull
 docker compose -f deploy/compose.yaml up -d --build
 ```
+
+An instance that ran before milestone M23 never saved Dave's real GitHub
+logins, commit identity, NAS host and user, or Vertex project ID anywhere,
+because no setting existed for them yet. After this update those values are
+still the ship-time placeholders until Dave sets them, which silently breaks
+GitHub logins, NAS SSH, commit identity, and Vertex. Open Settings once after
+the update and follow its warning, or do step 5 of "Before the first start"
+above, before Dave relies on any of those features again.
 
 Compose builds a new image and replaces the container.
 The replacement stops the server for a few seconds.

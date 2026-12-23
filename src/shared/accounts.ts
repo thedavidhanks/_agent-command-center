@@ -35,6 +35,38 @@ export interface ModelSettingsChange {
 export const GH_ACCOUNTS = ['personal', 'work'] as const;
 export type GhAccount = (typeof GH_ACCOUNTS)[number];
 
+// ---- Identities and the owner map (milestone M23, spec section 12, items 70 and 2) ----
+
+export interface AccountIdentity {
+  login: string;
+  name: string;
+  email: string;
+}
+
+export interface IdentitySettingsView {
+  identities: Record<'personal' | 'work', AccountIdentity>;
+  ownerMap: Record<string, 'personal' | 'work'>;
+  /** Whether each account's identity is still the ship-time placeholder (milestone M23, upgrade safety). */
+  placeholders: { personal: boolean; work: boolean };
+}
+
+/**
+ * The upgrade-safety warning for Settings and Home (milestone M23, spec
+ * section 12, item 70). `messages` is ready to show as-is; `hasWarning` is a
+ * quick check for whether to render the banner at all.
+ */
+export interface PlaceholderWarnings {
+  personalIdentity: boolean;
+  workIdentity: boolean;
+  nasHost: boolean;
+  nasUser: boolean;
+  vertexProjectId: boolean;
+  /** Whether any project actually uses a NAS (ssh://) remote, so the NAS lines only show when they matter. */
+  nasInUse: boolean;
+  messages: string[];
+  hasWarning: boolean;
+}
+
 /**
  * What a split login volume holds.
  *   1. ready: it holds exactly the account's own login.

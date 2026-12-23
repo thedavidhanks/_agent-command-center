@@ -131,7 +131,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (hook) await app.register(hookRoutes, { hook });
   if (deps.review) await app.register(reviewRoutes, { review: deps.review });
   if (deps.trials) await app.register(trialRoutes, { usage: deps.trials.usage, trials: deps.trials.trials, adoption: deps.trials.adoption });
-  await app.register(accountRoutes, { settings: deps.settings, ghVolumes: deps.ghVolumes });
+  await app.register(accountRoutes, { settings: deps.settings, store: deps.store, ghVolumes: deps.ghVolumes });
   if (deps.effectiveSetup) await app.register(effectiveSetupRoutes, { effectiveSetup: deps.effectiveSetup });
   await app.register(modelChoicesRoutes, { settings: deps.settings });
   if (deps.addProject) await app.register(addProjectRoutes, { add: deps.addProject });

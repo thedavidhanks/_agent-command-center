@@ -9,6 +9,7 @@ import { localTime, plural } from '../lib/format';
 import { projectLabel, VOLUME_GROUP } from '../lib/project-place';
 import { Link, useNavigationCount, useSearch } from '../router';
 import { tasksApi } from '../tasks-api';
+import { PlaceholderWarning } from './PlaceholderWarning';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'active', waiting: 'waiting on Dave', done: 'done' };
 
@@ -190,6 +191,7 @@ export function HomePage() {
 
   return (
     <div className="page page-home">
+      <PlaceholderWarning />
       <NeedsYou projects={byId} />
 
       <section className="panel projects-panel" aria-labelledby="projects-title">

@@ -702,6 +702,12 @@ ctx.settings.set('accounts.identities', {
   personal: { login: GH_LOGINS.personal, name: 'Test Person', email: 'home@example.invalid' },
   work: { login: GH_LOGINS.work, name: 'Test Person', email: 'office@example.invalid' },
 });
+// A real-looking Vertex project ID, so the placeholder warning banner (milestone
+// M23) stays off the page in every browser test except the one that tests it.
+ctx.settings.set('sessions.defaultProvider', {
+  ...ctx.settings.get('sessions.defaultProvider'),
+  env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: 'e2e-test-project' },
+});
 // Trusts the fake NAS host key once, so the browser tests need not check and
 // trust it themselves before a NAS action (milestone M23).
 await ctx.nas.trustHostKey();
@@ -748,6 +754,15 @@ app.post('/__e2e/gh-volumes', async (req) => {
   for (const [name, logins] of Object.entries(b.volumes ?? {})) ghVolumeState[name] = logins;
   if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
   return { volumes: ghVolumeState, image: ghImage };
+});
+/** Sets the Vertex project ID to a placeholder or back, to test the placeholder warning banner (milestone M23). */
+app.post('/__e2e/vertex-project', async (req) => {
+  const projectId = req.body?.projectId ?? 'e2e-test-project';
+  ctx.settings.set('sessions.defaultProvider', {
+    ...ctx.settings.get('sessions.defaultProvider'),
+    env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: projectId },
+  });
+  return { projectId };
 });
 /** Sets the running runtimes that the terminal sees, such as { "runtimes": [] } (milestone M21). */
 app.post('/__e2e/terminal-runtimes', async (req) => {

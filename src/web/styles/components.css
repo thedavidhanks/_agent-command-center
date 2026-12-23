@@ -260,17 +260,25 @@ textarea::placeholder {
   color: var(--ink-2);
   opacity: 0.85;
 }
+/*
+ * 1.5rem (24px at the default root size) meets WCAG 2.2's 24x24px minimum
+ * target size (spec section "Rules that code must enforce"). A smaller box
+ * also fails axe's target-offset check whenever another control ends up
+ * close to it, which depends on where the page happens to scroll.
+ */
 input[type='radio'],
 input[type='checkbox'] {
-  width: 1rem;
-  height: 1rem;
-  margin: 0.15rem 0 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
   flex: none;
 }
 .choice-row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2) var(--s-4);
+  /* Both gaps must clear 24px between two 24px radio/checkbox targets
+     (WCAG 2.2 target spacing), even when the row wraps on a narrow screen. */
+  gap: var(--s-5) var(--s-6);
 }
 .choice {
   display: inline-flex;

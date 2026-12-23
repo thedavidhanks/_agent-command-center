@@ -92,17 +92,26 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isIdentityPatch(v: unknown): v is { login?: string; name?: string; email?: string } {
-  if (!isPlainObject(v)) return false;
-  return (
-    (v.login === undefined || typeof v.login === 'string') &&
-    (v.name === undefined || typeof v.name === 'string') &&
-    (v.email === undefined || typeof v.email === 'string')
-  );
+/**
+ * Reads only `login`, `name`, and `email` off `v` and drops everything else,
+ * so an unknown nested key (such as `accounts.personal.extra`) never reaches
+ * the merged settings. Throws only when a field that is present has the
+ * wrong shape.
+ */
+function cleanIdentityPatch(v: unknown): { login?: string; name?: string; email?: string } {
+  if (!isPlainObject(v)) throw new Error('must be an object with login, name, and email strings');
+  const out: { login?: string; name?: string; email?: string } = {};
+  for (const field of ['login', 'name', 'email'] as const) {
+    const value = v[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw new Error(`"${field}" must be a string`);
+    out[field] = value;
+  }
+  return out;
 }
 
 /** Parses and validates the raw JSON of a private defaults file. Throws on any shape problem. */
-function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
+export function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
   if (!isPlainObject(raw)) throw new Error('the top level must be a JSON object');
   const out: PrivateDefaultsFile = {};
 
@@ -112,8 +121,11 @@ function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
     for (const key of ['personal', 'work'] as const) {
       const v = raw.accounts[key];
       if (v === undefined) continue;
-      if (!isIdentityPatch(v)) throw new Error(`"accounts.${key}" may hold only login, name, and email strings`);
-      accounts[key] = v;
+      try {
+        accounts[key] = cleanIdentityPatch(v);
+      } catch (err) {
+        throw new Error(`"accounts.${key}" ${(err as Error).message}`);
+      }
     }
     out.accounts = accounts;
   }
@@ -245,4 +257,38 @@ export class Settings {
     }
     return out;
   }
+
+  /**
+   * Which values that matter for a real daily instance are still the
+   * ship-time placeholder (milestone M23, upgrade safety). An instance that
+   * never saved a value and has no private defaults file shows these as
+   * placeholders, which the Settings page and Home must warn about, because
+   * an upgraded instance that never filled them in would otherwise silently
+   * start using fake GitHub logins, a fake NAS, and a fake Vertex project.
+   */
+  placeholderStatus(): PlaceholderStatus {
+    const identities = this.get('accounts.identities');
+    return {
+      personalIdentity: isPlaceholderLogin(identities.personal.login),
+      workIdentity: isPlaceholderLogin(identities.work.login),
+      nasHost: this.get('nas.host') === DEFAULT_SETTINGS['nas.host'],
+      nasUser: this.get('nas.user') === DEFAULT_SETTINGS['nas.user'],
+      vertexProjectId:
+        this.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ===
+        DEFAULT_SETTINGS['sessions.defaultProvider'].env.ANTHROPIC_VERTEX_PROJECT_ID,
+    };
+  }
+}
+
+export interface PlaceholderStatus {
+  personalIdentity: boolean;
+  workIdentity: boolean;
+  nasHost: boolean;
+  nasUser: boolean;
+  vertexProjectId: boolean;
+}
+
+/** Whether a GitHub login is still one of the two ship-time placeholders. */
+export function isPlaceholderLogin(login: string): boolean {
+  return login === DEFAULT_SETTINGS['accounts.identities'].personal.login || login === DEFAULT_SETTINGS['accounts.identities'].work.login;
 }

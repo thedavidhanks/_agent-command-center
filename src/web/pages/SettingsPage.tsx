@@ -12,7 +12,8 @@ import { HookSection, JudgeLimitSection } from './HookSettings';
 import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 import { BitbucketSection } from './BitbucketSettings';
-import { ModelsSection } from './AccountSettings';
+import { AccountsSection, ModelsSection } from './AccountSettings';
+import { PlaceholderWarning } from './PlaceholderWarning';
 import { TerminalIcon } from '../components/icons';
 import { useTerminal } from '../terminal-store';
 
@@ -215,11 +216,13 @@ export function SettingsPage() {
           <h1>Settings</h1>
         </div>
       </header>
+      <PlaceholderWarning />
       <div className="settings-grid">
         <div className="settings-main">
           <SigninSection />
           <HookSection />
           <GitHubSection />
+          <AccountsSection />
           <ModelsSection />
         </div>
         <div className="settings-side">

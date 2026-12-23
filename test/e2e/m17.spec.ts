@@ -333,6 +333,10 @@ test('The project page with the ACC offer and the picker fits 390px', async ({ p
   await page.getByTestId('preview-definition').click();
   await expect(page.getByTestId('definition-preview')).toBeVisible();
   await expectNoSideScroll(page, 'The project page at 390px');
+  // Revealing the preview can scroll a control under the sticky rail search,
+  // which axe then reports as obscured, so the check runs from the top (see
+  // the same workaround in m18.spec.ts's bothSchemes).
+  await page.evaluate(() => window.scrollTo(0, 0));
   await expectAccessible(page, 'The project page at 390px');
   await shoot(page, 'm17-project-narrow');
   await shootPart(page, 'runtime-panel', 'm17-runtime-panel-narrow');

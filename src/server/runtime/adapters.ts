@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
 import '../../shared/tasks.js';
 import type { Project } from '../../shared/types.js';
+import { requireRealLogin } from '../accounts/identity-settings.js';
 import type { AuthModule } from '../auth/index.js';
 import type { ExecOptions, ExecResult, MonitoredRuntime, RuntimeExec, RuntimeSource } from '../auth/runtime-exec.js';
 import { UnavailableError } from '../git/errors.js';
@@ -120,6 +121,7 @@ export function ghAsAccount(
     throw new UnavailableError('This project uses no GitHub account, so ACC does not run gh for it. Set its account on the project page.');
   }
   const login = identities[project.account].login;
+  requireRealLogin(login, project.account, 'Running gh for this project');
   return ['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', login, ...argv];
 }
 

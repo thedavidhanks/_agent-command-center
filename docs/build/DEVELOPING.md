@@ -148,6 +148,26 @@ project's account. `vertexProjectId` becomes
 `sessions.defaultProvider.env.ANTHROPIC_VERTEX_PROJECT_ID`, the default
 provider's Vertex project (spec section 6.14, item 2).
 
+`parsePrivateDefaults()` reads only the named fields of each nested object
+(`accounts.<account>.login`, `.name`, `.email`; `nas.host`, `.user`, `.port`,
+`.basePath`) and drops anything else, so an unknown nested key never reaches
+the merged settings. `src/server/accounts/identity-settings.ts`'s
+`cleanIdentityPatch()` applies the same rule to a PUT body.
+
+Settings has its own Accounts section, which reads and writes these same
+values on a running instance through `GET /api/settings/accounts`,
+`PUT /api/settings/accounts/:account`, and `PUT /api/settings/accounts/owner-map`.
+A value saved there is the same "a saved value always wins" row as a value
+saved anywhere else on Settings. `GET /api/settings/placeholders` reports
+which values that matter — the two identities, the NAS host and user when some
+project uses a NAS (`ssh://`) remote, and the Vertex project ID — are still the
+ship-time placeholder; Settings and Home both show its `messages` in a banner
+when `hasWarning` is true, so an instance upgraded from before this milestone
+does not silently run on fake values. `ghAsAccount()` in
+`src/server/runtime/adapters.ts` calls `requireRealLogin()` before it ever
+hands a login to `gh`, and refuses with a clear `UnavailableError` instead of
+running `gh` as a login that was never signed in.
+
 ## Layout
 
 1. `src/server/` holds the server.
@@ -655,7 +675,7 @@ Import types from `src/shared/runtime.ts` and helpers from `src/server/runtime/i
 7. `stop(projectId, { force })` stops a container within the safety rules below.
 8. `status(projectId)` returns what the project page shows.
 9. `checkCapability(projectId)` runs the capability check on the repo's own dev container now.
-10. `GITHUB_LOGINS`, `GIT_IDENTITIES`, and `ghVolumeFor()` give each account's GitHub login, commit identity, and login volume.
+10. `identities()` reads `accounts.identities` from Settings and returns each account's GitHub login, commit name, and commit email (milestone M23, spec section 12, item 70). `ghVolumeFor()` gives each account's login volume. Nothing hardcodes a login or a commit identity; the repo ships only placeholders for `accounts.identities`, which a private defaults file or the Settings page's Accounts section can replace (see "Private defaults file" below).
 
 A `RuntimeHandle` has these fields.
 
@@ -2174,6 +2194,17 @@ The throwaway containers run from the acc-runner image.
 The runtime manager now exposes `runnerImage` and `extraLabels` for this.
 When the image is missing, the section offers a button that calls `runtime.buildRunner()` in the background.
 The runtime manager also builds the image the first time it starts an ACC container.
+
+### Accounts, the owner map, and the placeholder warning (milestone M23, spec section 12, items 70 and 2)
+
+`src/server/accounts/identity-settings.ts` is the save path for `accounts.identities` and `accounts.ownerMap`, which a private defaults file could only suggest as a default before this milestone. The page section lives in `AccountsSection` in `src/web/pages/AccountSettings.tsx`.
+
+1. `GET /api/settings/accounts` returns `{ identities, ownerMap, placeholders }`. `placeholders` flags whether the personal and the work identity still hold the ship-time placeholder login.
+2. `PUT /api/settings/accounts/:account` takes any of `login`, `name`, and `email` and returns the same view plus `changes`, one entry per changed field. A bad login, name, or email is refused with one sentence per problem, and nothing saves.
+3. `PUT /api/settings/accounts/owner-map` replaces the whole map. Each key must look like a GitHub or Bitbucket owner, and each value must be `personal` or `work`.
+4. `GET /api/settings/placeholders` returns `PlaceholderWarnings`: which of the two identities, the NAS host and user, and the Vertex project ID are still placeholders, whether any project actually uses a NAS (`ssh://`) remote, full-sentence `messages`, and `hasWarning`. The NAS lines only appear when some project uses a NAS remote, since an instance that never uses the NAS has nothing to fix there.
+5. Settings and Home both call this route and show its `messages` in a banner (`PlaceholderWarning` in `src/web/pages/PlaceholderWarning.tsx`) whenever `hasWarning` is true, so an instance upgraded from before this milestone does not silently keep running on fake values. The banner also says where to fix each one: the Settings page's Accounts or NAS sections, or the private defaults file.
+6. `requireRealLogin()` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues, so ACC refuses with a clear message instead of running `gh` as a login nobody signed in as. Creation's one-time `gh repo create` step and local git commit identity do not call it, because an already-committed Part A test proves those paths work correctly with the shipped placeholders, and this milestone did not change that contract.
 
 ### Project skills in sessions (spec section 6.19, item 13.3, and section 11, item 17)
 

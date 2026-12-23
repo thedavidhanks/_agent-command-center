@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { CHECK_SCRIPT, FILL_SCRIPT, parseHostsYml, scrubSecrets, volumeState } from '../src/server/accounts/gh-volumes.js';
+import { placeholderWarnings } from '../src/server/accounts/identity-settings.js';
 import type { GhFillPreview, GhVolumesReport, ModelSettingsView } from '../src/shared/accounts.js';
+import type { Project } from '../src/shared/types.js';
 import { DEFAULT_VOLUMES } from '../src/server/runtime/constants.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeGhDocker, hostsYml } from './helpers/fake-gh-docker.js';
@@ -75,6 +77,110 @@ describe('model settings', () => {
     const other = await put({ other: 'x' });
     expect(other.statusCode).toBe(200);
     expect((other.json() as { changes: unknown[] }).changes).toEqual([]);
+  });
+});
+
+describe('accounts and owner map settings (milestone M23)', () => {
+  let f: Fixture;
+  let ctx: AppContext;
+  let app: FastifyInstance;
+  beforeEach(async () => {
+    f = makeFixture();
+    ctx = createContext(f.config, { describer: new FakeDescriber() });
+    app = await buildApp(ctx);
+  });
+  afterEach(async () => {
+    await app.close();
+    await ctx.close();
+    f.cleanup();
+  });
+
+  const get = () => app.inject({ method: 'GET', url: '/api/settings/accounts' });
+  const put = (account: 'personal' | 'work', payload: object) => app.inject({ method: 'PUT', url: `/api/settings/accounts/${account}`, payload });
+  const putOwnerMap = (payload: object) => app.inject({ method: 'PUT', url: '/api/settings/accounts/owner-map', payload });
+
+  it('reports the placeholder identities and flags both as placeholders', async () => {
+    const res = await get();
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { identities: unknown; ownerMap: unknown; placeholders: { personal: boolean; work: boolean } };
+    expect(body.identities).toEqual(ctx.settings.get('accounts.identities'));
+    expect(body.ownerMap).toEqual({});
+    expect(body.placeholders).toEqual({ personal: true, work: true });
+  });
+
+  it('saves a real identity, reports the change, and the placeholder flag clears', async () => {
+    const res = await put('personal', { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { identities: { personal: { login: string; name: string; email: string } }; placeholders: { personal: boolean; work: boolean }; changes: { field: string }[] };
+    expect(body.identities.personal).toEqual({ login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' });
+    expect(body.placeholders).toEqual({ personal: false, work: true });
+    expect(body.changes.map((c) => c.field)).toEqual(['personal.login', 'personal.name', 'personal.email']);
+    // The value now wins over the placeholder for every reader of accounts.identities.
+    expect(ctx.settings.get('accounts.identities').personal.login).toBe('octo-personal');
+
+    // Saving again with the same values makes no change.
+    const again = await put('personal', { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' });
+    expect((again.json() as { changes: unknown[] }).changes).toEqual([]);
+  });
+
+  it('updates one field at a time, leaving the others as they were', async () => {
+    await put('work', { login: 'octo-work', name: 'Jane Example', email: 'jane@work.invalid' });
+    const res = await put('work', { name: 'Jane W Example' });
+    const body = res.json() as { identities: { work: { login: string; name: string; email: string } } };
+    expect(body.identities.work).toEqual({ login: 'octo-work', name: 'Jane W Example', email: 'jane@work.invalid' });
+  });
+
+  it('refuses a bad login, name, or email with one sentence per problem', async () => {
+    for (const payload of [{ login: 'not a login!' }, { login: '-starts-with-dash' }, { name: '' }, { email: 'not-an-email' }, { email: 'x'.repeat(201) }]) {
+      const res = await put('personal', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect(ctx.settings.get('accounts.identities').personal.login).toBe('your-personal-login');
+  });
+
+  it('refuses an unknown account, and drops an unknown field like every other route', async () => {
+    expect((await put('none' as 'personal', { login: 'octo-x' })).statusCode).toBe(400);
+    // Fastify drops unknown fields, as on every other route, so they change nothing.
+    const res = await put('personal', { extra: 'x' });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { changes: unknown[] }).changes).toEqual([]);
+  });
+
+  it('saves the owner map, replacing it, and validates owners and accounts', async () => {
+    const res = await putOwnerMap({ 'octo-personal': 'personal', acmeworks: 'work' });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { ownerMap: unknown }).ownerMap).toEqual({ 'octo-personal': 'personal', acmeworks: 'work' });
+    expect(ctx.settings.get('accounts.ownerMap')).toEqual({ 'octo-personal': 'personal', acmeworks: 'work' });
+
+    // A second save replaces the whole map rather than merging.
+    const replaced = await putOwnerMap({ 'octo-work': 'work' });
+    expect((replaced.json() as { ownerMap: unknown }).ownerMap).toEqual({ 'octo-work': 'work' });
+
+    const bad = await putOwnerMap({ 'bad owner!': 'personal' });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('warns about every placeholder that matters, over the route and the pure function', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/settings/placeholders' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { personalIdentity: boolean; workIdentity: boolean; vertexProjectId: boolean; nasInUse: boolean; hasWarning: boolean; messages: string[] };
+    expect(body).toMatchObject({ personalIdentity: true, workIdentity: true, vertexProjectId: true, nasInUse: false, hasWarning: true });
+    expect(body.messages.join(' ')).toContain('personal account');
+    expect(body.messages.join(' ')).not.toContain('NAS'); // No project uses the NAS, so ACC stays quiet about it.
+
+    // Saving real identities clears those two lines but not the Vertex one.
+    await app.inject({ method: 'PUT', url: '/api/settings/accounts/personal', payload: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' } });
+    await app.inject({ method: 'PUT', url: '/api/settings/accounts/work', payload: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.invalid' } });
+    const after = (await app.inject({ method: 'GET', url: '/api/settings/placeholders' })).json() as { personalIdentity: boolean; workIdentity: boolean; vertexProjectId: boolean };
+    expect(after).toMatchObject({ personalIdentity: false, workIdentity: false, vertexProjectId: true });
+  });
+
+  it('mentions the NAS only once a project actually uses an ssh:// remote', () => {
+    const fakeStore = { list: () => [{ gitRemote: 'ssh://octo-nas@nas.example.invalid/volume1/git/demo.git' } as Project] };
+    const warnings = placeholderWarnings(ctx.settings, fakeStore);
+    expect(warnings.nasInUse).toBe(true);
+    expect(warnings.messages.join(' ')).toContain('NAS host');
+    expect(warnings.messages.join(' ')).toContain('NAS SSH user');
   });
 });
 

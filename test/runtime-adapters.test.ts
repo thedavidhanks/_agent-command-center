@@ -116,12 +116,24 @@ describe('runtime adapters for M4 and M5', () => {
       const pid = id('claude-convos');
       await expect(adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list'])).rejects.toBeInstanceOf(UnavailableError);
       ctx.store.patch(pid, { account: 'work' });
+      ctx.settings.set('accounts.identities', {
+        ...ctx.settings.get('accounts.identities'),
+        work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+      });
       const r = await adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list']);
       expect(r.exitCode).toBe(0);
       const call = fake.calls[fake.calls.length - 1]!;
       const argv = call.args.slice(call.args.indexOf('-w') + 3);
-      expect(argv).toEqual(['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', 'your-work-login', 'gh', 'issue', 'list']);
+      expect(argv).toEqual(['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', 'octo-work', 'gh', 'issue', 'list']);
       expect(call.args[call.args.indexOf('-w') + 1]).toBe('/workspaces/claude-convos');
+    });
+
+    it('refuses to run gh with a placeholder login (milestone M23, upgrade safety)', async () => {
+      const adapter = new RuntimeTaskAdapter(ctx.runtime);
+      const pid = id('claude-convos');
+      ctx.store.patch(pid, { account: 'work' });
+      // No identity was configured, so the account still has the ship-time placeholder login.
+      await expect(adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list'])).rejects.toThrow(/placeholder/);
     });
   });
 
