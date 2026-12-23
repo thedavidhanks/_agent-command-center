@@ -28,6 +28,9 @@ async function main(): Promise<void> {
   // Index at startup and every 10 minutes (spec section 6.2, item 6).
   ctx.indexer.run('startup').catch((err: unknown) => app.log.error(err, 'startup index failed'));
   ctx.indexer.start();
+
+  // Stop idle ACC-started containers (spec section 6.4, "Idle containers").
+  ctx.runtime.start();
 }
 
 main().catch((err: unknown) => {

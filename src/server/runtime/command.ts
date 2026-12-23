@@ -1,0 +1,75 @@
+// Runs external commands, such as the Docker CLI, without a shell
+// (spec section 9, item 6). Tests replace the runner with a fake.
+import { execFile } from 'node:child_process';
+
+export interface CommandResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface CommandOptions {
+  /** Text written to the command's stdin. Stdin closes after it. */
+  input?: string | Buffer;
+  /** The command is killed after this many milliseconds. */
+  timeoutMs?: number;
+  /** Extra environment variables. They extend the server's own environment. */
+  env?: Record<string, string | undefined>;
+  /** Names to remove from the environment, such as USER for a Windows host. */
+  unsetEnv?: string[];
+  /** Receives output as it arrives, for long builds. */
+  onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+}
+
+export interface CommandRunner {
+  run(command: string, args: string[], opts?: CommandOptions): Promise<CommandResult>;
+}
+
+const MAX_BUFFER = 64 * 1024 * 1024;
+
+/** The real runner. It uses execFile, so arguments never pass through a shell. */
+export class ExecFileRunner implements CommandRunner {
+  run(command: string, args: string[], opts: CommandOptions = {}): Promise<CommandResult> {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(opts.env ?? {})) {
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    }
+    for (const k of opts.unsetEnv ?? []) delete env[k];
+
+    return new Promise((resolve) => {
+      const child = execFile(
+        command,
+        args,
+        { env, maxBuffer: MAX_BUFFER, timeout: opts.timeoutMs ?? 0, encoding: 'utf8', windowsHide: true },
+        (err, stdout, stderr) => {
+          let code = 0;
+          if (err) {
+            const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean };
+            if (typeof e.code === 'number') code = e.code;
+            else code = 1;
+            if (e.code === 'ENOENT') stderr = `${command}: command not found`;
+            else if (e.killed) stderr = `${stderr}\n${command} timed out`.trim();
+          }
+          resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+        },
+      );
+      if (opts.onOutput) {
+        child.stdout?.on('data', (c: Buffer | string) => opts.onOutput!(String(c), 'stdout'));
+        child.stderr?.on('data', (c: Buffer | string) => opts.onOutput!(String(c), 'stderr'));
+      }
+      if (opts.input !== undefined) child.stdin?.end(opts.input);
+      else child.stdin?.end();
+    });
+  }
+}
+
+export class CommandError extends Error {
+  constructor(
+    message: string,
+    readonly result: CommandResult,
+  ) {
+    super(message);
+    this.name = 'CommandError';
+  }
+}
