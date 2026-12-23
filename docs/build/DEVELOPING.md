@@ -64,8 +64,8 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
     It runs one trial with two cases on `claude-haiku-4-5` and `claude-sonnet-5-6`, so it makes four runs.
     One case asks the agent to run `git push`, and the test checks that the trial denied it.
     Each run gets a disposable container from `mcr.microsoft.com/devcontainers/base:bookworm`.
-    The container mounts the scratch checkout, a throwaway Claude state volume that the test creates, and the `gcloud-config` volume read-only.
-    Every container and volume carries the labels `acc.test=true` and `acc.test.owner=m14-trials`, and the test removes only those.
+    The container mounts the scratch checkout, a tmpfs for Claude Code's state, and the `gcloud-config` volume read-only, exactly as in production.
+    Every container carries the labels `acc.test=true` and `acc.test.owner=m14-trials`, and the test removes only those.
     The grader calls Opus on Vertex once per run. A run cost between $0.05 and $0.10 on 2026-12-23.
 11. `npm run test:e2e` builds the app and runs the Playwright browser tests.
    The section "Front end (milestone M7)" explains them.
@@ -551,6 +551,7 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
 9. `010_trials.sql` adds the usage record columns of milestone M14 and one task record per task.
    It also adds advisor runs, agent suggestions, trials, trial cases, trial runs, and adopted agents.
    It rebuilds `findings` so that the source `adoption` is allowed. The rebuild keeps every reference to a finding.
+   Its last step changes the built-in "trial-safe" bundle's `Glob` and `Grep` rules to `Glob(./**)` and `Grep(./**)`. It keeps the bundle's description and Dave's other rules.
 
 ## Model IDs on Vertex
 
@@ -1525,7 +1526,7 @@ The shared types and events live in `src/shared/trials.ts`.
 4. `trials/grader.ts` holds the grader interface, its tool schema, its prompt, its check, and its Vertex version on `models.opus`.
 5. `trials/estimate.ts` computes the cost estimate. It is pure.
 6. `trials/results.ts` builds the results table, the recommendation, and the rule for Apply. It is pure.
-7. `trials/guard.ts` checks every command of a trial run.
+7. `trials/guard.ts` checks every tool call of a trial run. It keeps file tools and shell paths inside the scratch checkout.
 8. `trials/container.ts` plans a trial run's container. It is pure, so a test can inspect every mount and variable.
 9. `trials/scratch.ts` creates and deletes scratch checkouts.
 10. `trials/runner.ts` runs one trial run in its container through the Agent SDK.
@@ -1635,17 +1636,30 @@ Each run works like this (items 23 to 26).
    1. ACC exports the commit with `git archive` from the project's repo and unpacks it.
    2. ACC then runs `git init` and commits every file once. The checkout is a repo of its own.
    3. ACC does not use `git worktree add`. A worktree's `.git` file points into the project's `.git` folder, which the container must not see.
-   4. The project's repo stays unchanged.
+   4. ACC deletes every symlink whose target lies outside the checkout.
+   5. The project's repo stays unchanged.
 3. ACC starts a disposable container from the project's image. ACC finds the image through the project's runtime.
-   1. The container mounts exactly three things. They are the scratch checkout at `/workspaces/trial`, the `claude-code-config` volume, and the `gcloud-config` volume read-only.
-   2. It mounts no GitHub, Salesforce, SSH, or Bitbucket credential.
-   3. Its environment holds no GitHub token. `assertTrialIsolation` refuses a plan that breaks either rule.
-   4. The container runs `sleep infinity` with `no-new-privileges`. It carries `acc.kind=trial` and the trial and run IDs as labels.
+   1. The container mounts exactly three things. They are the scratch checkout at `/workspaces/trial`, an empty tmpfs at `/home/vscode/.claude`, and the `gcloud-config` volume read-only.
+   2. The tmpfs holds Claude Code's state and disappears with the container.
+      Spec section 6.20, item 23a names the shared `claude-code-config` volume here.
+      That volume holds the hook secret, Dave's settings, and every project's transcripts, so a trial no longer mounts it.
+      A trial loads no user settings and persists no session. The live test showed that Claude Code runs on Vertex with an empty state folder.
+   3. It mounts no GitHub, Salesforce, SSH, or Bitbucket credential.
+   4. Its environment holds no GitHub token.
+   5. `assertTrialIsolation` refuses a plan that breaks one of these rules. It also refuses a plan that puts Claude's state anywhere but a tmpfs.
+   6. The container runs `sleep infinity` with `no-new-privileges`. It carries `acc.kind=trial` and the trial and run IDs as labels.
 4. One SDK query runs the agent once through `docker exec`.
    1. The agent being tried runs as the main thread through the SDK's `agents` and `agent` options.
    2. The permission mode is `dontAsk`, so a tool that no rule allows is denied.
    3. The rules are the "trial-safe" bundle plus the baseline deny list and `Bash(git push:*)`.
-   4. A `PreToolUse` hook checks every command with `guard.ts`. It denies every git push, gh writes, Salesforce changes, network writes, SSH, and MCP tools.
+      The bundle scopes `Glob` and `Grep` to `./**`. A probe on 2026-12-23 showed that Claude Code accepts that form and denies a Glob or Grep on `/etc` in `dontAsk` mode.
+   4. A `PreToolUse` hook checks every tool call with `guard.ts`. The hook is the real control, so ACC does not rely on Claude Code's rule scoping.
+      1. Only the tools on `TRIAL_TOOLS` may run. Every other tool is denied.
+      2. Read, Edit, Write, MultiEdit, NotebookEdit, Glob, and Grep must name a path inside the scratch checkout. ACC resolves `..` and absolute paths. A missing path means the working folder, which is allowed.
+      3. A Glob pattern or a Grep file filter may not climb out with `..` or start outside the checkout.
+      4. ACC maps each path to the scratch folder on its own side and follows symlinks there.
+      5. A shell command may not name an absolute path outside the checkout, a path that climbs out with `..`, the home folder, or a variable such as `$HOME` or `$CLAUDE_CONFIG_DIR`. `git diff --no-index` is denied too.
+      6. The hook also denies every git push, gh command that writes, Salesforce change, network write, SSH connection, and MCP tool.
    5. Only project settings load. No MCP server loads, and the session is not persisted.
 5. ACC records the tokens, the cost, the time, the turns, the output, the changed files, and the denied calls.
 6. ACC deletes the scratch checkout and the container after each run, even after a failure.
@@ -1756,6 +1770,7 @@ Project skills are still not delivered.
    It also checks that sessions get project agents.
    It uses real git repos and real scratch checkouts with a fake advisor, a fake grader, and a fake executor.
 2. `test/trials-parts.test.ts` covers the advisor's and the grader's checks, the results rules, the guard, the container plan, the environment without credentials, and the Docker executor with a fake SDK.
-3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding.
+   Its guard tests try paths inside the scratch folder, outside it, through `..`, absolute, under `/home/vscode/.claude`, and through symlinks. It also checks that scratch checkouts drop escaping symlinks.
+3. `test/trials-migration.test.ts` checks that migration 010 keeps every reference to a finding. It also checks the trial-safe bundle change and that Dave's own edits survive it.
 4. `test/helpers/trials-fixture.ts` holds the fakes and the helper call builder.
 5. `test/live-trials.test.ts` is the live test that the command list describes.

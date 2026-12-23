@@ -260,3 +260,22 @@ CREATE TABLE adopted_agents (
   adopted_at TEXT NOT NULL
 );
 CREATE INDEX adopted_agents_name ON adopted_agents(agent_name, adopted_at);
+
+-- ---------------------------------------------------------------------------
+-- 7. Scope the built-in "trial-safe" bundle's Glob and Grep to the scratch
+-- checkout. Migration 006 allowed them with no path, which lets them search
+-- anywhere. "Glob(./**)" and "Grep(./**)" use the same form as Read, Edit, and
+-- Write. A probe on 2026-12-23 showed that Claude Code accepts this form: in
+-- dontAsk mode, a Glob or Grep in the working folder ran, and one on /etc was
+-- denied. The trial's PreToolUse guard (trials/guard.ts) still checks every
+-- path, so it stays the real control. Only the built-in row changes. Its
+-- description and any other rule that Dave changed stay as they are.
+UPDATE permission_bundles
+SET allow_json = (
+      SELECT json_group_array(CASE value WHEN 'Glob' THEN 'Glob(./**)' WHEN 'Grep' THEN 'Grep(./**)' ELSE value END)
+      FROM json_each(permission_bundles.allow_json)
+    ),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE name = 'trial-safe' AND built_in = 1
+  AND json_valid(allow_json)
+  AND EXISTS (SELECT 1 FROM json_each(permission_bundles.allow_json) WHERE value IN ('Glob', 'Grep'));

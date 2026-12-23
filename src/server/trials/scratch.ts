@@ -8,13 +8,15 @@
 //   1. `git archive <commit>` in ACC's own container reads the tree of the
 //      commit. It writes nothing to the project's repo.
 //   2. tar extracts the tree into the scratch folder.
-//   3. ACC runs `git init`, `git add -A`, and one commit inside the scratch
+//   3. ACC deletes every symlink whose target lies outside the checkout, so
+//      no link in the repo leads a trial run out of its folder.
+//   4. ACC runs `git init`, `git add -A`, and one commit inside the scratch
 //      folder, so the agent can use `git status` and `git diff` there.
 // The scratch repo has no remote and no credentials. Every scratch folder
 // lives under one root that ACC owns, so a sweep can delete what a crash or a
 // restart left behind.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { GitRunner } from '../git/exec.js';
 import type { GitService } from '../git/service.js';
@@ -50,6 +52,7 @@ export class ScratchArea {
     const overrides = await this.git.filterOverrides(repoDir);
     const tar = await this.runner.run(['archive', '--format=tar', sha], { cwd: repoDir, config: overrides, maxBuffer: 1024 * 1024 * 1024, timeoutMs: 10 * 60_000 });
     await extractTar(tar.stdout, dir);
+    removeEscapingLinks(dir, dir);
     const identity = ['user.name=ACC trial', 'user.email=acc-trial@localhost.invalid', 'commit.gpgsign=false', 'init.defaultBranch=trial'];
     await this.runner.run(['init', '-q'], { cwd: dir, config: identity });
     await this.runner.run(['add', '-A'], { cwd: dir, config: identity, timeoutMs: 10 * 60_000 });
@@ -101,6 +104,25 @@ export class ScratchArea {
     }
     return gone;
   }
+}
+
+/** Deletes symlinks under `dir` whose target lies outside `root`. Returns how many it deleted. */
+export function removeEscapingLinks(dir: string, root: string): number {
+  let n = 0;
+  for (const name of readdirSync(dir)) {
+    const p = path.posix.join(dir, name);
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) {
+      const target = path.posix.resolve(path.posix.dirname(p), readlinkSync(p));
+      if (target !== root && !target.startsWith(`${root}/`)) {
+        unlinkSync(p);
+        n++;
+      }
+    } else if (st.isDirectory()) {
+      n += removeEscapingLinks(p, root);
+    }
+  }
+  return n;
 }
 
 function extractTar(data: Buffer, dir: string): Promise<void> {

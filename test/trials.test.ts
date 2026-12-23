@@ -209,6 +209,9 @@ describe('M14 usage, suggestions, and trials', () => {
       expect(t.executor.requests.every((r) => r.scratchDir.startsWith(t.scratchRoot.replace(/\\/g, '/')))).toBe(true);
       expect(new Set(t.executor.requests.map((r) => r.scratchDir)).size).toBe(8);
       expect(t.executor.requests.every((r) => r.bundle.deny.includes('Bash(git push:*)'))).toBe(true);
+      // Migration 010 scoped the trial-safe bundle's Glob and Grep to the checkout.
+      expect(t.executor.requests[0]!.bundle.allow).toEqual(expect.arrayContaining(['Glob(./**)', 'Grep(./**)']));
+      expect(t.executor.requests[0]!.bundle.allow).not.toContain('Glob');
       // Scratch folders and containers are gone.
       expect(existsSync(path.join(t.scratchRoot, `trial-${trial.id}`))).toBe(false);
       expect(t.executor.removedTrials).toContain(trial.id);

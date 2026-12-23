@@ -49,4 +49,47 @@ describe('migration 010', () => {
     expect(db.prepare('SELECT finding_id FROM applied_changes').all()).toEqual([{ finding_id: null }]);
     db.close();
   });
+
+  const oldDb = () => {
+    const old = mkdtempSync(path.join(os.tmpdir(), 'acc-m010-'));
+    dirs.push(old);
+    for (const f of readdirSync(MIGRATIONS_DIR)) if (Number(f.slice(0, 3)) < 10) copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(old, f));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    migrate(db, old);
+    return db;
+  };
+  const bundle = (db: Database.Database, name: string) =>
+    db.prepare('SELECT description, allow_json, deny_json FROM permission_bundles WHERE name = ?').get(name) as { description: string; allow_json: string; deny_json: string };
+
+  it('scopes the trial-safe bundle\'s Glob and Grep and keeps Dave\'s other edits', () => {
+    const db = oldDb();
+    const before = bundle(db, 'trial-safe');
+    expect(JSON.parse(before.allow_json)).toContain('Glob');
+    // Dave changed the description and added a rule.
+    const allow = [...(JSON.parse(before.allow_json) as string[]), 'Bash(npm test:*)'];
+    db.prepare("UPDATE permission_bundles SET description = 'My own words.', allow_json = ? WHERE name = 'trial-safe'").run(JSON.stringify(allow));
+    const readOnly = bundle(db, 'read-only');
+
+    migrate(db);
+
+    const after = bundle(db, 'trial-safe');
+    const rules = JSON.parse(after.allow_json) as string[];
+    expect(rules).not.toContain('Glob');
+    expect(rules).not.toContain('Grep');
+    expect(rules).toEqual(allow.map((r) => (r === 'Glob' ? 'Glob(./**)' : r === 'Grep' ? 'Grep(./**)' : r)));
+    expect(after.description).toBe('My own words.');
+    expect(after.deny_json).toBe(before.deny_json);
+    // Other bundles stay as they are.
+    expect(bundle(db, 'read-only')).toEqual(readOnly);
+    db.close();
+  });
+
+  it('leaves a trial-safe bundle alone when Dave already removed Glob and Grep', () => {
+    const db = oldDb();
+    db.prepare(`UPDATE permission_bundles SET allow_json = '["Read(./**)"]', updated_at = 'then' WHERE name = 'trial-safe'`).run();
+    migrate(db);
+    expect(db.prepare("SELECT allow_json, updated_at FROM permission_bundles WHERE name = 'trial-safe'").get()).toEqual({ allow_json: '["Read(./**)"]', updated_at: 'then' });
+    db.close();
+  });
 });

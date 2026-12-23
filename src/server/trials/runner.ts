@@ -16,9 +16,10 @@
 //    bundle (item 24) plus the baseline deny list (section 6.7). A
 //    PreToolUse hook also checks every command with guard.ts, which denies
 //    every git push. No MCP server is loaded (item 24.5).
-// 5. The session is not persisted, so the run leaves no conversation record
-//    in the shared claude-code-config volume.
+// 5. Claude Code's state lives on a tmpfs that disappears with the
+//    container. The session is not persisted either.
 // 6. ACC removes the container when the run ends, even after a failure.
+import { existsSync } from 'node:fs';
 import type { HookCallback, Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Docker } from '../runtime/docker.js';
 import { LABELS, TARGETS } from '../runtime/constants.js';
@@ -31,7 +32,7 @@ import type { RuntimeHandle } from '../sessions/runtime-port.js';
 import { createDockerSpawner } from '../sessions/spawn.js';
 import { estimateCost } from '../review/pricing.js';
 import { assertTrialIsolation, planTrialContainer, TRIAL_LABELS, TRIAL_WORKDIR, type TrialContainerPlan } from './container.js';
-import { trialToolCheck } from './guard.js';
+import { trialToolCheck, type ScratchScope } from './guard.js';
 
 /** Built-in Claude Code agents that "today's way" can run as the main thread. */
 export const BUILT_IN_AGENTS = new Set(['Explore', 'Plan']);
@@ -96,7 +97,7 @@ export interface ProjectImage {
 
 export interface ContainerExecutorDeps {
   instance: 'daily' | 'dev';
-  volumes: { claudeConfig: string; gcloud: string };
+  volumes: { gcloud: string };
   /** M2's Docker wrapper, for run, rm, and ps. */
   docker: Docker;
   /** The session manager's Docker client, for exec and cp. */
@@ -190,12 +191,12 @@ export function trialOptions(
   return options;
 }
 
-/** A PreToolUse hook that applies guard.ts and records each denial. */
-export function trialHook(onDeny: (tool: string, input: unknown, reason: string) => void): HookCallback {
+/** A PreToolUse hook that applies guard.ts and records each denial. `scope` names the scratch checkout. */
+export function trialHook(onDeny: (tool: string, input: unknown, reason: string) => void, scope: ScratchScope = {}): HookCallback {
   return async (input) => {
     const toolName = String((input as { tool_name?: unknown }).tool_name ?? '');
     const toolInput = (input as { tool_input?: unknown }).tool_input;
-    const decision = trialToolCheck(toolName, toolInput);
+    const decision = trialToolCheck(toolName, toolInput, scope);
     if (decision.allowed) return { continue: true };
     onDeny(toolName, toolInput, decision.reason);
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: decision.reason } };
@@ -289,7 +290,7 @@ export class ContainerTrialExecutor implements TrialRunExecutor {
         docker: this.d.exec,
         onStderr: (text) => this.log('trial claude stderr', { runId: req.runId, text: text.slice(0, 1000) }),
       });
-      const options = trialOptions(req, env, { preToolUse: trialHook(deny), deny });
+      const options = trialOptions(req, env, { preToolUse: trialHook(deny, { root: TRIAL_WORKDIR, localDir: existsSync(req.scratchDir) ? req.scratchDir : null }), deny });
       options.spawnClaudeCodeProcess = spawner.spawn;
       options.stderr = (text) => this.log('trial claude stderr', { runId: req.runId, text: text.slice(0, 1000) });
       const outcome = await this.consume(req, options, deny);

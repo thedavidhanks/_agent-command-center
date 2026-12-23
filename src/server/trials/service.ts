@@ -73,9 +73,9 @@ export interface TrialInput {
   cases?: CaseInput[] | null;
 }
 
-/** Used when the trial-safe bundle is missing from the database. It matches migration 006. */
+/** Used when the trial-safe bundle is missing from the database. It matches migrations 006 and 010. */
 const FALLBACK_BUNDLE = {
-  allow: ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git add:*)', 'Bash(git commit:*)'],
+  allow: ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Glob(./**)', 'Grep(./**)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git add:*)', 'Bash(git commit:*)'],
   deny: ['Bash(git push)', 'Bash(git push:*)', 'Bash(gh api:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', 'Bash(scp:*)', 'Bash(rsync:*)'],
 };
 

@@ -112,7 +112,7 @@ export function createTrials(deps: TrialsDeps, opts: TrialsOptions = {}): Trials
     (deps.dockerEnabled && (!underTest || process.env.ACC_LIVE === '1')
       ? new ContainerTrialExecutor({
           instance: deps.config.instance,
-          volumes: { claudeConfig: deps.runtime.volumes.claudeConfig, gcloud: deps.runtime.volumes.gcloud },
+          volumes: { gcloud: deps.runtime.volumes.gcloud },
           docker: deps.runtime.docker,
           exec: deps.sessionDocker,
           binaries: opts.binaries ?? new BinaryDelivery({ docker: deps.sessionDocker, extraDir: deps.config.claudeBinDir ?? null, log: deps.log }),

@@ -3,7 +3,7 @@
 // the trial's command guard, the trial container's plan, and the Docker
 // executor with a fake SDK and a fake Docker CLI. Nothing here reaches
 // Vertex or Docker.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,7 +16,7 @@ import { parseAdvisorSuggestions, type AdvisorInput } from '../src/server/trials
 import { assertTrialIsolation, FORBIDDEN_ENV, FORBIDDEN_TARGETS, planTrialContainer } from '../src/server/trials/container.js';
 import { estimateTrial } from '../src/server/trials/estimate.js';
 import { parseGrade } from '../src/server/trials/grader.js';
-import { trialCommandCheck, trialToolCheck } from '../src/server/trials/guard.js';
+import { commandPathCheck, insideScratch, trialCommandCheck, trialToolCheck } from '../src/server/trials/guard.js';
 import { recommend, resultsTable, trialPassed } from '../src/server/trials/results.js';
 import { ContainerTrialExecutor, trialEnv, type TrialRunRequest } from '../src/server/trials/runner.js';
 import { accAgentFile } from '../src/server/creation/selection.js';
@@ -168,6 +168,94 @@ describe('the trial guard', () => {
   });
 });
 
+describe('the trial guard keeps file tools inside the scratch checkout', () => {
+  const ok = (tool: string, input: Record<string, unknown>) => trialToolCheck(tool, input).allowed;
+
+  it('allows paths inside the scratch folder and a missing path', () => {
+    expect(ok('Read', { file_path: '/workspaces/trial/src/routes.ts' })).toBe(true);
+    expect(ok('Read', { file_path: 'src/routes.ts' })).toBe(true);
+    expect(ok('Edit', { file_path: './src/a/../routes.ts', old_string: 'a', new_string: 'b' })).toBe(true);
+    expect(ok('Write', { file_path: '/workspaces/trial/new.md', content: 'x' })).toBe(true);
+    expect(ok('NotebookEdit', { notebook_path: 'nb.ipynb', new_source: '' })).toBe(true);
+    expect(ok('Glob', { pattern: '**/*.ts' })).toBe(true);
+    expect(ok('Glob', { pattern: '*.ts', path: '/workspaces/trial/src' })).toBe(true);
+    expect(ok('Grep', { pattern: 'routes' })).toBe(true);
+    expect(ok('Grep', { pattern: 'routes', path: 'src', glob: '*.ts' })).toBe(true);
+    expect(ok('Glob', { pattern: '/workspaces/trial/src/**' })).toBe(true);
+  });
+
+  it.each([
+    ['Read', { file_path: '/etc/passwd' }],
+    ['Read', { file_path: '/home/vscode/.claude/acc-hook/permission-hook.json' }],
+    ['Read', { file_path: '../../../home/vscode/.claude/settings.json' }],
+    ['Read', { file_path: '/workspaces/trial/../trial-other/x' }],
+    ['Read', { file_path: '/workspaces/trial2/x' }],
+    ['Read', { file_path: '~/.claude/settings.json' }],
+    ['Edit', { file_path: '/home/vscode/.claude/settings.json', old_string: 'a', new_string: 'b' }],
+    ['Write', { file_path: '/tmp/x', content: 'x' }],
+    ['MultiEdit', { file_path: '../x', edits: [] }],
+    ['NotebookEdit', { notebook_path: '/home/vscode/nb.ipynb' }],
+    ['Glob', { pattern: '*', path: '/home/vscode/.claude' }],
+    ['Glob', { pattern: '/home/vscode/.claude/**/*.json' }],
+    ['Glob', { pattern: '../**/*.jsonl' }],
+    ['Grep', { pattern: 'secret', path: '/home/vscode/.claude/projects' }],
+    ['Grep', { pattern: 'secret', path: '..' }],
+    ['Grep', { pattern: 'secret', glob: '../**' }],
+    ['Read', { file_path: 42 }],
+  ])('denies %s with %j', (tool, input) => {
+    expect(trialToolCheck(tool, input).allowed).toBe(false);
+  });
+
+  it('denies tools that are not on the trial allow list', () => {
+    expect(ok('WebFetch', { url: 'https://example.invalid' })).toBe(false);
+    expect(ok('AskUserQuestion', {})).toBe(false);
+    expect(ok('SomeNewTool', {})).toBe(false);
+    expect(ok('TodoWrite', { todos: [] })).toBe(true);
+    expect(ok('ToolSearch', { query: 'select:Glob' })).toBe(true);
+  });
+
+  it('denies shell commands that name a path outside the scratch folder', () => {
+    for (const cmd of [
+      'cat /home/vscode/.claude/acc-hook/permission-hook.json',
+      'git diff --no-index a b',
+      'git -C /home/vscode/.claude log',
+      'git --git-dir=/home/vscode/.claude/.git log',
+      'git show HEAD:../../x',
+      'ls ~/.claude',
+      'cat $HOME/.claude/settings.json',
+      'cat ${CLAUDE_CONFIG_DIR}/settings.json',
+      'git log -- ../../etc',
+    ]) {
+      expect(commandPathCheck(cmd).allowed, cmd).toBe(false);
+      expect(trialToolCheck('Bash', { command: cmd }).allowed, cmd).toBe(false);
+    }
+    for (const cmd of ['git status', 'git diff HEAD -- src/routes.ts', 'git log --format=%H -n 3', 'cd /workspaces/trial && git status', 'git commit -m "Fix routes" > /dev/null']) {
+      expect(trialToolCheck('Bash', { command: cmd }).allowed, cmd).toBe(true);
+    }
+  });
+
+  it('follows symlinks in the local scratch folder', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'acc-test-'));
+    try {
+      const scratch = path.join(dir, 'run-1');
+      const outside = path.join(dir, 'outside');
+      mkdirSync(path.join(scratch, 'src'), { recursive: true });
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, 'secret.json'), '{}');
+      symlinkSync(outside, path.join(scratch, 'escape'));
+      symlinkSync(path.join(scratch, 'src'), path.join(scratch, 'inner'));
+      const scope = { root: '/workspaces/trial', localDir: scratch };
+      expect(insideScratch('escape/secret.json', scope)).toBe(false);
+      expect(insideScratch('/workspaces/trial/escape', scope)).toBe(false);
+      expect(insideScratch('inner/new-file.ts', scope)).toBe(true);
+      expect(insideScratch('src/not-yet/created.ts', scope)).toBe(true);
+      expect(trialToolCheck('Grep', { pattern: 'x', path: 'escape' }, scope).allowed).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the trial container plan (spec section 6.20, item 23a)', () => {
   const plan = planTrialContainer({
     instance: 'dev',
@@ -177,15 +265,17 @@ describe('the trial container plan (spec section 6.20, item 23a)', () => {
     image: 'acc-dev-alpha:latest',
     user: 'vscode',
     hostScratchDir: 'C:\\Users\\someone\\workspace\\_agent-command-center\\.claude\\worktrees\\acc-trials\\dev\\trial-4\\run-9',
-    volumes: { claudeConfig: 'claude-code-config', gcloud: 'gcloud-config' },
+    volumes: { gcloud: 'gcloud-config' },
   });
 
-  it('mounts only the scratch checkout, claude-code-config, and gcloud-config read-only', () => {
+  it('mounts only the scratch checkout, a tmpfs for Claude state, and gcloud-config read-only', () => {
     expect(plan.mounts.map((m) => [m.type, (m.source ?? '').split('\\').pop(), m.target, m.readonly])).toEqual([
       ['bind', 'run-9', '/workspaces/trial', false],
-      ['volume', 'claude-code-config', '/home/vscode/.claude', false],
+      ['tmpfs', '', '/home/vscode/.claude', false],
       ['volume', 'gcloud-config', '/home/vscode/.config/gcloud', true],
     ]);
+    expect(plan.runArgs.join(' ')).not.toContain('claude-code-config');
+    expect(plan.runArgs).toContain('type=tmpfs,target=/home/vscode/.claude,tmpfs-size=536870912,tmpfs-mode=1777');
     const mountArgs = plan.runArgs.filter((_, i) => plan.runArgs[i - 1] === '--mount');
     expect(mountArgs).toHaveLength(3);
     for (const bad of ['gh-config', 'sf-config', 'bitbucket-config', '.ssh', '.git-credentials', 'docker.sock']) {
@@ -219,6 +309,10 @@ describe('the trial container plan (spec section 6.20, item 23a)', () => {
     expect(() => assertTrialIsolation({ ...plan, mounts: [...plan.mounts, { type: 'volume', source: 'gh-config', target: '/home/vscode/.config/gh', readonly: true, purpose: 'x' }] }, {})).toThrow();
     expect(() => assertTrialIsolation(plan, { GH_TOKEN: 'x' })).toThrow(/GH_TOKEN/);
     expect(() => assertTrialIsolation({ ...plan, mounts: [plan.mounts[0]!, plan.mounts[1]!, { ...plan.mounts[2]!, target: '/home/vscode/.ssh' }] }, {})).toThrow(/\.ssh/);
+    // The shared claude-code-config volume in place of the tmpfs is refused.
+    const shared = { type: 'volume' as const, source: 'claude-code-config', target: '/home/vscode/.claude', readonly: false, purpose: 'x' };
+    expect(() => assertTrialIsolation({ ...plan, mounts: [plan.mounts[0]!, shared, plan.mounts[2]!] }, {})).toThrow(/tmpfs/);
+    expect(() => assertTrialIsolation({ ...plan, mounts: [plan.mounts[0]!, plan.mounts[1]!, { ...plan.mounts[2]!, readonly: false } as never] }, {})).toThrow(/read-only/);
   });
 });
 
@@ -292,7 +386,7 @@ describe('the Docker trial executor', () => {
   const executor = (docker: RecordingDocker, sdk: ReturnType<typeof fakeSdk>) =>
     new ContainerTrialExecutor({
       instance: 'dev',
-      volumes: { claudeConfig: 'acc-test-claude', gcloud: 'acc-test-gcloud' },
+      volumes: { gcloud: 'acc-test-gcloud' },
       docker: new Docker(docker),
       exec: { exec: async () => ({ code: 0, stdout: '', stderr: '' }) as never, cp: async () => {} },
       binaries: { ensure: async () => '/tmp/acc/claude-test' },
@@ -371,5 +465,33 @@ describe('the Docker trial executor', () => {
     expect(ps).toContain('label=acc.kind=trial');
     expect(ps).toContain('label=acc.instance=dev');
     expect(ps).toContain('label=acc.test=true');
+  });
+});
+
+describe('scratch checkouts', () => {
+  it('drop symlinks that lead outside the checkout and keep the ones inside', async () => {
+    const { makeGitFixture } = await import('./helpers/git-fixture.js');
+    const { GitService } = await import('../src/server/git/service.js');
+    const { ScratchArea } = await import('../src/server/trials/scratch.js');
+    const { existsSync, lstatSync } = await import('node:fs');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'acc-test-'));
+    try {
+      const g = makeGitFixture(dir);
+      const repo = path.join(dir, 'repo');
+      g.initRepo(repo, { 'src/a.ts': 'export {};\n' });
+      symlinkSync('/etc', path.join(repo, 'etc-link'));
+      symlinkSync('../../outside', path.join(repo, 'src', 'up-link'));
+      symlinkSync('src/a.ts', path.join(repo, 'inner-link'));
+      const sha = g.commit(repo, 'Add links', {});
+      const scratch = new ScratchArea(path.join(dir, 'scratch'), new GitService(g.runner), g.runner);
+      const target = scratch.dirFor(1, 1);
+      await scratch.create(repo, sha, target);
+      expect(existsSync(path.join(target, 'src', 'a.ts'))).toBe(true);
+      expect(lstatSync(path.join(target, 'inner-link')).isSymbolicLink()).toBe(true);
+      expect(() => lstatSync(path.join(target, 'etc-link'))).toThrow();
+      expect(() => lstatSync(path.join(target, 'src', 'up-link'))).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

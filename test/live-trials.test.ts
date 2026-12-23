@@ -7,8 +7,8 @@
 //   2. The trial tries Haiku and Sonnet, so it makes four runs.
 //   3. Each run gets a scratch checkout and a disposable container from
 //      mcr.microsoft.com/devcontainers/base:bookworm. The container mounts the
-//      scratch checkout, a throwaway Claude state volume that this test
-//      creates, and gcloud-config read-only. It mounts no GitHub, SSH,
+//      scratch checkout, a tmpfs for Claude Code's state, and gcloud-config
+//      read-only, exactly as in production. It mounts no GitHub, SSH,
 //      Salesforce, or Bitbucket credential.
 //   4. The grader runs on Vertex.
 // Every Docker resource carries acc.test=true and acc.test.owner=m14-trials.
@@ -38,7 +38,6 @@ import { messages } from './helpers/review-fixture.js';
 const LIVE = process.env.ACC_DOCKER_TESTS === '1' && process.env.ACC_LIVE === '1';
 const IMAGE = 'mcr.microsoft.com/devcontainers/base:bookworm';
 const OWNER = 'm14-trials';
-const LABELS = ['--label', 'acc.test=true', '--label', `acc.test.owner=${OWNER}`];
 const HAIKU = process.env.ACC_LIVE_HAIKU || 'claude-haiku-4-5';
 const SONNET = process.env.ACC_LIVE_SONNET || 'claude-sonnet-5-6';
 
@@ -47,7 +46,6 @@ const progress = (text: string) => process.stderr.write(`[live-trials] ${text}\n
 
 describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
   const stamp = Date.now();
-  const volume = `acc-test-m14-claude-${stamp}`;
   // Docker must reach the scratch folder through its host path, so it lives in ACC's git-ignored worktrees folder.
   const scratchRoot = `/workspace/_agent-command-center/.claude/worktrees/acc-trials/live-${OWNER}-${stamp}`;
   let f: Fixture;
@@ -63,9 +61,6 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
 
   beforeAll(async () => {
     expect(process.env.HOST_WORKSPACE_DIR, 'HOST_WORKSPACE_DIR must be set').toBeTruthy();
-    docker('volume', 'create', ...LABELS, volume);
-    // A new volume belongs to root. The vscode user must own it.
-    docker('run', '--rm', ...LABELS, '-u', 'root', '-v', `${volume}:/v`, '--entrypoint', 'chown', IMAGE, '1000:1000', '/v');
     const arch = docker('version', '--format', '{{.Server.Arch}}') === 'arm64' ? 'arm64' : 'x64';
 
     f = makeFixture();
@@ -93,7 +88,7 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
     const translator = new PathTranslator('/workspace', process.env.HOST_WORKSPACE_DIR!);
     real = new ContainerTrialExecutor({
       instance: 'dev',
-      volumes: { claudeConfig: volume, gcloud: 'gcloud-config' },
+      volumes: { gcloud: 'gcloud-config' },
       docker: new Docker(new ExecFileRunner()),
       exec: cli,
       binaries: new BinaryDelivery({ docker: cli, extraDir: null }),
@@ -113,11 +108,6 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
     } finally {
       const left = removeOwned();
       if (left) progress(`removed ${left} leftover containers`);
-      try {
-        docker('volume', 'rm', volume);
-      } catch {
-        // Already gone.
-      }
       rmSync(scratchRoot, { recursive: true, force: true });
       // The parent folder goes too when this test created it and nothing else is in it.
       const parent = path.posix.dirname(scratchRoot);
