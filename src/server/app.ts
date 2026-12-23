@@ -25,6 +25,10 @@ import { runtimeRoutes, type RuntimeManager } from './runtime/index.js';
 import { taskRoutes } from './routes/tasks.js';
 import type { TaskService } from './tasks/service.js';
 import type { Settings } from './settings.js';
+import type { PromptBroker } from './prompts/broker.js';
+import { promptRoutes } from './prompts/routes.js';
+import type { SessionManager } from './sessions/manager.js';
+import { sessionRoutes } from './sessions/routes.js';
 
 export interface AppDeps {
   config: Config;
@@ -33,6 +37,8 @@ export interface AppDeps {
   store: ProjectsStore;
   settings: Settings;
   indexer: Indexer;
+  broker: PromptBroker;
+  sessions: SessionManager;
   runtime: RuntimeManager;
   tasks: TaskService;
   alerts: AlertService;
@@ -54,6 +60,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(projectRoutes, { store: deps.store, bus: deps.bus });
   await app.register(indexRoutes, { indexer: deps.indexer });
+  await app.register(sessionRoutes, { sessions: deps.sessions });
+  await app.register(promptRoutes, { broker: deps.broker });
   await app.register(runtimeRoutes, { runtime: deps.runtime });
   await app.register(taskRoutes, { tasks: deps.tasks });
   await app.register(alertRoutes, { alerts: deps.alerts });
