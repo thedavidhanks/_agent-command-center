@@ -1,0 +1,98 @@
+/*
+ * The docked sign-in terminal (milestone M21). DESIGN.md, "Terminal dock",
+ * explains it. The dock sits at the end of the page and sticks to the bottom
+ * of the window, so it never covers the end of a page. TerminalPanel.tsx
+ * writes its height to --term-dock-live, and the html rule below keeps a
+ * focused control clear of it (WCAG 2.2 criterion 2.4.11).
+ */
+html {
+  scroll-padding-bottom: calc(var(--term-dock-live, 0px) + var(--s-3));
+}
+
+.term-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: var(--s-5);
+  border-top: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: var(--shadow-raised);
+}
+.term-inner {
+  display: grid;
+  gap: var(--s-2);
+  max-width: 96rem;
+  margin: 0 auto;
+  padding: var(--s-3) var(--s-4) var(--s-3);
+}
+.term-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.term-head h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 650;
+  line-height: var(--lh-tight);
+}
+.term-head .term-close {
+  margin-left: auto;
+}
+.term-facts dd .tag {
+  margin-left: var(--s-1);
+}
+.term-account {
+  margin: 0;
+  max-width: 75ch;
+  font-size: var(--fs-sm);
+}
+.term-screen {
+  height: clamp(9rem, 34vh, 22rem);
+  padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: #fbfcfe;
+  overflow: hidden;
+}
+.term-screen:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.term-screen .xterm {
+  height: 100%;
+}
+/* xterm.css paints the viewport black. The rows below the last full line would show it, so the panel's own ground shows instead. */
+.term-screen .xterm .xterm-viewport {
+  background-color: transparent;
+}
+.term-foot {
+  display: grid;
+  gap: var(--s-1);
+}
+.term-foot p {
+  margin: 0;
+}
+.term-link a {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+@media (prefers-color-scheme: dark) {
+  .term-screen {
+    background: #1a1e26;
+  }
+}
+
+@media (max-width: 860px) {
+  .term-inner {
+    padding: var(--s-2) var(--s-3);
+  }
+  .term-screen {
+    height: clamp(8rem, 30vh, 16rem);
+  }
+  .term-facts {
+    gap: 0 var(--s-4);
+  }
+}

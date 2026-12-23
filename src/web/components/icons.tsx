@@ -67,3 +67,10 @@ export const KeyboardIcon = () => (
     <path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6" />
   </Svg>
 );
+
+export const TerminalIcon = () => (
+  <Svg>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+    <path d="M4.5 6 6.5 8 4.5 10M8 10.5h3.5" />
+  </Svg>
+);

@@ -70,6 +70,9 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
     The grader calls Opus on Vertex once per run. A run cost between $0.05 and $0.10 on 2026-12-23.
 11. `npm run test:e2e` builds the app and runs the Playwright browser tests.
    The section "Front end (milestone M7)" explains them.
+12. `ACC_DOCKER_TESTS=1 npx vitest run test/terminal-docker.test.ts` runs the browser terminal against real Docker.
+    It starts one throwaway container with the labels `acc.test=true` and `acc.test.owner=m21-terminal`, and it mounts nothing.
+    The section "Browser terminal for sign-in (milestone M21)" lists what it proves.
 
 The first start can take several seconds.
 The workspace sits on a bind mount from the host, so loading `node_modules` is slow.
@@ -334,7 +337,7 @@ They were designed with the impeccable skill.
 
 ### Layout of src/web
 
-1. `main.tsx` mounts the app and imports the stylesheets in `styles/`. Milestone M17 added `runtime.css` for its parts.
+1. `main.tsx` mounts the app and imports the stylesheets in `styles/`. Milestone M17 added `runtime.css` for its parts, and milestone M21 added `terminal.css` for the terminal panel.
    1. `tokens.css` holds every colour, size, and space token for light and dark mode.
    2. `base.css` styles plain elements and the header rail.
    3. `components.css` styles shared parts, such as buttons, tags, panels, strips, and prompts.
@@ -895,7 +898,8 @@ The alert service publishes these events.
 5. `ctx.auth.reminders.tick()` applies the reminder rules of spec section 6.8, items 7 to 10.
    While the sign-in time is unknown, it raises no reminder.
    The scheduler ticks every 30 seconds and saves its state in the settings table, so it catches up after a restart.
-6. The browser terminal should call `ctx.auth.reminders.recordSignIn(at, 'terminal')` when a sign-in completes.
+6. The browser terminal calls `ctx.auth.reminders.recordSignIn(now, 'terminal')` when a Google sign-in exits with code 0.
+   The section "Browser terminal for sign-in (milestone M21)" describes it.
 7. The settings live in the settings table under keys that start with `signin.`.
 
 ## Daily instance
@@ -2252,3 +2256,141 @@ No project's container mounts `~/workspace` or another project's volume.
 6. `test/e2e/server.mjs` adds the fixture projects itself and leaves `garden-planner` unadded for the Folder tab.
    It gives the project volumes the fake Docker CLI over a bare repo under `ACC_E2E_ROOT` and gives Bitbucket a recording fake.
    `GET /__e2e/project-volumes` reports the fake volumes and the calls, with stdin reduced to flags.
+
+## Browser terminal for sign-in (milestone M21)
+
+Milestone M21 built the browser terminal of spec section 6.8, items 3, 5, and 9, section 6.10, item 1a, and section 11, item 6.
+Dave approved the feature and the xterm.js dependency on 2026-12-23.
+The server code lives in `src/server/terminal/`.
+The shared types live in `src/shared/terminal.ts`.
+The panel lives in `src/web/components/TerminalPanel.tsx`, and `src/web/terminal-store.tsx` owns it for the whole page.
+Its pure logic lives in `src/web/lib/terminal-logic.ts`.
+
+### How the terminal reaches a container
+
+1. The terminal needs a real TTY inside a container, and three tools could not give one.
+   1. node-pty is a native module, and `.npmrc` sets `ignore-scripts=true`.
+   2. `docker exec -t` needs a TTY on the client side, and the server has none.
+   3. `docker exec -i` without `-t` gives no TTY, so gcloud, gh, and sf would not prompt.
+2. `terminal/engine.ts` therefore calls the Docker Engine API with Node's own `http` module. It needs no Docker SDK.
+   1. `POST /containers/{id}/exec` creates an exec with `Tty`, `AttachStdin`, `AttachStdout`, and `AttachStderr` set.
+   2. `POST /exec/{id}/start` sends `Connection: Upgrade` and `Upgrade: tcp`. Docker answers 101, and the socket then carries raw terminal bytes in both directions.
+   3. `POST /exec/{id}/resize?h=&w=` sets the window size.
+   4. `GET /exec/{id}/json` reads the exit code after the stream ends.
+3. The socket path comes from `DOCKER_HOST` when it starts with `unix://`. Otherwise it is `/var/run/docker.sock`, which is the socat copy in ACC's container.
+   A TCP `DOCKER_HOST` is refused.
+4. The stream never half-closes. The socat half-second cut in the section "Docker exec through the socat proxy" therefore does not apply.
+5. Throwaway containers start and stop through the Docker CLI wrapper in `runtime/docker.ts`, so the fake CLI covers them in tests.
+
+### What the browser may ask for
+
+The browser never names a container, a user, or a command.
+It opens `GET /api/terminal/ws?purpose=<purpose>&id=<id>&cols=<n>&rows=<n>`, and `terminal/targets.ts` maps the pair to a plan.
+
+1. `purpose=signin-alert&id=<alert id>` reads an open sign-in alert or reminder.
+   1. A Google alert uses the alert's runtime when it runs. A reminder has no runtime, so it follows rule 2.
+   2. A GitHub alert runs `gh auth login --hostname github.com --git-protocol https --insecure-storage` in the alert's runtime.
+   3. A Salesforce alert runs `sf org login device --alias <alias>` in the alert's runtime.
+      `sf org login web` waits for a callback on port 1717, which a docker exec does not forward (spec section 11, item 10).
+      The alias comes from the auth monitor's outcome for the alert's key, and it must match `^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$`.
+   4. A Bitbucket alert opens a login shell in the alert's runtime, so Dave can fix a repo dev container's credentials.
+   5. Any other alert kind is refused.
+2. `purpose=google` without an id serves the Settings page.
+   1. It uses a running runtime that mounts the shared gcloud volume. The first by name wins.
+   2. Without such a runtime, it starts a throwaway container that mounts only that volume.
+   3. It runs `gcloud auth login --update-adc --no-launch-browser`.
+      The container has no browser and no forwarded callback port, so gcloud prints a link and asks for the code that Google shows.
+3. `purpose=github-volume&id=personal|work` signs in one split GitHub volume (spec section 6.10, item 1a).
+   1. The account picks the volume, so the other account's volume is never part of the plan.
+   2. A throwaway container mounts only that volume at `/home/vscode/.config/gh` and runs the gh command above with `GH_CONFIG_DIR` set.
+   3. A volume in the `wrong`, `mixed`, `error`, or `unknown` state is refused, as a fill is refused.
+   4. A missing volume is allowed. Docker creates it, and the panel says so.
+4. A runtime must be one that ACC knows and that runs now. `terminalRuntimesFrom()` joins the auth monitor's running runtimes with the runtime store's container IDs and users.
+5. A runtime whose remote user is not `vscode` is refused. Every exec runs as `vscode`.
+6. An unknown purpose or a malformed id closes the socket with code 1008 and a sentence that says why.
+
+### Session rules
+
+`TerminalService` in `terminal/service.ts` joins one WebSocket to one exec.
+
+1. Each session gets a random 24-character ID.
+2. At most three terminals are open at once. Another one gets a sentence and close code 1013.
+3. Only one terminal per sign-in target is open at a time, such as one per gcloud volume.
+4. A terminal closes after 10 minutes without input or output.
+5. In a runtime, a wrapper writes the process ID to `/tmp/acc/term/<session>.pid` and then runs the command with `exec`, so the PID stays the same.
+6. When the socket closes while the process runs, ACC hangs up the process group, waits one second, kills it, and removes the PID file.
+   dash's `kill` takes no `--` and stops at the first bad number, so the script names each target in its own `kill`.
+   A process that already ended is never killed, because its PID may belong to another process now.
+7. A throwaway container carries the labels `acc.kind=terminal-signin`, `acc.instance=<instance>`, and `acc.terminal-session=<session>`.
+   It runs with `--cap-drop ALL`, `no-new-privileges`, and `--user vscode`, and ACC removes it with `docker rm -f` when the terminal closes.
+8. `main.ts` calls `ctx.terminals.sweep()` at start. It removes this instance's leftover sign-in containers and touches no other container.
+9. Exit code 0 runs the plan's follow-up.
+   1. A Google sign-in calls `recordSignIn(now, 'terminal')`, which is the same record as "I just signed in". This feeds the reminder clock (spec section 6.8, item 5). The runtime's auth checks then run in the background.
+   2. A GitHub, Salesforce, or Bitbucket sign-in runs the runtime's auth checks again, so the alert closes when the check passes.
+   3. A split volume sign-in checks the volume again with `GhVolumeService.refreshVolume()`. The panel shows the check's sentence.
+10. A non-zero exit records nothing.
+
+### Security controls
+
+1. The app-wide local-only hook rejects a foreign Host or Origin on the upgrade, as on every request.
+2. The terminal route adds a stricter rule. The upgrade must carry an Origin, and that Origin must name the same host and port as the request.
+   A page that another local server serves, such as one on `localhost:3000`, therefore can't open a terminal.
+3. `app.ts` now registers `@fastify/websocket` before the local-only hook.
+   The plugin's own `onRequest` hook then marks the upgrade first, so a refused upgrade's raw socket is destroyed instead of left open.
+4. ACC never logs the stream. Log lines carry only the session ID, the purpose, the container, and Docker's own error text.
+5. ACC stores nothing from the stream in SQLite or a file. A test types and prints invented secrets and then searches the database files and the log for them.
+6. The browser keeps the output only in xterm's memory.
+7. A browser message larger than 64 KB of input is dropped with a sentence.
+8. The panel turns the last `https` link that the command printed into a real link with `rel="noopener noreferrer"`. Other schemes never become links.
+
+### The panel
+
+1. A sign-in alert or reminder in the needs-you list shows "Open a terminal to sign in". A Bitbucket alert shows "Open a shell to fix it".
+   The fix command and its Copy button stay below it as "Or run it yourself".
+2. The Google sign-in section on the Settings page shows "Open a terminal to sign in".
+3. Each GitHub login volume row shows "Sign in in a terminal" beside the fill button. The row checks the volume again when the terminal ends.
+4. The panel docks at the bottom of the window and stays open across pages.
+   It names the container, whether the container is a project runtime or a throwaway one, the user, the command, and a sentence about the account that the sign-in changes.
+5. The state tag reads Connecting, Connected, "Ended with exit code N", or Error. A status line under the terminal says the same in full sentences.
+6. One terminal is open at a time. Opening another while one runs shows a notice that asks Dave to close the first one.
+7. Close ends the command and returns focus to the button that opened the terminal.
+8. xterm.js and its stylesheet load only when a terminal opens, from their own chunk.
+9. The panel writes its height to `--term-dock-live`, and `html` uses it for `scroll-padding-bottom`. A focused control therefore scrolls clear of the panel (WCAG 2.2 criterion 2.4.11).
+
+### Leaving the terminal from the keyboard
+
+A terminal captures keys, so these rules keep the keyboard free.
+
+1. Focus moves into the terminal when it opens.
+2. The terminal takes every key, including Tab, because shells use Tab.
+3. Escape leaves the terminal and moves focus to the "Close the terminal" button. Escape never reaches the command.
+4. From that button, Tab and Shift+Tab move through the page as usual.
+5. Enter or Space on that button ends the command and closes the panel.
+6. The panel says rules 2 and 3 in a hint under the terminal, and the terminal screen names that hint as its description.
+
+### Dependencies
+
+1. `@xterm/xterm` 6.0.0 is the terminal. It is the latest stable release, and the only newer builds are betas.
+2. `@xterm/addon-fit` 0.11.0 fits the terminal to its box. It is the stable release that pairs with xterm 6.0.0.
+3. Both are pinned exactly. Neither has an install script or a native part, so `ignore-scripts=true` does not affect them.
+
+### Tests
+
+1. `test/terminal.test.ts` covers the request parsing, the mapping from purpose and id to container and command, and every refusal.
+   It covers the session rules with a fake TTY and a fake Docker CLI from `test/helpers/fake-tty.ts`.
+   It covers the route with a real listening server and a `ws` client, including the Origin and Host guard.
+   It checks that the follow-up records a Google sign-in with the source `terminal`, and that nothing from the stream reaches the log or the database.
+2. `test/web-terminal.test.ts` covers the panel's pure logic.
+3. `ACC_DOCKER_TESTS=1 npx vitest run test/terminal-docker.test.ts` runs against real Docker.
+   1. It starts one container from `mcr.microsoft.com/devcontainers/base:bookworm` with the labels `acc.test=true` and `acc.test.owner=m21-terminal`. It mounts nothing.
+   2. It runs `echo ok` in a TTY as `vscode` and reads the output and the exit code.
+   3. It types into a shell, resizes the TTY, and reads the new size from `stty size`.
+   4. It proves that ending a session stops the process through its PID file.
+   5. It removes only its own container. It never runs a real sign-in.
+   6. Set `ACC_M21_IMAGE` to use another image with `sh` and a `vscode` user.
+4. `test/e2e/m21.spec.ts` runs in the "core" project.
+   It covers the alert button, a finished and a failed sign-in, the error state, Escape and Shift+Tab, the one-terminal rule, the Settings sign-ins, a split volume, and the page at 390px.
+   It runs axe in light and dark mode and saves screenshots to `/tmp/acc-screens`.
+5. `test/e2e/server.mjs` gives the terminal a fake TTY, a fake runtime list, and a fake Docker CLI.
+   The fake TTY prints a scripted sign-in prompt and echoes what the test types. A line "ok" exits with code 0, and any other line exits with code 1.
+   `POST /__e2e/terminal-runtimes` sets the running runtimes and reports how many terminals are open.

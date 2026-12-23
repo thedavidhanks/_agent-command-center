@@ -429,6 +429,13 @@ export class GhVolumeService {
     return this.last;
   }
 
+  /** Checks one account's volume again and keeps the result in the last report. The browser terminal calls it after a sign-in (milestone M21). */
+  async refreshVolume(accountValue: string): Promise<GhVolumeStatus> {
+    const status = await this.checkVolume(accountValue);
+    this.remember(status);
+    return status;
+  }
+
   private remember(status: GhVolumeStatus): void {
     if (!this.last) return;
     this.last = {

@@ -25,6 +25,9 @@ import {
   volumeTag,
 } from '../lib/accounts-logic';
 import { HttpError } from '../phase3-api';
+import { TerminalIcon } from '../components/icons';
+import { canSignInVolume } from '../lib/terminal-logic';
+import { useTerminal } from '../terminal-store';
 
 type Msg = { text: string; error: boolean } | null;
 
@@ -200,6 +203,25 @@ function VolumeRow({ status, onChanged }: { status: GhVolumeStatus; onChanged: (
   const openRef = useRef<HTMLButtonElement>(null);
   const id = useId();
   const tag = volumeTag(status.state);
+  const terminal = useTerminal();
+
+  // Sign in to this one volume in a throwaway container instead of a fill (spec section 6.10, item 1a, milestone M21).
+  const signInHere = (opener: HTMLElement) =>
+    terminal.open(
+      { purpose: 'github-volume', id: status.account },
+      {
+        opener,
+        onEnd: () => {
+          ghVolumesApi.report().then(
+            (r) => {
+              const fresh = r.volumes.find((v) => v.account === status.account);
+              if (fresh) onChanged(fresh);
+            },
+            () => {},
+          );
+        },
+      },
+    );
 
   useEffect(() => {
     if (preview) previewRef.current?.focus();
@@ -343,6 +365,15 @@ function VolumeRow({ status, onChanged }: { status: GhVolumeStatus; onChanged: (
             data-testid={`gh-preview-open-${status.account}`}
           >
             {previewFillLabel(status)}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || !canSignInVolume(status)}
+            onClick={(e) => signInHere(e.currentTarget)}
+            data-testid={`gh-terminal-${status.account}`}
+          >
+            <TerminalIcon /> Sign in in a terminal
           </button>
         </div>
       )}

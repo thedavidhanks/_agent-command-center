@@ -11,7 +11,10 @@ import { waited } from '../lib/format';
 import { SHORTCUTS, isTextEntry, optionKey, queueKey, step } from '../lib/keyboard';
 import { Link } from '../router';
 import type { Prompt } from '../../shared/sessions';
-import { CopyIcon, KeyboardIcon } from './icons';
+import { alertTerminalSignin } from '../../shared/terminal';
+import { alertButtonLabel } from '../lib/terminal-logic';
+import { useTerminal } from '../terminal-store';
+import { CopyIcon, KeyboardIcon, TerminalIcon } from './icons';
 import { PromptById, type PromptHandle } from './PromptAnswer';
 
 export const KIND_LABEL: Record<Alert['kind'], string> = {
@@ -80,6 +83,9 @@ interface StripProps {
 function AlertStrip(props: StripProps) {
   const { alert, open } = props;
   const bodyId = `alert-body-${alert.id}`;
+  const terminal = useTerminal();
+  // A sign-in alert or reminder opens the browser terminal (spec section 6.8, items 3 and 9).
+  const signin = alertTerminalSignin(alert);
   const meta: string[] = [];
   if (props.projectName) meta.push(props.projectName);
   if (alert.runtimeId && alert.kind !== 'question' && alert.kind !== 'permission') meta.push(alert.runtimeId);
@@ -116,9 +122,21 @@ function AlertStrip(props: StripProps) {
         <div className="strip-body" id={bodyId}>
           {alert.body && <p className="strip-text">{alert.body}</p>}
           {alert.meta.error && alert.meta.error !== alert.body && <pre className="code-block">{alert.meta.error}</pre>}
+          {signin && (
+            <div className="actions fix-terminal">
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="alert-terminal"
+                onClick={(e) => terminal.open({ purpose: 'signin-alert', id: String(alert.id) }, { opener: e.currentTarget })}
+              >
+                <TerminalIcon /> {alertButtonLabel(signin)}
+              </button>
+            </div>
+          )}
           {alert.fixCommand && (
             <div className="fix">
-              <span className="prompt-label">Fix it with</span>
+              <span className="prompt-label">{signin ? 'Or run it yourself' : 'Fix it with'}</span>
               <code className="code-inline">{alert.fixCommand}</code>
               <CopyButton text={alert.fixCommand} />
               {alert.meta.runtimes && alert.meta.runtimes.length > 0 && (

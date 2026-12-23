@@ -13,6 +13,8 @@ import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 import { BitbucketSection } from './BitbucketSettings';
 import { ModelsSection } from './AccountSettings';
+import { TerminalIcon } from '../components/icons';
+import { useTerminal } from '../terminal-store';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
 const OUTCOME_LABEL: Record<string, string> = { pass: 'Signed in', fail: 'Failed', absent: 'Not installed', error: 'Could not check' };
@@ -24,6 +26,7 @@ function SigninSection() {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const id = useId();
+  const terminal = useTerminal();
 
   const apply = useCallback((s: SigninSnapshot, resetDraft = true) => {
     setSnap(s);
@@ -94,6 +97,15 @@ function SigninSection() {
           <p className="hint">ACC does not know when you last signed in, so it raises no reminder yet. A passing auth check records the time.</p>
         )}
         <div className="actions">
+          {/* The browser terminal records the sign-in time itself (spec section 6.8, item 5, milestone M21). */}
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-testid="signin-terminal"
+            onClick={(e) => terminal.open({ purpose: 'google' }, { opener: e.currentTarget })}
+          >
+            <TerminalIcon /> Open a terminal to sign in
+          </button>
           <button type="button" className="btn" disabled={busy} onClick={() => run(api.signedIn(), 'ACC recorded the sign-in time as now.')}>
             I just signed in
           </button>
