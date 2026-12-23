@@ -454,7 +454,7 @@ describe('Usage labels', () => {
     expect(outcomeLabel('corrected')).toBe('corrected');
     expect(outcomeLabel(null)).toBe('not decided');
     expect(usedShare({ used: 8, rerun: 1, corrected: 1, unknown: 4 })).toBe('8 of 10 used');
-    expect(usedShare({ used: 0, rerun: 0, corrected: 0, unknown: 3 })).toBe('no outcome yet');
+    expect(usedShare({ used: 0, rerun: 0, corrected: 0, unknown: 3 })).toBe('No outcome yet');
   });
 });
 

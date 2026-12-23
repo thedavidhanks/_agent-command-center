@@ -36,7 +36,7 @@ export function TrialSettingsSection() {
     const r = parseTrialSettings(draft);
     setErrors(r.errors);
     if (Object.keys(r.errors).length) {
-      setMsg({ text: 'Fix the fields marked below. ACC saved nothing.', error: true });
+      setMsg({ text: 'Fix the fields marked in red. ACC saved nothing.', error: true });
       return;
     }
     setBusy(true);

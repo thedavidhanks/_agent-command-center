@@ -456,7 +456,7 @@ export function helperTokens(r: Pick<HelperRecord, 'totalTokens' | 'inputTokens'
 /** The share of calls whose result the lead used, such as "8 of 10 used". */
 export function usedShare(o: { used: number; rerun: number; corrected: number; unknown: number }): string {
   const known = o.used + o.rerun + o.corrected;
-  if (!known) return 'no outcome yet';
+  if (!known) return 'No outcome yet';
   return `${o.used} of ${known} used`;
 }
 

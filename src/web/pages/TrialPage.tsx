@@ -298,7 +298,7 @@ export function NewTrialPage() {
   const create = () => {
     setShowErrors(true);
     if (problems.length) {
-      setMsg({ text: 'Fix the fields marked below before you save the draft.', error: true });
+      setMsg({ text: 'Fix the fields marked in red before you save the draft.', error: true });
       return;
     }
     setBusy(true);

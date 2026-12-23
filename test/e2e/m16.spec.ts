@@ -234,7 +234,7 @@ test('Dave writes his own agent, sees the hints, and stops the running trial', a
 
   // The client checks mirror the server's rules.
   await page.getByTestId('save-draft').click();
-  await expect(page.getByTestId('new-trial-message')).toHaveText('Fix the fields marked below before you save the draft.');
+  await expect(page.getByTestId('new-trial-message')).toHaveText('Fix the fields marked in red before you save the draft.');
   const form = page.getByTestId('definition-form');
   await expect(form).toContainText('An agent name uses lowercase letters, digits, and hyphens.');
   await expect(form).toContainText('The description needs at least one character.');
@@ -474,7 +474,7 @@ test('The trial settings save at once and refuse values outside the limits', asy
   await expect(section.getByLabel('Pass rate that Apply needs, in percent')).toHaveValue('60');
   await section.getByLabel('Most cases per trial').fill('9');
   await section.getByTestId('save-trial-settings').click();
-  await expect(section.getByTestId('trial-settings-message')).toHaveText('Fix the fields marked below. ACC saved nothing.');
+  await expect(section.getByTestId('trial-settings-message')).toHaveText('Fix the fields marked in red. ACC saved nothing.');
   await expect(section).toContainText('A trial can have from 1 to 5 cases.');
   await expect(section.getByLabel('Most cases per trial')).toHaveAttribute('aria-invalid', 'true');
 
