@@ -27,7 +27,7 @@ Work proceeds in phases (spec section 8):
 4. Phases 3 to 6 cover creation and catalog, files and branches, catching and
    improving agents, and agent trials. Phases 3 to 6 are built.
 5. Phase 7 covers phone alerts. It started as a GitHub issue. Dave approved
-   that issue as issue #1 before the build began. Phase 7 is built.
+   filing it on 2026-12-23. That issue became issue #1. Phase 7 is built.
 
 ## Commands
 
@@ -83,13 +83,16 @@ Some tests reach real services, so they run only when a variable is set.
 6. `ACC_LIVE_MODEL` picks another model for the live tests.
    `ACC_M18_IMAGE` picks another image for the GitHub volume test.
    `ACC_SCREENS_DIR` picks the screenshot folder for the browser tests.
-   `ACC_PRIVATE_DEFAULTS` names the private defaults file, which supplies
-   Dave's real account, NAS, and Vertex project values outside the repo.
 7. `ACC_LIVE_PUSH=1` turns on the live ntfy test, `test/live-push.test.ts`,
    together with `ACC_PUSH_TEST_TOPIC`, which names the topic it pushes to.
 
 `node deploy/smoke-test.mjs` tests the daily instance's image and compose
 file without touching the real daily instance.
+
+`ACC_PRIVATE_DEFAULTS` is a runtime setting, not a test gate. It names the
+private defaults file, which supplies Dave's real account, NAS, and Vertex
+project values outside the repo. Without it, every setting keeps its
+placeholder default.
 
 ## Planned stack (spec section 9)
 
