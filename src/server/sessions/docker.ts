@@ -18,6 +18,12 @@ export interface ExecOptions {
   /** Variables for the command inside the container. */
   env?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * Text for the command's stdin. Stdin closes after it, so the proxy may cut
+   * the output about 0.5 seconds later. Use it only for quick commands, such
+   * as `cat > file`, and check the result with a second exec.
+   */
+  input?: string | Buffer;
 }
 
 export interface ExecResult {
@@ -60,7 +66,7 @@ export class CliDockerClient implements DockerClient {
   constructor(private readonly bin = 'docker') {}
 
   exec(container: string, command: string[], opts: ExecOptions = {}): Promise<ExecResult> {
-    return this.run(execArgs(container, command, opts), dockerClientEnv(opts.env), true, opts.timeoutMs ?? 60_000);
+    return this.run(execArgs(container, command, opts), dockerClientEnv(opts.env), true, opts.timeoutMs ?? 60_000, opts.input);
   }
 
   async cp(source: string, container: string, dest: string): Promise<void> {
@@ -68,7 +74,7 @@ export class CliDockerClient implements DockerClient {
     if (r.code !== 0) throw new Error(`docker cp failed: ${r.stderr.trim() || `exit ${r.code}`}`);
   }
 
-  private run(args: string[], env: Record<string, string>, holdStdin: boolean, timeoutMs: number): Promise<ExecResult> {
+  private run(args: string[], env: Record<string, string>, holdStdin: boolean, timeoutMs: number, input?: string | Buffer): Promise<ExecResult> {
     return new Promise((resolve, reject) => {
       const child = spawn(this.bin, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
       let stdout = '';
@@ -89,7 +95,8 @@ export class CliDockerClient implements DockerClient {
       });
       // Closing stdin early would let the proxy cut the stream. It closes with the process.
       child.stdin.on('error', () => {});
-      if (!holdStdin) child.stdin.end();
+      if (input !== undefined) child.stdin.end(input);
+      else if (!holdStdin) child.stdin.end();
     });
   }
 }

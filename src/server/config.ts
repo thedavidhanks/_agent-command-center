@@ -18,6 +18,11 @@ export interface Config {
   accRepoDir: string;
   /** The host's ~/.claude/projects, mounted read-only (spec section 6.15). */
   hostClaudeProjectsDir: string;
+  /**
+   * The projects folder of the shared claude-code-config volume, as ACC's own
+   * container sees it. ACC only reads it (spec section 6.15, item 3a).
+   */
+  claudeConfigProjectsDir: string;
   /** Raw value of HOST_WORKSPACE_DIR, or null when unset. */
   hostWorkspaceDir: string | null;
   hostUserProfile: string | null;
@@ -71,6 +76,8 @@ export function loadConfig(
     workspaceDir,
     accRepoDir: path.posix.resolve(env.ACC_REPO_DIR || path.posix.join(workspaceDir, '_agent-command-center')),
     hostClaudeProjectsDir: env.ACC_HOST_CLAUDE_PROJECTS || '/host/claude-projects',
+    claudeConfigProjectsDir:
+      env.ACC_CLAUDE_CONFIG_PROJECTS || path.posix.join(env.CLAUDE_CONFIG_DIR?.trim() || '/home/vscode/.claude', 'projects'),
     hostWorkspaceDir: env.HOST_WORKSPACE_DIR?.trim() || null,
     hostUserProfile: env.HOST_USERPROFILE?.trim() || null,
     vertexProjectId: env.ANTHROPIC_VERTEX_PROJECT_ID?.trim() || null,

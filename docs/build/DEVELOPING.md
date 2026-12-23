@@ -48,7 +48,12 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
 7. `ACC_LIVE=1 npx vitest run test/live-index.test.ts` runs the live indexing test.
    This test calls Claude Haiku on Vertex once for each discovered project.
    It reads the real workspace and writes only to a temp database.
-8. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-sessions.test.ts` runs the live session test.
+8. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-history.test.ts` runs the live history test.
+   It starts a throwaway container with the labels `acc.test=true` and `acc.test.owner=m11-history`.
+   It mounts the `gcloud-config` volume read-only and nothing else of Dave's.
+   It makes three short calls on `claude-haiku-4-5`. Set `ACC_LIVE_MODEL` to try another model.
+   The section "Live history test" lists what it proves.
+9. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-sessions.test.ts` runs the live session test.
    It starts a throwaway container from `mcr.microsoft.com/devcontainers/base:bookworm`.
    The container carries the label `acc.test=true`, and the test removes it at the end.
    The container mounts the `gcloud-config` volume read-only and nothing else of Dave's.
@@ -75,6 +80,7 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ACC_WORKSPACE_DIR` | `/workspace` | The workspace as the app container sees it. |
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
 | `ACC_HOST_CLAUDE_PROJECTS` | `/host/claude-projects` | The host's `~/.claude/projects`, mounted read-only. |
+| `ACC_CLAUDE_CONFIG_PROJECTS` | `$CLAUDE_CONFIG_DIR/projects` | The projects folder of the shared `claude-code-config` volume. ACC only reads it. Without `CLAUDE_CONFIG_DIR`, the default is `/home/vscode/.claude/projects`. |
 | `HOST_WORKSPACE_DIR` | none | Host path of the workspace. The app normalizes a trailing `/..`. |
 | `HOST_USERPROFILE` | none | Host home folder. Later milestones use it. |
 | `ANTHROPIC_VERTEX_PROJECT_ID` | none | Vertex project for the indexer. Without it, indexing records an error and search uses names only. |
@@ -116,6 +122,7 @@ Each test builds its own temp folder under the system temp folder.
    21. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
    22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
    23. `hook/` holds the app side of the outside-session hook: its service, routes, cwd mapping, and install plans (spec section 6.7, items 6 to 15).
+   24. `history/` lists host conversations and runs the VS Code handoff (spec section 6.15). The section "Host conversations and the VS Code handoff" below describes it.
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
@@ -389,6 +396,130 @@ Radio buttons and checkboxes do not count as text fields, so the keys keep worki
 7. `test/e2e/screenshots.spec.ts` saves every page in light and dark mode to `/tmp/acc-screens`.
    Set `ACC_SCREENS_DIR` to change the folder. The test skips itself when `CI` is set.
 
+## Host conversations and the VS Code handoff
+
+Milestone M11 added `src/server/history/` (spec section 6.15).
+`context.ts` exposes it as `ctx.history`.
+
+### Parts
+
+1. `records.ts` reads record lines.
+   It finds the first typed prompt, the title, the cwd, the entrypoint, and the start time.
+   It also turns record lines into messages in the SDK's stream form.
+2. `listing.ts` lists a project's outside conversations.
+3. `live.ts` holds the live rule of spec section 6.15, item 4.
+4. `runtime-storage.ts` reads and writes Claude records inside a runtime through `docker exec`.
+5. `vscode-links.ts` builds the `vscode://` links from spike 8.
+6. `service.ts` runs the continue, handoff, and bring-back flows.
+7. `store.ts` reads and writes the `conversation_records` table from migration `008_history.sql`.
+
+### Where the records come from
+
+1. Host records sit in the host's `~/.claude/projects`, which ACC mounts read-only at `ACC_HOST_CLAUDE_PROJECTS`.
+   M1's `RecordFolderIndex` confirms each folder by the cwd inside its records.
+2. Container records sit in the shared `claude-code-config` volume under each container's own path.
+   ACC's own container mounts that volume at `CLAUDE_CONFIG_DIR`, so ACC reads `$CLAUDE_CONFIG_DIR/projects`.
+3. ACC maps a container path to a project through the folders that the project uses inside containers.
+   1. The first folder is the project folder that M2 recorded for the runtime.
+   2. Before M2 records one, ACC uses `/workspaces/<slug>` and `/workspaces/<folder name>`.
+   3. ACC also uses the project's path in ACC's own container, such as `/workspace/<relPath>`.
+   4. A nested project also uses its parent's folders plus its relative path.
+   5. The project with the longest folder that holds the record's cwd wins.
+4. Two projects can use the same folder path inside their containers.
+   The shared volume can't tell them apart, so both lists show the record with `sharedPath: true`.
+5. ACC leaves out its own SDK sessions.
+   It knows their session IDs from the conversations table.
+   It also leaves out every record whose entrypoint starts with `sdk`, such as `sdk-ts`, because the other ACC instance writes those too.
+   Add `?includeSdk=1` to see them.
+6. One list reads at most the 300 newest record files of the project.
+
+### What Claude Code needs to resume a copied record
+
+A test on 2026-12-23 used Claude Code 2.1.357 in a throwaway container without credentials.
+A missing session ends with "No conversation found", and a found session reaches the API call, so the test needed no Vertex calls.
+
+1. Claude Code found a session by its ID in any record folder under `~/.claude/projects`.
+   It found a record in `-workspaces-other` while it ran in `/workspaces/demo`.
+2. It did not need the `cwd` inside the record to match.
+   A record whose lines named the Windows path `c:\Users\dave_\workspace\demo` resumed in `/workspaces/demo`.
+3. It appended the new turn to the same file and linked the new prompt to the last earlier message.
+
+ACC therefore copies a host record without changes.
+It still writes the copy under the runtime's encoded folder name, as spec section 6.15, item 3, says.
+That folder is what the VS Code extension lists, and an older Claude Code may need it.
+
+### Continuing a conversation
+
+1. ACC refuses a live conversation with 409 and `code: "live"` until the request sets `confirmLive`.
+   A conversation is live when its record changed in the last 10 minutes or when an open outside prompt names its session ID.
+   The prompts table already has `outside_session_id`, which the outside-session hook (M10) fills.
+   `HistoryServiceOptions.liveProbe` is a hook point for anything else that M10 knows, such as a waiting hook process.
+2. ACC starts the project's runtime and looks for the session in the runtime's Claude storage.
+   1. A record that the runtime already holds is resumed in place, with no copy (spec section 6.15, item 3a).
+   2. Otherwise ACC reads the record in its own container and writes the copy inside the runtime.
+      The copy goes to `<runtime Claude folder>/projects/<encoded working folder>/<sessionId>.jsonl`.
+      The first exec writes a temporary file from stdin, and a second exec checks its size before it renames it.
+      ACC never replaces an existing file.
+3. ACC creates a conversation with the origin `imported`, the same session ID, and the runtime's project folder as its cwd.
+   The conversation has no task.
+4. ACC imports the record's user and assistant messages into the messages table.
+   1. A prompt that Dave typed gets the origin `dave`. Tool results and replies keep `sdk`.
+   2. Helper lines, meta lines, and bookkeeping lines are skipped.
+   3. Each message keeps the record's UUID in `sdk_uuid` and carries `acc_import` with its source and time.
+5. The next message resumes the same session ID through the session manager.
+   The request may hold `message` to send it at once.
+6. The host copy stays unchanged. ACC never writes the host's records or the volume from its own container.
+
+### Continue in VS Code and bring back
+
+1. `POST /api/conversations/:id/vscode` hands a conversation to VS Code.
+   1. A reply in progress makes ACC wait, up to `waitSeconds` (600 by default).
+      With `whenBusy: "stop"`, ACC stops the reply instead.
+      An open prompt answers 409 with `code: "prompt_open"` unless the request says `stop`.
+   2. ACC ends its Claude process and sets the state to `in_vscode`.
+   3. ACC records the runtime record's size as the offset for the return.
+   4. The answer holds the `vscode://` link, the command `claude --resume <sessionId>`, and `resumeCommandFallback`.
+      The fallback names ACC's Claude binary in `/tmp/acc` and is set only when the container has no `claude` on its PATH, as in ACC containers.
+2. A repo dev container gets the `dev-container+<hex>` link. The hex holds `{"hostPath", "configFile"}` as JSON.
+   An ACC container gets the `attached-container+<hex>` link with `{"containerName":"/<name>"}`.
+   The link's path is the conversation's folder, which is the task's worktree for a task conversation.
+   `alternateUrl` holds the older dev container form with the hex of the host path alone.
+   Every link has `verified: false` and a note, because Dave has not tested the formats (spike 8, item 5).
+3. `POST /api/conversations/:id/bring-back` brings the conversation back.
+   1. It answers 409 with `code: "live"` while the conversation looks live in VS Code.
+      The record counts only when it grew since the handoff and changed in the last 10 minutes.
+      `confirmLive: true` overrides the rule, because Dave may close VS Code sooner.
+   2. ACC reads the record from the handoff offset through `docker exec` in the runtime.
+      It stores the new messages with `acc_import.source` set to `vscode`, and it skips any UUID that is already stored.
+   3. The state becomes `idle`. The next message resumes the same session ID, so ACC measures the conversation as one (spec section 6.19, item 2).
+4. While a conversation is in VS Code, ACC refuses new messages with 409.
+
+### History API
+
+1. `GET /api/projects/:id/history` returns `{ projectId, hostAvailable, containerAvailable, conversations }`.
+   Each entry has `source`, `sessionId`, `firstPrompt`, `title`, `startedAt`, `updatedAt`, `sizeBytes`, `cwd`, `entrypoint`, `live`, `liveReasons`, `continuedConversationId`, and `sharedPath`.
+   The newest record comes first.
+2. `POST /api/projects/:id/history/continue` with `{ source, sessionId, confirmLive?, message? }` continues one.
+   It answers 201 with `{ conversation, imported, copied, runtimeRecordPath }`.
+   It answers 200 with `alreadyContinued: true` when ACC already continued the session.
+3. `POST /api/conversations/:id/vscode` with `{ whenBusy?, waitSeconds? }` hands the conversation to VS Code.
+4. `GET /api/conversations/:id/vscode` returns the last handoff's link and commands while the conversation is in VS Code.
+5. `POST /api/conversations/:id/bring-back` with `{ confirmLive?, message? }` brings it back.
+6. `GET /api/conversations?projectId=<id>&taskId=none` lists the project's conversations without a task (spec section 6.16, item 2).
+7. The bus carries `conversation.history_imported` with `{ conversationId, count, source }` after an import or a return.
+   The browser reloads the chat when it sees it.
+
+### Live history test
+
+`test/live-history.test.ts` passed on 2026-12-23 with `claude-haiku-4-5` and Claude Code 2.1.357.
+
+1. ACC copied a synthetic host record into the container at `/home/vscode/.claude/projects/-workspaces-demo/<id>.jsonl`.
+2. ACC resumed it with the same session ID, and the agent named the code word from the copied turn.
+3. The handoff ended ACC's process and returned the attached-container link and both commands.
+4. A `claude --resume <id> -p` run inside the container added a turn with a second code word, under the same session ID.
+5. The bring-back answered 409 at first, because the record had just changed. With `confirmLive`, it stored the new messages.
+6. The next ACC message resumed the same session, and the agent named both code words.
+
 ## Database migrations
 
 1. Migrations live in `src/server/db/migrations/` and are named `NNN_name.sql`.
@@ -402,6 +533,7 @@ Radio buttons and checkboxes do not count as text fields, so the keys keep worki
    Later milestones add catalog items, permission bundles, warning signs,
    findings, applied changes, agent suggestions, and trials.
 6. `003_sessions.sql` adds the columns that sessions and prompts need.
+7. `008_history.sql` adds the `conversation_records` table for imports and the VS Code handoff.
 
 ## Model IDs on Vertex
 

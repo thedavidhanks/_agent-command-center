@@ -97,6 +97,12 @@ export interface SessionManagerOptions {
 /** Assistant errors that mean a sign-in has expired (spec section 6.8, item 1). */
 export const SIGN_IN_ERRORS = new Set(['authentication_failed', 'cloud_credential_error', 'oauth_org_not_allowed']);
 
+/**
+ * Origins of conversations that ACC runs. An imported conversation is a host or
+ * dev container conversation that Dave continued in ACC (spec section 6.15).
+ */
+export const ACC_RUN_ORIGINS: ReadonlySet<string> = new Set(['acc', 'imported']);
+
 export const DEFAULT_RESUME_TEXT = 'The app restarted while you were replying. Continue where you left off.';
 
 interface Live {
@@ -200,7 +206,7 @@ export class SessionManager {
     if (this.shuttingDown) throw new SessionError(503, 'ACC is shutting down');
     const row = this.store.row(id);
     if (!row) throw new SessionError(404, 'Conversation not found');
-    if (row.origin !== 'acc') throw new SessionError(409, 'Only conversations that ACC runs can receive messages');
+    if (!ACC_RUN_ORIGINS.has(row.origin)) throw new SessionError(409, 'Only conversations that ACC runs can receive messages');
     if (row.state === 'in_vscode') throw new SessionError(409, 'The conversation is open in VS Code. Bring it back first.');
     const body = text.trim();
     if (!body) throw new SessionError(400, 'The message is empty');
@@ -292,6 +298,22 @@ export class SessionManager {
     live.queue.end();
     const ended = await Promise.race([live.done.then(() => true), sleep(10_000).then(() => false)]);
     if (!ended) await this.forceClose(live);
+  }
+
+  /**
+   * Moves a conversation into or out of the "in VS Code" state (spec section
+   * 6.15, items 6.2 and 9). The history module calls it after it closed the
+   * Claude process, and again when Dave brings the conversation back.
+   */
+  setInVscode(id: number, inVscode: boolean): void {
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    if (inVscode) {
+      if (this.live.has(id) || this.starting.has(id)) throw new SessionError(409, 'ACC still runs a Claude process for this conversation');
+      this.setState(id, 'in_vscode', null);
+    } else if (row.state === 'in_vscode') {
+      this.setState(id, 'idle', null);
+    }
   }
 
   /** Ends every Claude process. Running conversations become interrupted, so Dave can resume them. */

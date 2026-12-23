@@ -21,6 +21,8 @@ import path from 'node:path';
 import { PromptBroker } from './prompts/broker.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { adaptRuntimeManager } from './sessions/runtime-port.js';
+import { CliDockerClient } from './sessions/docker.js';
+import { HistoryService, type HistoryServiceOptions } from './history/service.js';
 import { ExecGitRunner, type GitRunner } from './git/exec.js';
 import { GitService } from './git/service.js';
 import { GhIssueSource, type CommandExecutor } from './tasks/issues.js';
@@ -68,6 +70,8 @@ export interface AppContext {
   alerts: AlertService;
   /** Sign-in settings, the auth monitor, and reminders (milestone M4). */
   auth: AuthModule;
+  /** Host conversations and the VS Code handoff (milestone M11). */
+  history: HistoryService;
   clock: Clock;
   /** The plugin, skill, agent, and MCP server catalog, plus permission bundles (milestone M9). */
   catalog: CatalogService;
@@ -128,6 +132,8 @@ export interface ContextOptions {
   hook?: Partial<Omit<HookServiceOptions, 'db' | 'broker' | 'mapper'>> & {
     inspect?: (ref: string) => Promise<import('./runtime/docker.js').ContainerInfo | null>;
   };
+  /** Replaces parts of the history service, for tests (milestone M11). */
+  history?: Partial<Omit<HistoryServiceOptions, 'db' | 'bus' | 'projects' | 'sessions'>>;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -264,13 +270,17 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
   const broker = new PromptBroker(db, bus);
+  // Sessions and history share one runtime provider and one docker client.
+  const sessionRuntime = opts.sessions?.runtime ?? adaptRuntimeManager(runtime);
+  const sessionDocker = opts.sessions?.docker ?? new CliDockerClient();
   const sessions = new SessionManager({
     db,
     bus,
     settings,
     broker,
     // M2's runtime manager starts each project's container (spec 6.4).
-    runtime: adaptRuntimeManager(runtime),
+    runtime: sessionRuntime,
+    docker: sessionDocker,
     claudeBinariesDir: config.claudeBinDir,
     tasks,
     // The auth monitor checks a runtime once before its first conversation (spec 6.8, item 2).
@@ -296,6 +306,21 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  const history = new HistoryService({
+    db,
+    bus,
+    projects: store,
+    sessions,
+    runtime: sessionRuntime,
+    docker: sessionDocker,
+    hostRoot: config.hostClaudeProjectsDir,
+    volumeRoot: config.claudeConfigProjectsDir,
+    workspaceDir: config.workspaceDir,
+    runtimeFolders: (projectId) => runtime.store.get(projectId),
+    log: opts.log,
+    ...opts.history,
+  });
+
   return {
     config,
     db,
@@ -312,6 +337,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     tasks,
     alerts,
     auth,
+    history,
     clock,
     catalog,
     asana,
