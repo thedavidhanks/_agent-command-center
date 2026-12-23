@@ -116,6 +116,14 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   await page.getByLabel('Folder path').fill('garden-planner');
   await page.getByTestId('folder-preview').click();
   const facts = page.getByTestId('folder-facts');
+  const summary = page.getByTestId('folder-summary');
+  const details = page.getByTestId('folder-details');
+  // The summary shows by default, with the full preview one click away.
+  await expect(summary).toContainText('garden-planner');
+  await expect(summary).toContainText('ACC writes nothing in the folder');
+  await expect(details.locator('summary')).toHaveText('Show details');
+  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+  await expect(facts).toBeHidden();
   await expect(facts).toContainText('garden-planner');
   await expect(facts).toContainText('https://github.com/octo-home/garden-planner.git');
   await expect(facts).toContainText('The folder has its own dev container.');
@@ -125,9 +133,22 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   await expect(page.getByTestId('suggested-account')).toHaveCount(0);
   const confirm = page.getByTestId('folder-confirm');
   await expect(confirm).toHaveText("Add garden-planner: create ACC's record only");
+  // Confirming works without opening the details.
   await expect(confirm).toBeEnabled();
   await bothSchemes(page, 'The Add project folder preview');
   await shoot(page, null, 'm19-add-folder');
+  await shoot(page, null, 'add-project-summary-folder');
+
+  // A keyboard user can open the details, which reveals the full preview.
+  await details.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+  await expect(facts).toBeVisible();
+  await bothSchemes(page, 'The Add project folder preview with details open');
+  await shoot(page, null, 'add-project-details-open');
+  // The keyboard can close it again.
+  await page.keyboard.press('Enter');
+  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
 
   // Someone changes the remote after Dave saw the preview.
   gitIn(folderPath, 'remote', 'set-url', 'origin', 'https://github.com/octo-home/garden-planner-2.git');
@@ -185,14 +206,30 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   await page.getByRole('radio', { name: 'Personal' }).check();
   await page.getByTestId('clone-preview').click();
   const facts = page.getByTestId('clone-facts');
+  const cloneSummary = page.getByTestId('clone-summary');
+  const cloneDetails = page.getByTestId('clone-details');
+  // The summary shows by default, and the full preview stays one click away.
+  await expect(cloneSummary).toContainText('acc-dev-project-seed-notes');
+  await expect(cloneSummary).toContainText('ACC writes nothing on your host');
+  expect(await cloneDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+  await expect(facts).toBeHidden();
   await expect(facts).toContainText('Stored in ACC volume acc-dev-project-seed-notes');
   await expect(facts).toContainText('acc-dev-seed-notes');
   await expect(facts).toContainText('octo-home');
   await expect(page.getByTestId('clone-command')).toContainText('clone --no-recurse-submodules -- https://github.com/octo-home/seed-notes.git /project');
   const confirm = page.getByTestId('clone-confirm');
   await expect(confirm).toHaveText('Clone into the volume acc-dev-project-seed-notes');
+  // Confirming works without opening the details.
+  await expect(confirm).toBeEnabled();
   await bothSchemes(page, 'The Add project origin preview');
   await shoot(page, null, 'm19-add-origin');
+  await shoot(page, null, 'add-project-summary-origin');
+
+  // A mouse click opens the details too.
+  await cloneDetails.locator('summary').click();
+  expect(await cloneDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+  await expect(page.getByTestId('clone-command')).toBeVisible();
+  await bothSchemes(page, 'The Add project origin preview with details open');
 
   await confirm.click();
   const result = page.getByTestId('clone-result');
@@ -243,18 +280,25 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   expect((await projects(request)).some((p) => p.name === 'seed-notes')).toBe(false);
 });
 
-test('The Add project page fits a 390px screen', async ({ page }) => {
+test('The Add project page fits a 390px screen, with the details closed and open', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/projects/add');
   await page.getByLabel('Folder path').fill('climbing-log');
   await page.getByTestId('folder-preview').click();
   await expect(page.getByTestId('folder-preview-panel')).toBeVisible();
-  await expectNoSideScroll(page, 'The folder tab');
+  await expectNoSideScroll(page, 'The folder tab, summary only');
+  await expectAccessible(page, 'The Add project folder tab at 390px, summary only');
+  await page.getByTestId('folder-details').locator('summary').click();
+  await expectNoSideScroll(page, 'The folder tab, details open');
+  await expectAccessible(page, 'The Add project folder tab at 390px, details open');
+
   await page.getByRole('tab', { name: 'Git origin' }).click();
   await page.getByLabel('Clone URL').fill('https://github.com/octo-home/seed-notes.git');
   await page.getByTestId('clone-preview').click();
+  await expectNoSideScroll(page, 'The origin tab, summary only');
+  await page.getByTestId('clone-details').locator('summary').click();
   await expect(page.getByTestId('clone-command')).toBeVisible();
-  await expectNoSideScroll(page, 'The origin tab');
+  await expectNoSideScroll(page, 'The origin tab, details open');
   await expectAccessible(page, 'The Add project page at 390px');
 });
 

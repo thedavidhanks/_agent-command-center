@@ -5,9 +5,12 @@
 //   2. Git origin: ACC clones the repo into the project's own Docker volume,
 //      never into ~/workspace.
 // Each tab shows a preview first. The confirm button names the change and
-// sends the preview's plan key. A stale plan shows the new preview.
+// sends the preview's plan key. A stale plan shows the new preview. Dave
+// decided on 2026-12-23 at 22:45 UTC that each preview leads with a short
+// summary (milestone M32). The full preview sits behind a "Show details"
+// toggle, and a problem or a warning never hides behind it.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { AddClonePreview, AddCloneResult, AddFolderPreview, AddFolderResult, AddProjectStatus } from '../../shared/add-project';
+import type { AddClonePreview, AddCloneResult, AddFolderPreview, AddFolderResult, AddProjectStatus, FolderFactsView } from '../../shared/add-project';
 import type { Account } from '../../shared/types';
 import { addApi } from '../add-api';
 import { volumeOpenHint } from '../lib/project-place';
@@ -46,19 +49,37 @@ function AccountField({ value, onChange, name, hint }: { value: Account; onChang
   );
 }
 
-function PreviewLists({ actions, problems, warnings, title }: { actions: string[]; problems: string[]; warnings: string[]; title: string }) {
+// Dave decided on 2026-12-23 at 22:45 UTC, after an M19 UI review, that each
+// preview leads with a short summary instead of the long preview. A warning
+// or a problem must never hide behind the "Show details" disclosure, so
+// PreviewAlerts always renders outside it. PreviewActions holds the long,
+// numbered explanation, which the disclosure hides until Dave opens it.
+function folderPreviewSummary(f: FolderFactsView): string {
+  const container = f.runtime === 'devcontainer' ? "the folder's own dev container" : 'an ACC container that mounts only this folder';
+  return [
+    `ACC will add the folder ${f.relPath} as the project ${f.name}.`,
+    'ACC writes nothing in the folder, so only its own database record changes.',
+    `The project's agents will run in ${container}.`,
+  ].join(' ');
+}
+
+function clonePreviewSummary(preview: AddClonePreview): string {
+  if (!preview.url) {
+    return "ACC can't build a plan for this input yet. Fix the problems below, then show the preview again.";
+  }
+  if (!preview.place) {
+    return `ACC will clone ${preview.url}, but it can't finish the plan yet. Fix the problems below, then show the preview again.`;
+  }
+  return [
+    `ACC will clone ${preview.url} into its own Docker volume, ${preview.place.volume}.`,
+    `The container ${preview.place.container} will mount only that volume.`,
+    'ACC writes nothing on your host, so your workspace stays unchanged.',
+  ].join(' ');
+}
+
+function PreviewAlerts({ problems, warnings }: { problems: string[]; warnings: string[] }) {
   return (
     <>
-      {actions.length > 0 && (
-        <section className="preview" aria-label={title}>
-          <h3>{title}</h3>
-          <ol className="preview-actions">
-            {actions.map((a) => (
-              <li key={a}>{a}</li>
-            ))}
-          </ol>
-        </section>
-      )}
       {problems.length > 0 && (
         <div className="problems" role="alert" data-testid="add-problems">
           <h3>Fix these before ACC can add the project</h3>
@@ -87,6 +108,20 @@ function PreviewLists({ actions, problems, warnings, title }: { actions: string[
         </div>
       )}
     </>
+  );
+}
+
+function PreviewActions({ actions, title }: { actions: string[]; title: string }) {
+  if (actions.length === 0) return null;
+  return (
+    <section className="preview" aria-label={title}>
+      <h3>{title}</h3>
+      <ol className="preview-actions">
+        {actions.map((a) => (
+          <li key={a}>{a}</li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -250,65 +285,72 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
             </p>
           )}
           {f && (
-            <dl className="facts" data-testid="folder-facts">
-              <div className="facts-row">
-                <dt>Name</dt>
-                <dd>{f.name}</dd>
-              </div>
-              <div className="facts-row">
-                <dt>Slug</dt>
-                <dd>
-                  <code className="code-inline">{f.slug}</code>
-                </dd>
-              </div>
-              <div className="facts-row">
-                <dt>Folder</dt>
-                <dd>
-                  <code className="code-inline">{f.containerPath}</code>
-                  {f.hostPath && (
-                    <span className="hint">
-                      {' '}
-                      on the host <code className="code-inline">{f.hostPath}</code>
-                    </span>
-                  )}
-                </dd>
-              </div>
-              <div className="facts-row">
-                <dt>Git</dt>
-                <dd>
-                  {f.hasGit ? (
-                    f.gitRemote ? (
-                      <>
-                        A git repo from <code className="code-inline">{f.gitRemote}</code>
-                      </>
-                    ) : (
-                      'A git repo without a remote'
-                    )
-                  ) : (
-                    'No git repo'
-                  )}
-                </dd>
-              </div>
-              <div className="facts-row">
-                <dt>Dev container</dt>
-                <dd>{f.hasDevcontainer ? 'The folder has its own dev container.' : 'None'}</dd>
-              </div>
-              <div className="facts-row">
-                <dt>Runtime</dt>
-                <dd>{f.runtime === 'devcontainer' ? "The folder's own dev container" : 'An ACC container that mounts only this folder'}</dd>
-              </div>
-              <div className="facts-row">
-                <dt>Kind</dt>
-                <dd>{f.kind}</dd>
-              </div>
-              <div className="facts-row">
-                <dt>Account</dt>
-                <dd>{ACCOUNT_LABEL[preview.account]}</dd>
-              </div>
-            </dl>
+            <p data-testid="folder-summary">{folderPreviewSummary(f)}</p>
           )}
           <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
-          <PreviewLists title="What the add button will do" actions={preview.actions} problems={preview.problems} warnings={preview.warnings} />
+          <PreviewAlerts problems={preview.problems} warnings={preview.warnings} />
+          <details className="preview-details" data-testid="folder-details">
+            <summary>Show details</summary>
+            {f && (
+              <dl className="facts" data-testid="folder-facts">
+                <div className="facts-row">
+                  <dt>Name</dt>
+                  <dd>{f.name}</dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Slug</dt>
+                  <dd>
+                    <code className="code-inline">{f.slug}</code>
+                  </dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Folder</dt>
+                  <dd>
+                    <code className="code-inline">{f.containerPath}</code>
+                    {f.hostPath && (
+                      <span className="hint">
+                        {' '}
+                        on the host <code className="code-inline">{f.hostPath}</code>
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Git</dt>
+                  <dd>
+                    {f.hasGit ? (
+                      f.gitRemote ? (
+                        <>
+                          A git repo from <code className="code-inline">{f.gitRemote}</code>
+                        </>
+                      ) : (
+                        'A git repo without a remote'
+                      )
+                    ) : (
+                      'No git repo'
+                    )}
+                  </dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Dev container</dt>
+                  <dd>{f.hasDevcontainer ? 'The folder has its own dev container.' : 'None'}</dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Runtime</dt>
+                  <dd>{f.runtime === 'devcontainer' ? "The folder's own dev container" : 'An ACC container that mounts only this folder'}</dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Kind</dt>
+                  <dd>{f.kind}</dd>
+                </div>
+                <div className="facts-row">
+                  <dt>Account</dt>
+                  <dd>{ACCOUNT_LABEL[preview.account]}</dd>
+                </div>
+              </dl>
+            )}
+            <PreviewActions title="What the add button will do" actions={preview.actions} />
+          </details>
           {error && (
             <p role="alert" className="error">
               {error}
@@ -498,60 +540,65 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
               The plan changed after you saw it, so ACC cloned nothing. This is the new preview. Check it again before you confirm.
             </p>
           )}
-          <dl className="facts" data-testid="clone-facts">
-            {preview.place && (
-              <>
+          <p data-testid="clone-summary">{clonePreviewSummary(preview)}</p>
+          <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
+          <PreviewAlerts problems={preview.problems} warnings={preview.warnings} />
+          <details className="preview-details" data-testid="clone-details">
+            <summary>Show details</summary>
+            <dl className="facts" data-testid="clone-facts">
+              {preview.place && (
+                <>
+                  <div className="facts-row">
+                    <dt>Storage</dt>
+                    <dd>Stored in ACC volume {preview.place.volume}</dd>
+                  </div>
+                  <div className="facts-row">
+                    <dt>Container</dt>
+                    <dd>
+                      <code className="code-inline">{preview.place.container}</code> mounts the volume at{' '}
+                      <code className="code-inline">{preview.place.workFolder}</code>
+                    </dd>
+                  </div>
+                </>
+              )}
+              {preview.url && (
                 <div className="facts-row">
-                  <dt>Storage</dt>
-                  <dd>Stored in ACC volume {preview.place.volume}</dd>
-                </div>
-                <div className="facts-row">
-                  <dt>Container</dt>
+                  <dt>Origin</dt>
                   <dd>
-                    <code className="code-inline">{preview.place.container}</code> mounts the volume at{' '}
-                    <code className="code-inline">{preview.place.workFolder}</code>
+                    <code className="code-inline">{preview.url}</code>
                   </dd>
                 </div>
+              )}
+              <div className="facts-row">
+                <dt>Account</dt>
+                <dd>{ACCOUNT_LABEL[preview.account]}</dd>
+              </div>
+              {preview.credentials && (
+                <div className="facts-row">
+                  <dt>Credentials</dt>
+                  <dd>{preview.credentials}</dd>
+                </div>
+              )}
+              {preview.contacts && (
+                <div className="facts-row">
+                  <dt>Network</dt>
+                  <dd>{preview.contacts}</dd>
+                </div>
+              )}
+            </dl>
+            {preview.command.length > 0 && (
+              <>
+                <h3 className="rules-title">The clone command</h3>
+                <p className="hint">
+                  It runs in a throwaway container from <code className="code-inline">{preview.image}</code> that mounts only the new volume.
+                </p>
+                <pre className="code-block" aria-label="The clone command" data-testid="clone-command">
+                  {preview.command.join(' ')}
+                </pre>
               </>
             )}
-            {preview.url && (
-              <div className="facts-row">
-                <dt>Origin</dt>
-                <dd>
-                  <code className="code-inline">{preview.url}</code>
-                </dd>
-              </div>
-            )}
-            <div className="facts-row">
-              <dt>Account</dt>
-              <dd>{ACCOUNT_LABEL[preview.account]}</dd>
-            </div>
-            {preview.credentials && (
-              <div className="facts-row">
-                <dt>Credentials</dt>
-                <dd>{preview.credentials}</dd>
-              </div>
-            )}
-            {preview.contacts && (
-              <div className="facts-row">
-                <dt>Network</dt>
-                <dd>{preview.contacts}</dd>
-              </div>
-            )}
-          </dl>
-          {preview.command.length > 0 && (
-            <>
-              <h3 className="rules-title">The clone command</h3>
-              <p className="hint">
-                It runs in a throwaway container from <code className="code-inline">{preview.image}</code> that mounts only the new volume.
-              </p>
-              <pre className="code-block" aria-label="The clone command" data-testid="clone-command">
-                {preview.command.join(' ')}
-              </pre>
-            </>
-          )}
-          <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
-          <PreviewLists title="What the clone button will do" actions={preview.actions} problems={preview.problems} warnings={preview.warnings} />
+            <PreviewActions title="What the clone button will do" actions={preview.actions} />
+          </details>
           {error && (
             <p role="alert" className="error">
               {error}
