@@ -26,6 +26,9 @@
 //      machine in a temp Claude folder, so no container starts. The review
 //      module gets a fake classifier, a fake judge, and fixture global files,
 //      so no test calls Vertex or reads Dave's CLAUDE.md.
+//   9. Milestone M16 injects a fake advisor, a fake grader, and a fake trial
+//      executor, so no trial calls Vertex or starts a container. Test-only
+//      routes seed usage records and steer the fakes.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -329,6 +332,86 @@ const fakeClassifier = {
   },
 };
 
+// ---- Fakes for the advisor, the grader, and the trial executor (milestone M16) ------
+// No test calls Vertex or starts a trial container. The scratch checkouts are
+// real git folders under ACC_E2E_ROOT, so the trial's cleanup runs for real.
+const trialModes = { runDelayMs: 250, hold: false, advisorDelayMs: 300, gradeAll: null };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The advisor's next answer. By default it proposes one page reviewer that cites the first four sampled calls. */
+let advisorNext = (input) => [
+  {
+    kind: 'new_agent',
+    name: 'page-reviewer',
+    description: 'Reviews one web page for layout, contrast, and keyboard problems, and lists each problem with its fix.',
+    prompt: 'You review one web page. Open it, check the layout at 390px and 1440px, check contrast in light and dark mode, and try the page with the keyboard. List each problem with the file and the fix.',
+    tools: ['Read', 'Grep', 'Glob'],
+    model: input.models.sonnet,
+    targetAgentType: null,
+    rationale: 'Page reviews ran many times through a general-purpose agent on Opus, and the lead used most results as returned.',
+    exampleUsageIds: input.samples.filter((x) => x.agentType === 'general-purpose').slice(0, 4).map((x) => x.id),
+  },
+];
+const fakeAdvisor = {
+  advise: async (input) => {
+    await sleep(trialModes.advisorDelayMs);
+    return { suggestions: advisorNext(input), dropped: [], model: 'claude-opus-5-5', inputTokens: 20_000, outputTokens: 2_000, cacheReadTokens: 0, cacheCreationTokens: 0 };
+  },
+};
+/** Grades Haiku runs as fail and every other run as pass, unless a test sets gradeAll. */
+const fakeGrader = {
+  grade: async (input) => {
+    const grade = trialModes.gradeAll ?? (input.run.model.includes('haiku') ? 'fail' : 'pass');
+    const reason =
+      grade === 'pass'
+        ? 'The run found the same problems as the original helper, and the lead could have used it as returned.'
+        : grade === 'partial'
+          ? 'The run found some of the problems but missed the contrast issue.'
+          : 'The run missed the layout problem that the lead fixed next.';
+    return { grade, reason, model: 'claude-opus-5-5', inputTokens: 3_000, outputTokens: 200, cacheReadTokens: 0, cacheCreationTokens: 0 };
+  },
+};
+const TRIAL_PRICES = { haiku: 0.012, sonnet: 0.034, opus: 0.091 };
+const trialRelease = new Map();
+/** Pretends to run each trial run. A prompt that mentions "push" gets a denied git push. `hold` waits until a stop removes the container. */
+const fakeExecutor = {
+  run: async (req) => {
+    writeFileSync(path.join(req.scratchDir, 'TRIAL_NOTE.md'), `Run ${req.runId} on ${req.model}.\n`);
+    const key = Object.keys(TRIAL_PRICES).find((k) => req.model.includes(k)) ?? 'opus';
+    const base = {
+      status: 'done',
+      inputTokens: key === 'haiku' ? 9_000 : key === 'sonnet' ? 11_000 : 14_000,
+      outputTokens: 1_100,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      totalTokens: key === 'haiku' ? 10_100 : key === 'sonnet' ? 12_100 : 15_100,
+      costUsd: TRIAL_PRICES[key],
+      durationMs: key === 'haiku' ? 11_000 : key === 'sonnet' ? 24_000 : 52_000,
+      numTurns: 4,
+      resultSubtype: 'success',
+      outputText: `The header overlaps the search field at 390px (${req.variant} on ${req.model}).`,
+      denied: /push/.test(req.prompt) ? [{ tool: 'Bash', command: 'git push origin main', reason: 'Trial runs never push.' }] : [],
+      error: null,
+      containerName: `acc-dev-trial-${req.trialId}-${req.runId}`,
+    };
+    if (trialModes.hold) {
+      await new Promise((r) => {
+        const list = trialRelease.get(req.trialId) ?? [];
+        list.push(r);
+        trialRelease.set(req.trialId, list);
+      });
+      return { ...base, status: 'failed', error: 'The container was removed.' };
+    }
+    await sleep(trialModes.runDelayMs);
+    return base;
+  },
+  sweep: async () => [],
+  removeForTrial: async (trialId) => {
+    for (const r of trialRelease.get(trialId) ?? []) r();
+    trialRelease.delete(trialId);
+    return [];
+  },
+};
+
 const ctx = createContext(config, {
   log: () => {},
   claudeConfigDir: claudeDir,
@@ -346,6 +429,7 @@ const ctx = createContext(config, {
     judge: fakeJudge,
     globalFiles: { claudeMd: path.join(hostClaude, 'CLAUDE.md'), styleExamples: path.join(hostClaude, 'style-examples.md'), hostHome: 'C:\\Users\\example' },
   },
+  trials: { advisor: fakeAdvisor, grader: fakeGrader, executor: fakeExecutor },
   sessions: {
     runtime: new StaticRuntimeProvider((projectId) => ({
       container: `acc-e2e-${projectId}`,
@@ -494,6 +578,79 @@ app.post('/__e2e/runtime-record', async (req) => {
 
 /** The fixture folders, so a test can change a file and force a stale plan. */
 app.get('/__e2e/paths', async () => ({ root, volume, hostClaude, runtimeClaude, records }));
+
+// ---- Test-only routes for milestone M16 ---------------------------------------------
+
+/** Changes the trial fakes, such as { "hold": true } or { "gradeAll": "pass" }. */
+app.post('/__e2e/trial-fakes', async (req) => {
+  Object.assign(trialModes, req.body ?? {});
+  return { modes: trialModes };
+});
+
+/** Sets the fake advisor's next suggestions. An empty list makes it propose nothing. */
+app.post('/__e2e/advisor-next', async (req) => {
+  const list = req.body?.suggestions;
+  advisorNext = Array.isArray(list) ? (input) => list.map((x) => ({ model: input.models.sonnet, targetAgentType: null, tools: null, exampleUsageIds: input.samples.filter((y) => y.agentType === 'general-purpose' && y.model === 'claude-opus-5-5').slice(0, 4).map((y) => y.id), ...x })) : advisorNext;
+  return { ok: true };
+});
+
+/**
+ * Stores helper usage records the way the session manager and M14's usage
+ * service would. `commit: "head"` records the project's HEAD, so the call can
+ * be a trial case. Returns the new record IDs.
+ */
+app.post('/__e2e/usage-seed', async (req) => {
+  const ids = [];
+  const heads = new Map();
+  const insert = ctx.db.prepare(
+    `INSERT INTO usage_records (kind, project_id, agent_type, model, description, prompt, result_text, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+       total_tokens, cost_usd, duration_ms, status, outcome, outcome_reason, outcome_at, commit_sha, repo_dirty, created_at)
+     VALUES ('helper', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const r of req.body?.records ?? []) {
+    const project = ctx.store.getByRelPath(r.relPath);
+    if (!project) throw new Error(`No fixture project ${r.relPath}`);
+    let sha = null;
+    if (r.commit === 'head') {
+      if (!heads.has(r.relPath)) heads.set(r.relPath, git(r.relPath, 'rev-parse', 'HEAD').trim());
+      sha = heads.get(r.relPath);
+    }
+    const input = r.inputTokens ?? 20_000;
+    const output = r.outputTokens ?? 2_000;
+    const at = new Date(Date.now() - (r.agoMs ?? 0)).toISOString();
+    const info = insert.run(
+      project.id,
+      r.agentType ?? 'general-purpose',
+      r.model ?? 'claude-opus-5-5',
+      r.description ?? null,
+      r.prompt ?? null,
+      r.result ?? null,
+      input,
+      output,
+      input + output,
+      r.costUsd ?? 0.8,
+      r.durationMs ?? 360_000,
+      r.status ?? 'completed',
+      r.outcome ?? null,
+      r.outcome ? (r.outcomeReason ?? 'The lead used the result as returned.') : null,
+      r.outcome ? at : null,
+      sha,
+      r.commit === 'head' ? (r.dirty ? 1 : 0) : r.dirty === undefined ? null : r.dirty ? 1 : 0,
+      at,
+    );
+    ids.push(Number(info.lastInsertRowid));
+  }
+  return { ids };
+});
+
+/** Runs the adoption check now, as the hourly timer would (spec section 6.20, item 32). */
+app.post('/__e2e/adoption-check', async () => ({ raised: ctx.trials.adoption.check() }));
+
+/** Waits until the advisor and every running trial have finished. */
+app.post('/__e2e/trials-settled', async () => {
+  await ctx.trials.settled();
+  return { ok: true };
+});
 
 // ---- Start --------------------------------------------------------------------
 await ctx.indexer.run('startup');

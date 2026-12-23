@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
 import { HookSection, JudgeLimitSection } from './HookSettings';
+import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
@@ -209,6 +210,7 @@ export function SettingsPage() {
           <NasSection />
           <AsanaSection />
           <JudgeLimitSection />
+          <TrialSettingsSection />
         </div>
       </div>
     </div>

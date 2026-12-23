@@ -4,6 +4,7 @@
 import { test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { clearAlerts, portOf, projectId, seedAlert, seedPrompt, startTask, writeFixture } from './helpers.js';
+import { adviseOne, applyThroughApi, HAIKU, roomyTrialSettings, runTrial, seedPageReviews, seedUsage, SONNET } from './m16-helpers.js';
 
 const OUT = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
@@ -233,4 +234,115 @@ test('capture the review, hook, and history pages', async ({ page, request }) =>
   await page.goto(`/conversations?project=${climbing}`);
   await page.getByTestId('history-entry').first().waitFor();
   await shoot(page, 'conversations-narrow');
+});
+
+// The pages of milestone M16: agent suggestions, trials, Apply, adopted agents, usage, and the trial settings.
+test('capture the Phase 6 pages', async ({ page, request }) => {
+  test.setTimeout(180_000);
+  mkdirSync(OUT, { recursive: true });
+  await clearAlerts(request);
+  await roomyTrialSettings(request);
+  const climbing = await projectId(request, 'climbing-log');
+  const { usable } = await seedPageReviews(request, 'shots');
+  await seedPageReviews(request, 'older');
+  const adopted = await adviseOne(request, 'page-reviewer');
+  const trial = await runTrial(request, adopted.id, usable.slice(0, 3));
+  await applyThroughApi(request, adopted.id, { destination: 'project_agent', projectId: climbing });
+  await seedUsage(
+    request,
+    [0, 1, 2, 3, 4, 5].map((i) => ({
+      relPath: 'climbing-log',
+      agentType: 'page-reviewer',
+      model: SONNET,
+      description: `Review page ${i + 1}`,
+      prompt: `Review page ${i + 1}.`,
+      outcome: i < 2 ? ('used' as const) : ('rerun' as const),
+      outcomeReason: i < 2 ? 'The lead used the result as returned.' : 'The lead ran the same helper again.',
+      costUsd: 0.04,
+      durationMs: 28_000,
+      commit: null,
+    })),
+  );
+  await request.post('/__e2e/adoption-check');
+  const other = await adviseOne(request, 'Explore', { kind: 'model_change', targetAgentType: 'Explore', model: HAIKU, description: 'Runs the Explore helper on Haiku.', prompt: 'Search and read the files that the lead names, then report the paths.' });
+  await request.post(`/api/suggestions/${other.id}/dismiss`, { data: { reason: 'Explore already runs on Haiku in most projects.' } });
+  await adviseOne(request, 'test-runner');
+  const task = await startTask(request, climbing, 'Tidy the route list');
+  await request.post(`/api/tasks/${task.id}/done`);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/review');
+  await page.getByTestId('suggestion').first().waitFor();
+  await page.getByTestId('adoption').first().waitFor();
+  await shoot(page, 'review-agents');
+  const strip = page.getByTestId('suggestion').filter({ hasText: 'test-runner' });
+  await strip.locator('.strip-main').click();
+  await strip.getByTestId('suggestion-evidence').waitFor();
+  await strip.scrollIntoViewIfNeeded();
+  await shoot(page, 'review-suggestion');
+
+  const reviewer = page.getByTestId('suggestion').filter({ hasText: 'page-reviewer' });
+  await reviewer.locator('.strip-main').click();
+  await reviewer.getByTestId('suggestion-apply').click();
+  await reviewer.getByLabel('Project', { exact: true }).selectOption(String(climbing));
+  await reviewer.getByTestId('adopt-preview-button').click();
+  await reviewer.getByTestId('adopt-preview').waitFor();
+  await shoot(page, 'adopt-preview');
+
+  const fresh = await adviseOne(request, 'form-checker');
+  await page.goto(`/review/trials/new?suggestion=${fresh.id}`);
+  await page.getByTestId('case').first().waitFor();
+  await shoot(page, 'trial-new');
+
+  await page.goto('/review/trials/new');
+  await page.getByTestId('case').first().waitFor();
+  await page.getByTestId('definition-form').getByLabel('Name').fill('Keys Checker');
+  await page.getByTestId('definition-form').getByLabel('Tools').fill('Read, read files');
+  await page.getByTestId('save-draft').click();
+  await shoot(page, 'trial-new-written');
+
+  await page.goto(`/review/trials/new?suggestion=${fresh.id}`);
+  await page.getByTestId('case').first().waitFor();
+  const cases = page.getByTestId('case');
+  while ((await cases.count()) > 2) await cases.last().getByRole('button', { name: /^Remove case/ }).click();
+  await cases.nth(1).getByRole('textbox').fill('Review only the header of the session log page at 390px.');
+  await page.getByTestId('save-draft').click();
+  await page.getByTestId('show-estimate').click();
+  await page.getByTestId('trial-estimate').waitFor();
+  await shoot(page, 'trial-estimate');
+
+  await request.post('/__e2e/trial-fakes', { data: { hold: true } });
+  await page.getByTestId('confirm-trial').click();
+  await page.getByTestId('trial-progress').waitFor();
+  await shoot(page, 'trial-running');
+  await page.getByTestId('stop-trial').click();
+  await page.getByTestId('trial-results').waitFor();
+  await request.post('/__e2e/trial-fakes', { data: { hold: false } });
+
+  await page.goto(`/review/trials/${trial.id}`);
+  await page.getByTestId('results-table').waitFor();
+  await shoot(page, 'trial-results');
+
+  await page.goto('/review/usage');
+  await page.getByTestId('usage-group').first().waitFor();
+  await shoot(page, 'usage');
+
+  await page.goto('/settings#trial-settings');
+  await page.getByTestId('trial-settings').waitFor();
+  await page.getByTestId('trial-settings').getByLabel('Most cases per trial').fill('9');
+  await page.getByTestId('save-trial-settings').click();
+  await page.getByTestId('trial-settings-message').waitFor();
+  await page.getByTestId('trial-settings').scrollIntoViewIfNeeded();
+  await shoot(page, 'settings-trials');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/review/trials/${trial.id}`);
+  await page.getByTestId('results-table').waitFor();
+  await shoot(page, 'trial-results-narrow');
+  await page.goto('/review/usage');
+  await page.getByTestId('usage-group').first().waitFor();
+  await shoot(page, 'usage-narrow');
+  await page.goto('/review');
+  await page.getByTestId('suggestion').first().waitFor();
+  await shoot(page, 'review-agents-narrow');
 });

@@ -94,6 +94,7 @@ components:
 
 This file records the visual system that the M7 front end ships.
 Milestone M13 extended it for the Phase 3 pages: Catalog, New project, Project settings, and the new Settings sections.
+Milestone M16 extended it for the Phase 6 pages: agent suggestions, trials, Apply, adopted agents, and the usage records.
 `PRODUCT.md` beside it records the product facts that the design serves.
 The tokens live in `styles/tokens.css`. The frontmatter repeats the light values, and `tokens.css` holds the dark values.
 
@@ -175,8 +176,9 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
 6. The new project form splits 7 to 5 between the project facts and the container, catalog, and bundle choices.
    Its preview step fills the width, with a sticky 22rem create panel on the right.
 7. Project settings split 7 to 5 between the file sections and the settings that live in ACC's database.
-8. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
-9. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
+8. The trial pages split 7 to 4 between the cases or results and a side column. The draft's cost panel is sticky in the side column.
+9. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
+10. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
 
 ## Elevation & Depth
 
@@ -254,6 +256,32 @@ Two shadows exist.
 1. An outside conversation is a strip with a Host or Container holder in the neutral tone.
 2. A live record carries a warn tag. A continued record carries a green tag.
 3. In a side column, an open strip drops the holder stripe so the text keeps its width.
+
+### Suggestion strips (milestone M16)
+
+1. An agent suggestion is a strip whose holder names its state in words.
+   1. Suggested takes the buff holder, because the suggestion waits on Dave.
+   2. In trial takes the permission holder while a trial runs.
+   3. Failed takes the failure holder after a trial that did not pass.
+   4. Passed and Applied take the green holder.
+   5. Dismissed suggestions move to a Dismissed rack with the quiet grey of the Later rack.
+2. The evidence sits in a row of meters: calls, median cost, median time, median tokens, and projects. The server's sentences follow as a plain list.
+3. An adoption finding without a proposal takes the failure holder with the words "Below trial".
+
+### Trials (milestone M16)
+
+1. A case is a shelf-toned box with a strong rule. It names its project, its commit in mono, and its original agent type and model above the prompt field.
+2. A past call is a row with a checkbox. A picked row takes the accent-soft tint, and a call that can't be a case sits on the shelf with its reason under it.
+3. The cost estimate leads with a main meter for the total. The actions follow as numbered sentences, as in every preview.
+4. The confirm button names the runs and the cost, such as "Confirm: start 6 runs for about $1.42".
+5. A running trial shows a native progress bar in the accent colour and a live sentence such as "2 of 6 runs are finished".
+6. The recommended row of the results table takes the accent-soft tint and a "recommended" tag. The recommendation sits in a decision box with the reason sentences.
+7. A grade is a tag: pass is green, partial is warn, and fail is danger.
+
+### Wide tables (milestone M16)
+
+1. A table with more than four columns sits in a scroll region with a name and `tabindex="0"`. The region scrolls sideways, and the page never does.
+2. A grid child that holds such a region gets `min-width: 0`, so the region can shrink below the table's width.
 
 ### Scope notes
 

@@ -10,6 +10,8 @@ import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TaskPage } from './pages/TaskPage';
+import { NewTrialPage, TrialPage } from './pages/TrialPage';
+import { UsagePage } from './pages/UsagePage';
 import { usePathname } from './router';
 import { Shell } from './Shell';
 
@@ -23,6 +25,10 @@ function Page({ pathname }: { pathname: string }) {
   const task = /^\/tasks\/(\d+)\/?$/.exec(pathname);
   if (task) return <TaskPage key={task[1]} id={Number(task[1])} />;
   if (pathname.startsWith('/catalog')) return <CatalogPage />;
+  if (/^\/review\/trials\/new\/?$/.test(pathname)) return <NewTrialPage />;
+  const trial = /^\/review\/trials\/(\d+)\/?$/.exec(pathname);
+  if (trial) return <TrialPage key={trial[1]} id={Number(trial[1])} />;
+  if (/^\/review\/usage\/?$/.test(pathname)) return <UsagePage />;
   if (pathname.startsWith('/review')) return <ReviewPage />;
   if (pathname.startsWith('/conversations')) return <ConversationsPage />;
   if (pathname.startsWith('/settings')) return <SettingsPage />;
