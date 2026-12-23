@@ -1,6 +1,5 @@
-// Pages that later milestones build, and the page for unknown paths. Each one says what it will hold, so the
+// The placeholder frame and the page for unknown paths. Each one says what it will hold, so the
 // navigation never leads to a blank screen.
-import { useAlerts } from '../alerts-store';
 import { Link } from '../router';
 
 export function PlaceholderPage({ title, children }: { title: string; children: React.ReactNode }) {
@@ -14,20 +13,6 @@ export function PlaceholderPage({ title, children }: { title: string; children: 
       </header>
       <section className="panel panel--placeholder">{children}</section>
     </div>
-  );
-}
-
-export function ReviewPage() {
-  const { list } = useAlerts();
-  const n = list.counts.openFindings;
-  return (
-    <PlaceholderPage title="Review">
-      <p>
-        {n === 0 ? 'There are no open findings.' : `There are ${n} open findings.`} Findings never enter the needs-you list. They wait here
-        until you choose to review them (spec section 6.19).
-      </p>
-      <p className="hint">This page will show warning signs, the judge's findings, and proposed changes with Apply, Dismiss, and Later. Phase 5 builds it.</p>
-    </PlaceholderPage>
   );
 }
 

@@ -22,6 +22,8 @@ export interface TaskSessions {
   helpers: HelperUsage[];
   prompts: Prompt[];
   reloadPrompts: () => void;
+  /** Reloads the conversation list, such as after a handoff to VS Code. */
+  reload: () => void;
   /** Sends a message. Without a selected conversation it creates one. */
   send: (text: string) => Promise<void>;
   startNew: () => void;
@@ -29,11 +31,17 @@ export interface TaskSessions {
   resume: () => Promise<void>;
 }
 
-export function useTaskSessions(projectId: number, taskId: number): TaskSessions {
+/**
+ * Loads a task's conversations. With `taskId` null it loads the project's
+ * conversations without a task instead, such as continued host conversations
+ * (spec sections 6.15 and 6.16, item 2). `initialId` selects a conversation
+ * first, such as the one that a Review link names.
+ */
+export function useTaskSessions(projectId: number, taskId: number | null, initialId: number | null = null): TaskSessions {
   const [state, setState] = useState<SessionsState>('loading');
   const [error, setError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialId);
   const [draftNew, setDraftNew] = useState(false);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [helpers, setHelpers] = useState<HelperUsage[]>([]);
@@ -48,14 +56,14 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
 
   const loadConversations = useCallback(
     () =>
-      sessionsApi.conversations({ taskId }).then((list) => {
+      sessionsApi.conversations(taskId === null ? { projectId, taskId: 'none' } : { taskId }).then((list) => {
         const sorted = [...list].sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt));
         convIds.current = new Set(sorted.map((c) => c.id));
         setConversations(sorted);
         setSelectedId((cur) => (cur !== null && sorted.some((c) => c.id === cur) ? cur : (sorted[0]?.id ?? null)));
         return sorted;
       }),
-    [taskId],
+    [projectId, taskId],
   );
 
   const reloadPrompts = useCallback(() => {
@@ -124,10 +132,23 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
           }
           break;
         case 'conversation.created':
-          if (e.data.conversation.taskId === taskId) void loadConversations();
+          if (e.data.conversation.taskId === taskId && e.data.conversation.projectId === projectId) void loadConversations();
           break;
         case 'conversation.message':
           if (e.data.conversationId === selectedRef.current) setMessages((list) => mergeMessages(list, [e.data.message]));
+          break;
+        // A continue or a bring-back stored messages from a Claude record (spec section 6.15).
+        case 'conversation.history_imported':
+          if (convIds.current.has(e.data.conversationId)) void loadConversations();
+          if (e.data.conversationId === selectedRef.current) {
+            const id = e.data.conversationId;
+            sessionsApi.messages(id).then(
+              (m) => {
+                if (selectedRef.current === id) setMessages((cur) => mergeMessages(cur, m));
+              },
+              () => {},
+            );
+          }
           break;
         case 'conversation.state':
         case 'conversation.helpers':
@@ -154,7 +175,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
           break;
       }
     });
-  }, [state, taskId, loadConversations, reloadPrompts]);
+  }, [state, projectId, taskId, loadConversations, reloadPrompts]);
 
   const selected = draftNew ? null : (conversations.find((c) => c.id === selectedId) ?? null);
 
@@ -165,7 +186,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
         setMessages((list) => mergeMessages(list, [m]));
         return;
       }
-      const r = await sessionsApi.create(projectId, { taskId, message: text });
+      const r = await sessionsApi.create(projectId, taskId === null ? { message: text } : { taskId, message: text });
       setDraftNew(false);
       await loadConversations();
       setSelectedId(r.conversation.id);
@@ -187,6 +208,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
     helpers: selected ? helpers : [],
     prompts,
     reloadPrompts,
+    reload: () => void loadConversations().catch(() => {}),
     send,
     startNew: () => setDraftNew(true),
     stop: async () => {

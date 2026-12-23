@@ -17,8 +17,32 @@ import {
   type ParsedQuestion,
   type QuestionDraft,
 } from '../lib/prompt-logic';
+import { subscribeEvents } from '../api';
 import { SessionsApiError, sessionsApi } from '../sessions/api';
 import type { Prompt, PromptAnswer as Answer } from '../../shared/sessions';
+
+/**
+ * Says where an outside prompt came from (spec section 6.7, items 7 to 10). The
+ * dialog stays open in VS Code while ACC shows it, and an answer here closes it.
+ */
+export function OutsideNote({ prompt }: { prompt: Prompt }) {
+  if (prompt.source !== 'outside') return null;
+  const o = prompt.outside ?? null;
+  const where = o?.location === 'host' ? 'on the host' : o?.container ? `in the container ${o.container}` : o?.location === 'container' ? 'in a dev container' : null;
+  return (
+    <div className="scope-note" data-testid="outside-note">
+      <p>
+        This prompt comes from a session that started in VS Code{where ? ` ${where}` : ''}. The dialog stays open in VS Code. Your answer here
+        closes it there.
+      </p>
+      {o?.cwd && (
+        <p>
+          Folder <code className="code-inline">{o.cwd}</code>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** Lets the keyboard shortcuts drive an open prompt. */
 export interface PromptHandle {
@@ -84,8 +108,10 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
     pick: () => {},
   }));
 
+  const outside = prompt.source === 'outside';
   return (
     <div className="prompt prompt--permission">
+      <OutsideNote prompt={prompt} />
       <p className="prompt-lead">
         The agent asks to use <strong>{view.tool}</strong>.
         {prompt.agentId && ' A helper agent asked.'}
@@ -156,7 +182,7 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
             allowAlways();
           }}
         >
-          <label htmlFor={`${ids}-rule`}>Rule to store for this project</label>
+          <label htmlFor={`${ids}-rule`}>{outside ? 'Rule for this VS Code session only' : 'Rule to store for this project'}</label>
           <input
             id={`${ids}-rule`}
             ref={ruleRef}
@@ -166,13 +192,20 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
             onChange={(e) => setRule(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setMode('choose')}
           />
-          <p className="hint">
-            ACC stores the rule as a project permission rule. It applies to this session at once and to every later ACC session
-            in the project. It changes none of the project's files.
-          </p>
+          {outside ? (
+            <p className="hint" data-testid="session-only">
+              The rule applies to this VS Code session only. ACC stores no project rule, and the rule ends when the session ends. It
+              changes none of the project's files.
+            </p>
+          ) : (
+            <p className="hint">
+              ACC stores the rule as a project permission rule. It applies to this session at once and to every later ACC session
+              in the project. It changes none of the project's files.
+            </p>
+          )}
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              Allow always
+              {outside ? 'Allow always in this session' : 'Allow always'}
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => setMode('choose')}>
               Cancel
@@ -187,7 +220,7 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
             Allow once <kbd>y</kbd>
           </button>
           <button type="button" className="btn" disabled={busy} onClick={() => setMode('always')}>
-            Allow always… <kbd>a</kbd>
+            {outside ? 'Allow always in this session…' : 'Allow always…'} <kbd>a</kbd>
           </button>
           <button type="button" className="btn" disabled={busy} onClick={() => setMode('deny')}>
             Deny… <kbd>n</kbd>
@@ -324,6 +357,7 @@ export function QuestionAnswer({ prompt, onAnswered, handle, onStale }: Props) {
         if (missing.length === 0) submit(answer);
       }}
     >
+      <OutsideNote prompt={prompt} />
       {questions.map((q, i) => (
         <QuestionBlock
           key={q.question}
@@ -378,6 +412,14 @@ export function QuestionAnswer({ prompt, onAnswered, handle, onStale }: Props) {
 }
 
 export function PromptAnswer(props: Props) {
+  if (props.prompt.status === 'answer_in_vscode') {
+    return (
+      <div className="notice" data-testid="answer-in-vscode">
+        <p>Answer this prompt in VS Code. The hook stopped waiting, so an answer from ACC can no longer reach the dialog.</p>
+        <p>The dialog may still be open in VS Code. Mark this alert done once you have answered it there.</p>
+      </div>
+    );
+  }
   if (props.prompt.status !== 'open') {
     return <p className="muted">This prompt is closed. Its status is {props.prompt.status.replace(/_/g, ' ')}.</p>;
   }
@@ -402,6 +444,15 @@ export function PromptById({
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
+
+  // An outside prompt can change while it is open, such as when its hook gives up (spec section 6.7, item 11).
+  useEffect(
+    () =>
+      subscribeEvents((e) => {
+        if ((e.type === 'prompt.updated' || e.type === 'prompt.answered') && e.data.promptId === promptId) setReloads((n) => n + 1);
+      }),
+    [promptId],
+  );
 
   useEffect(() => {
     let live = true;

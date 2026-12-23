@@ -8,7 +8,8 @@ import { api, subscribeEvents } from './api';
 
 const EMPTY: AlertList = { needYou: [], later: [], counts: { needYou: 0, later: 0, openFindings: 0 } };
 
-const RELOAD_ON = new Set<string>(['hello', 'alert.raised', 'alert.updated', 'alert.resolved', 'alerts.counts', 'prompt.answered']);
+// findings.count changes only the separate open-findings count (spec section 6.19, item 25).
+const RELOAD_ON = new Set<string>(['hello', 'alert.raised', 'alert.updated', 'alert.resolved', 'alerts.counts', 'prompt.answered', 'findings.count']);
 
 interface AlertsState {
   list: AlertList;
