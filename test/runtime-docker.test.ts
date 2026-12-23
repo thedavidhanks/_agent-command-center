@@ -8,7 +8,8 @@
 // git-ignored projects/ folder, which sits under the workspace.
 //
 // Every container, image, and volume that the tests create carries the label
-// acc.test=true or a name that starts with acc-test-. The tests never mount
+// acc.test=true and acc.test.owner=m2-<pid>, and every volume name starts
+// with acc-test-m2-<pid>-. The tests never mount
 // Dave's real volumes. They remove everything they create at the end.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,16 +26,21 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 const ENABLED = process.env.ACC_DOCKER_TESTS === '1';
 const PLAYWRIGHT = process.env.ACC_DOCKER_PLAYWRIGHT === '1';
 
+// Each run owns its resources. Other agents' acc.test resources share the
+// daemon, so the teardown removes only resources with this run's owner label.
+const RUN = `m2-${process.pid}`;
+const OWNER_LABEL = 'acc.test.owner';
+const OWNER = `${OWNER_LABEL}=${RUN}`;
 const VOLUMES: VolumeNames = {
-  claudeConfig: 'acc-test-claude',
-  gcloud: 'acc-test-gcloud',
-  ghShared: 'acc-test-gh-shared',
-  ghPersonal: 'acc-test-gh-personal',
-  ghWork: 'acc-test-gh-work',
-  sf: 'acc-test-sf',
-  bitbucket: 'acc-test-bitbucket',
+  claudeConfig: `acc-test-${RUN}-claude`,
+  gcloud: `acc-test-${RUN}-gcloud`,
+  ghShared: `acc-test-${RUN}-gh-shared`,
+  ghPersonal: `acc-test-${RUN}-gh-personal`,
+  ghWork: `acc-test-${RUN}-gh-work`,
+  sf: `acc-test-${RUN}-sf`,
+  bitbucket: `acc-test-${RUN}-bitbucket`,
 };
-const IMAGE = 'acc-runner:test';
+const IMAGE = `acc-runner:test-${RUN}`;
 const PERSONAL_TOKEN = 'gho_ACCTESTPERSONALTOKEN0000000000000000';
 const WORK_TOKEN = 'gho_ACCTESTWORKTOKEN00000000000000000000';
 
@@ -93,7 +99,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
           image: IMAGE,
           remoteUser: 'vscode',
           updateRemoteUserUID: false,
-          runArgs: ['--label', 'acc.test=true'],
+          runArgs: ['--label', 'acc.test=true', '--label', OWNER],
           mounts: [
             `source=${VOLUMES.claudeConfig},target=/home/vscode/.claude,type=volume`,
             `source=${VOLUMES.gcloud},target=/home/vscode/.config/gcloud,type=volume`,
@@ -125,7 +131,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
       runtime: {
         volumes: VOLUMES,
         baseImage: IMAGE,
-        extraLabels: { 'acc.test': 'true' },
+        extraLabels: { 'acc.test': 'true', [OWNER_LABEL]: RUN },
         localClaudeDir: path.join(home, '.claude'),
         definitionsDir: path.join(tmp, 'containers'),
       },
@@ -135,7 +141,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     ctx.store.patch(id('m2t-repo'), { account: 'personal' });
 
     // Test volumes. The two GitHub volumes each hold one fake login.
-    for (const v of Object.values(VOLUMES)) docker('volume', 'create', '--label', 'acc.test=true', v);
+    for (const v of Object.values(VOLUMES)) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
   }, 120_000);
 
   afterAll(() => {
@@ -143,17 +149,26 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     try {
       ctx?.close();
     } finally {
-      const ids = new Set(createdContainers);
-      for (const filter of ['name=acc-dev-m2t-', 'label=acc.test=true']) {
-        for (const cid of docker('ps', '-a', '-q', '--filter', filter).split('\n').filter(Boolean)) {
-          const labels = docker('inspect', '--format', '{{json .Config.Labels}}', cid);
-          if (labels.includes('"acc.test":"true"')) ids.add(cid);
+      // Every step tolerates a resource that is already gone, and every step
+      // touches only resources that carry this run's owner label.
+      const list = (...args: string[]) => {
+        try {
+          return docker(...args).split('\n').map((x) => x.trim()).filter(Boolean);
+        } catch {
+          return [];
         }
+      };
+      const ids = new Set(createdContainers);
+      for (const cid of list('ps', '-a', '-q', '--no-trunc', '--filter', `label=${OWNER}`)) ids.add(cid);
+      for (const cid of ids) {
+        const owner = list('inspect', '--format', `{{index .Config.Labels "${OWNER_LABEL}"}}`, cid)[0];
+        if (owner === RUN) dockerQuiet('rm', '-f', '-v', cid);
       }
-      for (const cid of ids) dockerQuiet('rm', '-f', '-v', cid);
-      for (const v of Object.values(VOLUMES)) dockerQuiet('volume', 'rm', '-f', v);
-      for (const img of docker('images', '-q', '--filter', 'label=acc.test=true').split('\n').filter(Boolean)) dockerQuiet('rmi', '-f', img);
-      dockerQuiet('rmi', '-f', IMAGE);
+      for (const v of Object.values(VOLUMES)) {
+        const owner = list('volume', 'inspect', '--format', `{{index .Labels "${OWNER_LABEL}"}}`, v)[0];
+        if (owner === RUN) dockerQuiet('volume', 'rm', '-f', v);
+      }
+      for (const img of list('images', '-q', '--filter', `label=${OWNER}`)) dockerQuiet('rmi', '-f', img);
       rmSync(fixtureRoot, { recursive: true, force: true });
       if (tmp) rmSync(tmp, { recursive: true, force: true });
     }
@@ -163,7 +178,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     await ctx.runtime.buildRunner();
     const labels = docker('image', 'inspect', '--format', '{{json .Config.Labels}}', IMAGE);
     expect(labels).toContain('"acc.test":"true"');
-    const out = docker('run', '--rm', '--label', 'acc.test=true', IMAGE, 'sh', '-c', 'id -u; id -un; node --version; gh --version | head -1; gcloud --version | head -1; git --version');
+    const out = docker('run', '--rm', '--label', 'acc.test=true', '--label', OWNER, IMAGE, 'sh', '-c', 'id -u; id -un; node --version; gh --version | head -1; gcloud --version | head -1; git --version');
     expect(out).toMatch(/^1000\nvscode\nv22\./);
     expect(out).toMatch(/gh version/);
     expect(out).toMatch(/Google Cloud SDK/);
@@ -172,10 +187,10 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
       [VOLUMES.ghPersonal, 'thedavidhanks', PERSONAL_TOKEN],
       [VOLUMES.ghWork, 'rice-dh55', WORK_TOKEN],
     ] as const) {
-      docker('run', '--rm', '--label', 'acc.test=true', '--user', 'root', '--mount', `type=volume,source=${vol},target=/gh`, IMAGE, 'sh', '-c', `printf '%s' "$0" > /gh/hosts.yml && chown -R 1000:1000 /gh && chmod 600 /gh/hosts.yml`, hostsYml(login, token));
+      docker('run', '--rm', '--label', 'acc.test=true', '--label', OWNER, '--user', 'root', '--mount', `type=volume,source=${vol},target=/gh`, IMAGE, 'sh', '-c', `printf '%s' "$0" > /gh/hosts.yml && chown -R 1000:1000 /gh && chmod 600 /gh/hosts.yml`, hostsYml(login, token));
     }
     for (const vol of [VOLUMES.claudeConfig, VOLUMES.gcloud]) {
-      docker('run', '--rm', '--label', 'acc.test=true', '--user', 'root', '--mount', `type=volume,source=${vol},target=/v`, IMAGE, 'chown', '1000:1000', '/v');
+      docker('run', '--rm', '--label', 'acc.test=true', '--label', OWNER, '--user', 'root', '--mount', `type=volume,source=${vol},target=/v`, IMAGE, 'chown', '1000:1000', '/v');
     }
   }, 30 * 60_000);
 
@@ -282,7 +297,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
 
   it('never stops a container that carries the other instance label (spec 6.17, item 4)', async () => {
     const pid = id('m2t-sibling');
-    const cid = docker('run', '--detach', '--label', 'acc.test=true', '--label', 'acc.instance=daily', '--label', 'acc.kind=acc', '--name', 'acc-dev-m2t-sibling', IMAGE).trim();
+    const cid = docker('run', '--detach', '--label', 'acc.test=true', '--label', OWNER, '--label', 'acc.instance=daily', '--label', 'acc.kind=acc', '--name', 'acc-dev-m2t-sibling', IMAGE).trim();
     createdContainers.push(cid);
     const startedAt = docker('inspect', '--format', '{{.State.StartedAt}}', cid).trim();
     ctx.runtime.store.update(pid, { kind: 'acc', state: 'running', containerId: cid, containerName: 'acc-dev-m2t-sibling', accStartedAt: startedAt });

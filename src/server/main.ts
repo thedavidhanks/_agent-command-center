@@ -31,6 +31,8 @@ async function main(): Promise<void> {
 
   // Stop idle ACC-started containers (spec section 6.4, "Idle containers").
   ctx.runtime.start();
+  // Auth checks every 15 minutes and sign-in reminders (spec section 6.8).
+  ctx.auth.start();
 }
 
 main().catch((err: unknown) => {

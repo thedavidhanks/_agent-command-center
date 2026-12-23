@@ -8,6 +8,11 @@ import fastifyWebsocket from '@fastify/websocket';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { EventBus } from '../shared/events.js';
+import type { AlertService } from './alerts/alert-service.js';
+import type { Clock } from './alerts/clock.js';
+import { alertRoutes } from './alerts/routes.js';
+import type { AuthModule } from './auth/index.js';
+import { signinRoutes } from './auth/routes.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
 import type { Indexer } from './indexing/indexer.js';
@@ -17,6 +22,8 @@ import { projectRoutes } from './routes/projects.js';
 import { indexRoutes } from './routes/index-routes.js';
 import { wsRoutes } from './routes/ws.js';
 import { runtimeRoutes, type RuntimeManager } from './runtime/index.js';
+import { taskRoutes } from './routes/tasks.js';
+import type { TaskService } from './tasks/service.js';
 import type { Settings } from './settings.js';
 
 export interface AppDeps {
@@ -27,6 +34,10 @@ export interface AppDeps {
   settings: Settings;
   indexer: Indexer;
   runtime: RuntimeManager;
+  tasks: TaskService;
+  alerts: AlertService;
+  auth: AuthModule;
+  clock?: Clock;
   logger?: boolean;
 }
 
@@ -44,6 +55,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(projectRoutes, { store: deps.store, bus: deps.bus });
   await app.register(indexRoutes, { indexer: deps.indexer });
   await app.register(runtimeRoutes, { runtime: deps.runtime });
+  await app.register(taskRoutes, { tasks: deps.tasks });
+  await app.register(alertRoutes, { alerts: deps.alerts });
+  await app.register(signinRoutes, { auth: deps.auth, clock: deps.clock });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;

@@ -123,7 +123,7 @@ const PROVIDER_KEYS = new Set(['CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_VERTEX_PROJE
 export class RuntimeManager {
   readonly store: RuntimeStore;
   readonly volumes: VolumeNames;
-  private readonly docker: Docker;
+  readonly docker: Docker;
   private readonly inFlight = new Map<number, Promise<RuntimeHandle>>();
   private readonly active = new Map<number, Set<string>>();
   private timer: NodeJS.Timeout | null = null;
@@ -422,9 +422,15 @@ export class RuntimeManager {
       this.fail(projectId, kind, null, err);
       throw err;
     }
+    const before = this.store.get(projectId);
     try {
       const handle = kind === 'devcontainer' ? await this.ensureDevcontainer(project) : await this.ensureAcc(project);
       this.store.update(projectId, { lastActivityAt: new Date(this.now()).toISOString() });
+      // The alert wiring (M4) resolves a runtime_failed alert and re-arms the
+      // sign-in checks on this event, so it fires only when the container
+      // became ready, not on every call.
+      const changed = !before || before.state !== 'running' || before.containerId !== handle.containerId || before.startedAt !== this.store.get(projectId)?.startedAt;
+      if (changed) this.opts.bus.publish('runtime.ready', { runtimeId: handle.containerName, projectId });
       return handle;
     } catch (err) {
       this.fail(projectId, kind, this.store.get(projectId)?.containerName ?? null, err);
@@ -794,6 +800,12 @@ export class RuntimeManager {
     const hint = err instanceof RuntimeError || err instanceof CannotBuildError ? err.hint : null;
     this.store.update(projectId, { kind, state: 'failed', lastError: message.slice(0, 2000), hint });
     this.publishState(projectId, kind, 'failed', containerName, message, hint);
+    // The alert wiring (M4) raises a runtime_failed alert for this event.
+    this.opts.bus.publish('runtime.failed', {
+      runtimeId: containerName ?? `project-${projectId}`,
+      projectId,
+      error: hint ? `${message} ${hint}` : message,
+    });
     this.log('runtime failed', { projectId, error: message });
   }
 

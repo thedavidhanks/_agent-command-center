@@ -6,6 +6,8 @@ export interface CommandResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** True when the runner killed the command at its time limit. */
+  timedOut?: boolean;
 }
 
 export interface CommandOptions {
@@ -44,14 +46,18 @@ export class ExecFileRunner implements CommandRunner {
         { env, maxBuffer: MAX_BUFFER, timeout: opts.timeoutMs ?? 0, encoding: 'utf8', windowsHide: true },
         (err, stdout, stderr) => {
           let code = 0;
+          let timedOut = false;
           if (err) {
             const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean };
             if (typeof e.code === 'number') code = e.code;
             else code = 1;
             if (e.code === 'ENOENT') stderr = `${command}: command not found`;
-            else if (e.killed) stderr = `${stderr}\n${command} timed out`.trim();
+            else if (e.killed) {
+              timedOut = true;
+              stderr = `${stderr}\n${command} timed out`.trim();
+            }
           }
-          resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+          resolve({ code, stdout: String(stdout), stderr: String(stderr), ...(timedOut ? { timedOut } : {}) });
         },
       );
       if (opts.onOutput) {
@@ -82,3 +88,15 @@ export class CommandError extends Error {
     this.name = 'CommandError';
   }
 }
+
+/**
+ * A runner that refuses every command. The test suite uses it by default, so
+ * a test never reaches the real Docker daemon by accident.
+ */
+export const disabledDockerRunner: CommandRunner = {
+  run: async (command) => ({
+    code: 127,
+    stdout: '',
+    stderr: `${command} is disabled in tests. Inject a runner or set ACC_DOCKER_TESTS=1.`,
+  }),
+};
