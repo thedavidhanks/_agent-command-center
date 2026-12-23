@@ -134,8 +134,11 @@ export function PushSection() {
             spellCheck={false}
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
-            placeholder={status?.topicConfigured ? 'Type a new topic to replace it' : 'Pick a topic to subscribe to in the ntfy app'}
+            aria-describedby={`${id}-topic-hint`}
           />
+          <p className="hint" id={`${id}-topic-hint`}>
+            {status?.topicConfigured ? 'Type a new topic to replace it.' : 'Pick a topic to subscribe to in the ntfy app.'}
+          </p>
         </div>
         <div className="field">
           <label htmlFor={`${id}-tok`}>
@@ -148,8 +151,11 @@ export function PushSection() {
             spellCheck={false}
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder={status?.tokenConfigured ? 'Paste a new token to replace it' : 'Only needed for a protected server'}
+            aria-describedby={`${id}-tok-hint`}
           />
+          <p className="hint" id={`${id}-tok-hint`}>
+            {status?.tokenConfigured ? 'Paste a new token to replace it.' : 'Only needed for a protected server.'}
+          </p>
         </div>
         <div className="field">
           <label htmlFor={`${id}-delay`}>Push after, in minutes</label>
