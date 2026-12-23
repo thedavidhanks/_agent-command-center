@@ -375,7 +375,8 @@ test('capture the Phase 6 pages', async ({ page, request }) => {
   await page.getByTestId('trial-settings').getByLabel('Most cases per trial').fill('9');
   await page.getByTestId('save-trial-settings').click();
   await page.getByTestId('trial-settings-message').waitFor();
-  await page.getByTestId('trial-settings').scrollIntoViewIfNeeded();
+  // Focus brings the red field into view below the rail.
+  await page.getByTestId('trial-settings').getByLabel('Most cases per trial').focus();
   await shootView(page, 'settings-trials-narrow');
   await roomyTrialSettings(request);
 });
