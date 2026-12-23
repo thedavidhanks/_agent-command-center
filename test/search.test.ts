@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openDatabase, type Db } from '../src/server/db/index.js';
+import type { DiscoveredProject } from '../src/server/discovery.js';
+import { buildFtsQuery, inferAccount, ProjectsStore, remoteOwner, slugify } from '../src/server/projects-store.js';
+import { DEFAULT_SETTINGS } from '../src/server/settings.js';
+
+function discovered(relPath: string, extra: Partial<DiscoveredProject> = {}): DiscoveredProject {
+  return {
+    relPath,
+    name: path.posix.basename(relPath),
+    kind: 'repo',
+    containerPath: `/workspace/${relPath}`,
+    hostPath: null,
+    parentRelPath: null,
+    hasClaudeFiles: true,
+    hasDevcontainer: false,
+    hasGit: false,
+    gitRemote: null,
+    recordFolders: [],
+    ...extra,
+  };
+}
+
+describe('ProjectsStore search', () => {
+  let dir: string;
+  let db: Db;
+  let store: ProjectsStore;
+  const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'acc-search-'));
+    db = openDatabase(path.join(dir, 'x.db'));
+    store = new ProjectsStore(db);
+    const sync = store.syncDiscovered(
+      [
+        discovered('claude-convos/travel-assistant', { kind: 'topic' }),
+        discovered('claude-convos/meal-planner'),
+        discovered('rice-link-shortener'),
+        discovered('BCC-rentals'),
+      ],
+      owners,
+    );
+    const at = new Date().toISOString();
+    const id = (rel: string) => sync.idsByRelPath.get(rel)!;
+    store.saveIndexResult(id('claude-convos/travel-assistant'), {
+      description: 'Plans trips, compares flights and hotels, and keeps itineraries.',
+      keywords: ['travel', 'booking', 'flights', 'hotels', 'itinerary', 'trip planning'],
+      indexedAt: at,
+    });
+    store.saveIndexResult(id('claude-convos/meal-planner'), {
+      description: 'Plans weekly meals and grocery lists.',
+      keywords: ['recipes', 'groceries', 'meal prep', 'cooking'],
+      indexedAt: at,
+    });
+    store.saveIndexResult(id('rice-link-shortener'), {
+      description: 'A URL shortener for Rice University, with booking of vanity links.',
+      keywords: ['url', 'links', 'redirect', 'shortener'],
+      indexedAt: at,
+    });
+    store.saveIndexResult(id('BCC-rentals'), {
+      description: 'Rental listings and reservations for a property.',
+      keywords: ['rentals', 'property', 'reservations', 'booking calendar'],
+      indexedAt: at,
+    });
+  });
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds travel-assistant first for "booking assistant"', () => {
+    const results = store.search('booking assistant');
+    expect(results[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+  });
+
+  it('matches partial words by prefix', () => {
+    expect(store.search('itin')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+    expect(store.search('groc')[0]!.project.relPath).toBe('claude-convos/meal-planner');
+    expect(store.search('short').map((r) => r.project.relPath)).toContain('rice-link-shortener');
+  });
+
+  it('matches word stems', () => {
+    expect(store.search('booked').map((r) => r.project.relPath)).toContain('claude-convos/travel-assistant');
+    expect(store.search('flight')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+  });
+
+  it('ranks a keyword match above a description-only match', () => {
+    const ranked = store.search('booking').map((r) => r.project.relPath);
+    expect(ranked.indexOf('claude-convos/travel-assistant')).toBeLessThan(ranked.indexOf('rice-link-shortener'));
+    for (let i = 1; i < ranked.length; i++) {
+      // bm25 scores are negative, and lower is better.
+      expect(store.search('booking')[i]!.rank).toBeGreaterThanOrEqual(store.search('booking')[i - 1]!.rank);
+    }
+  });
+
+  it('falls back to any word when no project matches every word', () => {
+    const results = store.search('flights groceries');
+    expect(results.map((r) => r.project.relPath).sort()).toEqual(['claude-convos/meal-planner', 'claude-convos/travel-assistant']);
+  });
+
+  it('finds projects by folder name', () => {
+    expect(store.search('rentals')[0]!.project.relPath).toBe('BCC-rentals');
+    expect(store.search('claude-convos').length).toBe(2);
+  });
+
+  it('survives FTS syntax in the query', () => {
+    expect(() => store.search('"unbalanced AND OR NEAR( *')).not.toThrow();
+    expect(store.search('   ')).toEqual([]);
+    expect(store.search('***')).toEqual([]);
+  });
+
+  it('drops projects that vanish from discovery and restores them when they return', () => {
+    store.syncDiscovered([discovered('BCC-rentals')], owners);
+    expect(store.search('flights')).toEqual([]);
+    expect(store.list().map((p) => p.relPath)).toEqual(['BCC-rentals']);
+    store.syncDiscovered([discovered('BCC-rentals'), discovered('claude-convos/travel-assistant', { kind: 'topic' })], owners);
+    expect(store.search('flights')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+  });
+
+  it('locks an edited description against the indexer', () => {
+    const id = store.getByRelPath('BCC-rentals')!.id;
+    store.patch(id, { description: 'Dave wrote this.', keywords: ['cabins'] });
+    store.saveIndexResult(id, { description: 'Model text', keywords: ['x'], indexedAt: new Date().toISOString() });
+    const p = store.get(id)!;
+    expect(p.description).toBe('Dave wrote this.');
+    expect(p.descriptionLocked).toBe(true);
+    expect(store.search('cabins')[0]!.project.relPath).toBe('BCC-rentals');
+  });
+});
+
+describe('store helpers', () => {
+  it('builds FTS queries from words only', () => {
+    expect(buildFtsQuery('booking assistant', 'and')).toBe('("booking" OR "booking"*) AND ("assistant" OR "assistant"*)');
+    expect(buildFtsQuery('a-b', 'or')).toBe('("a" OR "a"*) OR ("b" OR "b"*)');
+    expect(buildFtsQuery('"*()', 'and')).toBeNull();
+  });
+
+  it('makes slugs', () => {
+    expect(slugify('claude-convos/travel-assistant')).toBe('claude-convos-travel-assistant');
+    expect(slugify('_agent-command-center/projects/My App')).toBe('agent-command-center-projects-my-app');
+  });
+
+  it('infers the account from the remote owner', () => {
+    const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
+    expect(remoteOwner('git@github.com:thedavidhanks/x.git')).toBe('thedavidhanks');
+    expect(inferAccount('https://github.com/rice-dh55/x.git', owners)).toBe('work');
+    expect(inferAccount('https://bitbucket.org/ricews/x.git', owners)).toBe('work');
+    expect(inferAccount('https://github.com/thedavidhanks/x', owners)).toBe('personal');
+    expect(inferAccount('ssh://dphanks@192.168.1.85/volume1/x.git', owners)).toBe('none');
+    expect(inferAccount(null, owners)).toBe('none');
+  });
+
+  it('flags a container choice when an ACC-runtime project gains a dev container', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'acc-store-'));
+    const db = openDatabase(path.join(dir, 'y.db'));
+    const store = new ProjectsStore(db);
+    const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
+    store.syncDiscovered([discovered('employee-portal')], owners);
+    expect(store.getByRelPath('employee-portal')!.runtime).toBe('acc');
+    store.syncDiscovered([discovered('employee-portal', { hasDevcontainer: true })], owners);
+    const p = store.getByRelPath('employee-portal')!;
+    expect(p.containerChoicePending).toBe(true);
+    expect(p.runtime).toBe('acc');
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

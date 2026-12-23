@@ -1,0 +1,22 @@
+/* Plain styles. A later milestone replaces them with the impeccable design. */
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+  line-height: 1.4;
+}
+body { margin: 0; }
+main { max-width: 960px; margin: 0 auto; padding: 1rem; }
+header { display: flex; align-items: center; gap: 1rem; }
+header h1 { font-size: 1.4rem; margin-right: auto; }
+.search input { width: 100%; font-size: 1.1rem; padding: 0.5rem; box-sizing: border-box; }
+.projects { list-style: none; padding: 0; margin: 0; }
+.project { padding: 0.5rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+.project-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.project-path { font-weight: 600; }
+.project-desc { margin: 0.25rem 0; }
+.keywords { margin: 0; font-size: 0.85rem; opacity: 0.75; }
+.badge { font-size: 0.75rem; padding: 0 0.4rem; border: 1px solid currentColor; border-radius: 0.6rem; opacity: 0.8; }
+.group h3 { margin: 1.25rem 0 0.25rem; font-size: 1rem; }
+.muted { opacity: 0.65; }
+.error { color: #c62828; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

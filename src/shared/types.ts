@@ -1,0 +1,60 @@
+// Types shared by the server and the browser. Spec section 5 defines the
+// concepts behind them.
+
+/** Spec section 5, item 1. */
+export type ProjectKind = 'repo' | 'topic' | 'created';
+
+/** Spec section 6.10, item 2. */
+export type Account = 'personal' | 'work' | 'none';
+
+/** Spec section 5, item 2, and section 6.4. */
+export type RuntimeChoice = 'devcontainer' | 'acc';
+
+export interface Project {
+  id: number;
+  slug: string;
+  name: string;
+  /** Path relative to the workspace, with forward slashes. */
+  relPath: string;
+  kind: ProjectKind;
+  /** Path inside the app container, such as /workspace/claude-convos. */
+  containerPath: string;
+  /** Path on the host, or null when HOST_WORKSPACE_DIR is unset. */
+  hostPath: string | null;
+  parentId: number | null;
+  hasDevcontainer: boolean;
+  hasGit: boolean;
+  gitRemote: string | null;
+  account: Account;
+  runtime: RuntimeChoice | null;
+  containerChoicePending: boolean;
+  description: string | null;
+  keywords: string[];
+  descriptionLocked: boolean;
+  indexedAt: string | null;
+  indexError: string | null;
+}
+
+export interface SearchResult {
+  project: Project;
+  /** bm25 score. Lower is a better match. */
+  rank: number;
+}
+
+export interface IndexRunStats {
+  discovered: number;
+  added: number;
+  removed: number;
+  described: number;
+  skippedUnchanged: number;
+  skippedLocked: number;
+  failed: number;
+  durationMs: number;
+}
+
+export interface IndexStatus {
+  running: boolean;
+  lastRunAt: string | null;
+  lastStats: IndexRunStats | null;
+  lastError: string | null;
+}

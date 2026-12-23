@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { buildApp } from '../src/server/app.js';
+import { createContext, type AppContext } from '../src/server/context.js';
+import { loadConfig } from '../src/server/config.js';
+import type { Project, SearchResult } from '../src/shared/types.js';
+import { FakeDescriber } from './helpers/fake-describer.js';
+import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+
+describe('HTTP API', () => {
+  let f: Fixture;
+  let ctx: AppContext;
+  let app: FastifyInstance;
+
+  beforeEach(async () => {
+    f = makeFixture();
+    buildStandardWorkspace(f);
+    ctx = createContext(f.config, { describer: new FakeDescriber() });
+    app = await buildApp(ctx);
+    await ctx.indexer.run('test');
+  });
+  afterEach(async () => {
+    await app.close();
+    ctx.close();
+    f.cleanup();
+  });
+
+  it('reports health', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, instance: 'dev' });
+  });
+
+  it('lists projects', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/projects' });
+    const { projects } = res.json() as { projects: Project[] };
+    expect(projects.map((p) => p.relPath)).toContain('claude-convos/travel-assistant');
+    expect(projects).toHaveLength(7);
+  });
+
+  it('gets one project and returns 404 for an unknown one', async () => {
+    const id = ctx.store.getByRelPath('alpha')!.id;
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${id}` })).json().project.relPath).toBe('alpha');
+    expect((await app.inject({ method: 'GET', url: '/api/projects/9999' })).statusCode).toBe(404);
+  });
+
+  it('searches', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/search?q=fligh' });
+    const { results } = res.json() as { results: SearchResult[] };
+    expect(results[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+    const empty = await app.inject({ method: 'GET', url: '/api/search' });
+    expect(empty.json().results).toEqual([]);
+  });
+
+  it('patches a description, which locks it', async () => {
+    const id = ctx.store.getByRelPath('alpha')!.id;
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${id}`,
+      payload: { description: 'Climbing log', keywords: ['Bouldering', 'bouldering'] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().project).toMatchObject({ description: 'Climbing log', keywords: ['bouldering'], descriptionLocked: true });
+    const bad = await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, payload: { account: 'boss' } });
+    expect(bad.statusCode).toBe(400);
+    const unlock = await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, payload: { descriptionLocked: false } });
+    expect(unlock.json().project.descriptionLocked).toBe(false);
+  });
+
+  it('starts an index run on request', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/index' });
+    expect(res.statusCode).toBe(202);
+    const status = await app.inject({ method: 'GET', url: '/api/index' });
+    expect(status.json()).toHaveProperty('running');
+  });
+
+  it('rejects a foreign Host or Origin header', async () => {
+    const rebind = await app.inject({ method: 'GET', url: '/api/projects', headers: { host: 'evil.example:4318' } });
+    expect(rebind.statusCode).toBe(403);
+    const cross = await app.inject({
+      method: 'POST',
+      url: '/api/index',
+      headers: { host: '127.0.0.1:4318', origin: 'https://evil.example' },
+    });
+    expect(cross.statusCode).toBe(403);
+    const vite = await app.inject({
+      method: 'GET',
+      url: '/api/projects',
+      headers: { host: '127.0.0.1:5173', origin: 'http://localhost:5173' },
+    });
+    expect(vite.statusCode).toBe(200);
+  });
+});
+
+describe('server on a socket', () => {
+  let f: Fixture;
+  let ctx: AppContext;
+  let app: FastifyInstance;
+
+  afterEach(async () => {
+    await app.close();
+    ctx.close();
+    f.cleanup();
+  });
+
+  it('listens on 127.0.0.1, broadcasts events over /ws, and serves the front end', async () => {
+    f = makeFixture();
+    const web = path.join(f.root, 'web');
+    mkdirSync(web);
+    writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>ACC</title>');
+    const config = { ...loadConfig({ ACC_DATA_DIR: f.dataDir, ACC_WORKSPACE_DIR: f.workspace, ACC_HOST_CLAUDE_PROJECTS: f.records }), webDistDir: web };
+    ctx = createContext(config, { describer: new FakeDescriber() });
+    app = await buildApp(ctx);
+    await app.listen({ host: config.host, port: 0 });
+    const addr = app.server.address();
+    if (!addr || typeof addr === 'string') throw new Error('no address');
+    expect(addr.address).toBe('127.0.0.1');
+
+    const ws = new WebSocket(`ws://127.0.0.1:${addr.port}/ws`);
+    const received: { type: string; data: unknown }[] = [];
+    await new Promise<void>((resolve, reject) => {
+      ws.on('message', (m) => {
+        received.push(JSON.parse(String(m)));
+        if (received.length === 2) resolve();
+      });
+      ws.on('open', () => {
+        // Wait until the server has subscribed this socket before publishing.
+        setTimeout(() => ctx.bus.publish('project.updated', { projectId: 42 }), 50);
+      });
+      ws.on('error', reject);
+    });
+    ws.close();
+    expect(received[0]).toMatchObject({ type: 'hello', data: { instance: 'dev' } });
+    expect(received[1]).toMatchObject({ type: 'project.updated', data: { projectId: 42 } });
+
+    const page = await fetch(`http://127.0.0.1:${addr.port}/projects/some/page`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('<title>ACC</title>');
+    const api404 = await fetch(`http://127.0.0.1:${addr.port}/api/nope`);
+    expect(api404.status).toBe(404);
+  });
+});

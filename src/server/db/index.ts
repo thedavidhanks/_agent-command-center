@@ -1,0 +1,72 @@
+// SQLite access and the migration runner (spec section 6.18).
+//
+// Migrations live in src/server/db/migrations as NNN_name.sql. The runner
+// applies them in numeric order inside one transaction each and records each
+// one in the schema_migrations table. Later milestones add 002 and up.
+import Database from 'better-sqlite3';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+export type Db = Database.Database;
+
+export const MIGRATIONS_DIR = path.join(import.meta.dirname, 'migrations');
+
+const MIGRATION_FILE = /^(\d{3})_([a-z0-9_]+)\.sql$/;
+
+export interface Migration {
+  version: number;
+  name: string;
+  file: string;
+}
+
+export function listMigrations(dir: string = MIGRATIONS_DIR): Migration[] {
+  const migrations: Migration[] = [];
+  for (const file of readdirSync(dir)) {
+    const m = MIGRATION_FILE.exec(file);
+    if (!m) continue;
+    migrations.push({ version: Number(m[1]), name: m[2]!, file: path.join(dir, file) });
+  }
+  migrations.sort((a, b) => a.version - b.version);
+  for (let i = 1; i < migrations.length; i++) {
+    if (migrations[i]!.version === migrations[i - 1]!.version) {
+      throw new Error(`Two migrations share version ${migrations[i]!.version}`);
+    }
+  }
+  return migrations;
+}
+
+/** Applies every migration that the database has not applied yet. Returns the versions applied. */
+export function migrate(db: Db, dir: string = MIGRATIONS_DIR): number[] {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`);
+  const applied = new Set(
+    db.prepare('SELECT version FROM schema_migrations').all().map((r) => (r as { version: number }).version),
+  );
+  const done: number[] = [];
+  for (const m of listMigrations(dir)) {
+    if (applied.has(m.version)) continue;
+    const sql = readFileSync(m.file, 'utf8');
+    const apply = db.transaction(() => {
+      db.exec(sql);
+      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+        .run(m.version, m.name, new Date().toISOString());
+    });
+    apply();
+    done.push(m.version);
+  }
+  return done;
+}
+
+/** Opens the database, turns on WAL and foreign keys, and applies migrations. */
+export function openDatabase(file: string, migrationsDir: string = MIGRATIONS_DIR): Db {
+  if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  migrate(db, migrationsDir);
+  return db;
+}
