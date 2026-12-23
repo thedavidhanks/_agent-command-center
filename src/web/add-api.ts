@@ -12,6 +12,7 @@ import type {
   RemoveProjectPreview,
 } from '../shared/add-project';
 import type { BitbucketSettingsInput, BitbucketStatus, BitbucketTestResult } from '../shared/bitbucket';
+import type { PushSettingsInput, PushStatus, PushTestResult } from '../shared/push';
 import { call } from './phase3-api';
 
 export const addApi = {
@@ -32,4 +33,11 @@ export const bitbucketApi = {
   save: (input: BitbucketSettingsInput) => call<{ settings: BitbucketStatus }>('PUT', '/api/settings/bitbucket', input).then((r) => r.settings),
   remove: () => call<{ removed: boolean }>('DELETE', '/api/settings/bitbucket'),
   test: () => call<{ result: BitbucketTestResult }>('POST', '/api/settings/bitbucket/test').then((r) => r.result),
+};
+
+export const pushApi = {
+  get: () => call<{ settings: PushStatus }>('GET', '/api/settings/push').then((r) => r.settings),
+  save: (input: PushSettingsInput) => call<{ settings: PushStatus }>('PUT', '/api/settings/push', input).then((r) => r.settings),
+  remove: () => call<{ removed: boolean }>('DELETE', '/api/settings/push'),
+  test: () => call<{ result: PushTestResult }>('POST', '/api/settings/push/test').then((r) => r.result),
 };

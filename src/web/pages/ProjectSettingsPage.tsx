@@ -572,6 +572,7 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
   const acct = useSave(onSaved);
   const provider = useSave(onSaved);
   const leadModel = useSave(onSaved);
+  const phoneAlerts = useSave(onSaved);
   const id = useId();
 
   useEffect(() => {
@@ -722,6 +723,21 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
           {view.leadModel ? pinLabel(view.leadModel, choices) : 'the default'}.
         </p>
         <SavedNote saved={leadModel.saved} />
+      </div>
+
+      <div className="subsection" data-testid="phone-alerts-section">
+        <h3>Phone alerts</h3>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={view.phoneAlertsEnabled}
+            onChange={(e) => phoneAlerts.run(settingsApi.setPhoneAlerts(view.projectId, e.target.checked))}
+            disabled={phoneAlerts.busy}
+          />
+          <span>Push this project's alerts to my phone</span>
+        </label>
+        <p className="hint">ACC pushes a project's alert to your phone only when this and the global phone push switch on the Settings page are both on.</p>
+        <SavedNote saved={phoneAlerts.saved} />
       </div>
     </section>
   );

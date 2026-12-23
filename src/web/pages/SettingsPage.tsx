@@ -4,7 +4,8 @@
 // Asana tokens (section 6.10, items 8 to 10), the outside-session hook
 // installs (section 6.7, items 6 to 15), and the judge's daily limit (section
 // 6.19, item 12). Milestone M18 added the model IDs, the helper model, and
-// the model guidance (section 6.20, items 7, 8, and 10).
+// the model guidance (section 6.20, items 7, 8, and 10). Milestone M25 added
+// the phone push channel through ntfy (GitHub issue #1).
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
@@ -12,6 +13,7 @@ import { HookSection, JudgeLimitSection } from './HookSettings';
 import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 import { BitbucketSection } from './BitbucketSettings';
+import { PushSection } from './PushSettings';
 import { AccountsSection, ModelsSection } from './AccountSettings';
 import { PlaceholderWarning } from './PlaceholderWarning';
 import { TerminalIcon } from '../components/icons';
@@ -226,6 +228,7 @@ export function SettingsPage() {
           <ModelsSection />
         </div>
         <div className="settings-side">
+          <PushSection />
           <NasSection />
           <BitbucketSection />
           <AsanaSection />

@@ -46,7 +46,18 @@ export interface Project {
   storage: ProjectStorage;
   /** The Docker volume of a volume project, such as acc-project-demo. Null for a workspace project. */
   volumeName: string | null;
+  /**
+   * Phone push goes out for this project's alerts only when this is true and
+   * the global push switch is also on (Phase 7, milestone M25, GitHub issue
+   * #1). Dave decided on 2026-12-23 that the default is
+   * DEFAULT_PROJECT_PHONE_ALERTS, because he is still choosing between on and
+   * off; the coordinator will say if that changes.
+   */
+  phoneAlertsEnabled: boolean;
 }
+
+/** The per-project default for phoneAlertsEnabled. A new project, and a project added before migration 012, both start here. */
+export const DEFAULT_PROJECT_PHONE_ALERTS = true;
 
 export interface SearchResult {
   project: Project;

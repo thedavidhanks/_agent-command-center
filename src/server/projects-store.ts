@@ -1,7 +1,16 @@
 // Reads and writes the projects table and keeps the FTS5 index in sync
 // (spec sections 6.3 and 6.18). Since milestone M19, a row appears only when
 // Dave adds a project or ACC creates one. ACC never scans for projects.
-import { VOLUME_REL_PREFIX, type Account, type Project, type ProjectKind, type ProjectStorage, type RuntimeChoice, type SearchResult } from '../shared/types.js';
+import {
+  DEFAULT_PROJECT_PHONE_ALERTS,
+  VOLUME_REL_PREFIX,
+  type Account,
+  type Project,
+  type ProjectKind,
+  type ProjectStorage,
+  type RuntimeChoice,
+  type SearchResult,
+} from '../shared/types.js';
 import type { Db } from './db/index.js';
 import type { ProjectFacts } from './project-folder.js';
 
@@ -29,6 +38,7 @@ interface ProjectRow {
   storage: ProjectStorage;
   volume_name: string | null;
   removed_at: string | null;
+  phone_alerts_enabled: number;
 }
 
 function parseKeywords(json: string): string[] {
@@ -63,6 +73,7 @@ function toProject(row: ProjectRow): Project {
     indexError: row.index_error,
     storage: row.storage ?? 'workspace',
     volumeName: row.volume_name ?? null,
+    phoneAlertsEnabled: row.phone_alerts_enabled === undefined || row.phone_alerts_enabled === null ? DEFAULT_PROJECT_PHONE_ALERTS : row.phone_alerts_enabled === 1,
   };
 }
 
@@ -358,6 +369,13 @@ export class ProjectsStore {
         id,
       );
     this.syncFts(id);
+    return this.get(id);
+  }
+
+  /** Sets whether phone push goes out for this project's alerts (Phase 7, milestone M25, GitHub issue #1). It changes no project file. */
+  setPhoneAlerts(id: number, enabled: boolean): Project | null {
+    const info = this.db.prepare('UPDATE projects SET phone_alerts_enabled = ?, updated_at = ? WHERE id = ?').run(enabled ? 1 : 0, new Date().toISOString(), id);
+    if (info.changes === 0) return null;
     return this.get(id);
   }
 
