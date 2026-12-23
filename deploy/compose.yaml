@@ -1,0 +1,127 @@
+# Docker Compose file for the daily instance of Agent Command Center (ACC).
+# Spec sections 6.17, 6.18, 7.3, 7.4, and 10. docs/build/DAILY.md has the
+# steps to start, update, and stop it.
+#
+# Run every command from the repo root, for example:
+#   docker compose -f deploy/compose.yaml up -d --build
+#
+# Compose reads deploy/.env, which holds the host paths of this machine.
+# Copy deploy/.env.example to deploy/.env first. Values that the shell sets
+# win over the file.
+#
+# The variables named ACC_CONTAINER_NAME, ACC_HOST_PORT, and ACC_VOLUME_* exist
+# only for deploy/smoke-test.sh. Leave them unset for the real daily instance.
+
+name: acc-daily
+
+services:
+  acc-daily:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: agent-command-center:daily
+    container_name: ${ACC_CONTAINER_NAME:-acc-daily}
+    # Start whenever Docker Desktop starts, until Dave stops it (spec 6.17, item 2).
+    restart: unless-stopped
+    # tini runs as process 1. It passes signals to the server and adopts the
+    # entrypoint's socat proxy.
+    init: true
+    # These labels mark the app's own container. They use the acc.app prefix,
+    # so they never match the labels that an instance puts on the project
+    # containers it creates (spec section 6.17, item 4).
+    labels:
+      acc.app: agent-command-center
+      acc.app.instance: daily
+    # Publish only on the host's 127.0.0.1 (spec section 10, item 1). Containers
+    # reach this port through host.docker.internal:4317 (spike 2).
+    ports:
+      - "127.0.0.1:${ACC_HOST_PORT:-4317}:4317"
+    environment:
+      ACC_INSTANCE: daily
+      ACC_PORT: "4317"
+      # Docker forwards a published port to the container's own interface, so
+      # the server must bind 0.0.0.0 inside the container. The server allows
+      # this only with the flag below. Before it listens, it asks Docker
+      # whether every binding of its port is on the host's 127.0.0.1, and it
+      # refuses to start otherwise (src/server/listen-host.ts).
+      ACC_LISTEN_HOST: 0.0.0.0
+      ACC_PUBLISHED_ON_HOST_LOOPBACK: "1"
+      ACC_SELF_CONTAINER: ${ACC_CONTAINER_NAME:-acc-daily}
+      # Host paths for path translation (spec sections 6.5 and 7.4).
+      HOST_WORKSPACE_DIR: ${HOST_WORKSPACE_DIR:?Set HOST_WORKSPACE_DIR in deploy/.env}
+      HOST_USERPROFILE: ${HOST_USERPROFILE:?Set HOST_USERPROFILE in deploy/.env}
+      # Claude and Vertex, as in the dev container (spec section 7.4). An empty
+      # ANTHROPIC_VERTEX_PROJECT_ID turns indexing off. Only tests use that.
+      CLAUDE_CONFIG_DIR: /home/vscode/.claude
+      CLAUDE_CODE_USE_VERTEX: ${CLAUDE_CODE_USE_VERTEX:-1}
+      ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID-rice-tti-pocs}
+      CLOUD_ML_REGION: ${CLOUD_ML_REGION:-global}
+      ANTHROPIC_MODEL: claude-opus-5-5
+      ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-5
+      # The sign-in reminders use the container's time zone (spec section 6.8).
+      TZ: ${TZ:-}
+    # The same mounts as the dev container (spec section 7.3), plus the Docker
+    # socket (spec section 6.5, item 1). The data volume is acc-data, not
+    # acc-data-dev (spec sections 6.17 and 6.18).
+    volumes:
+      - type: bind
+        source: ${HOST_WORKSPACE_DIR:?Set HOST_WORKSPACE_DIR in deploy/.env}
+        target: /workspace
+      - type: volume
+        source: acc-data
+        target: /home/vscode/.local/share/agent-command-center
+      - type: volume
+        source: gcloud-config
+        target: /home/vscode/.config/gcloud
+      - type: volume
+        source: gh-config
+        target: /home/vscode/.config/gh
+      - type: volume
+        source: claude-code-config
+        target: /home/vscode/.claude
+      - type: volume
+        source: acc-ssh
+        target: /home/vscode/.ssh
+      - type: bind
+        source: ${HOST_USERPROFILE:?Set HOST_USERPROFILE in deploy/.env}/.claude/CLAUDE.md
+        target: /home/vscode/.claude/CLAUDE.md
+        read_only: true
+      - type: bind
+        source: ${HOST_USERPROFILE:?Set HOST_USERPROFILE in deploy/.env}/.claude/style-examples.md
+        target: /home/vscode/.claude/style-examples.md
+        read_only: true
+      - type: bind
+        source: ${HOST_USERPROFILE:?Set HOST_USERPROFILE in deploy/.env}/.claude/projects
+        target: /host/claude-projects
+        read_only: true
+      # The entrypoint opens this socket to vscode (deploy/entrypoint.sh).
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker-host.sock
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4317/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+# Every volume is external, so compose never creates or removes one. Even
+# "docker compose down -v" therefore keeps the database and the shared logins.
+# The dev container creates the four shared volumes. DAILY.md has the command
+# that creates acc-data.
+volumes:
+  acc-data:
+    name: ${ACC_VOLUME_DATA:-acc-data}
+    external: true
+  gcloud-config:
+    name: ${ACC_VOLUME_GCLOUD:-gcloud-config}
+    external: true
+  gh-config:
+    name: ${ACC_VOLUME_GH:-gh-config}
+    external: true
+  claude-code-config:
+    name: ${ACC_VOLUME_CLAUDE:-claude-code-config}
+    external: true
+  acc-ssh:
+    name: ${ACC_VOLUME_SSH:-acc-ssh}
+    external: true
