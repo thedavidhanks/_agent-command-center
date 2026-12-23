@@ -441,9 +441,12 @@ describe('volume project guards', () => {
     const e = await setup();
     const { project } = await cloneDemo(e);
 
+    // This test's runtime has no working Docker (milestone M22 needs the
+    // project's own container for its git), so the task still falls back to
+    // the project folder, now because that container can't start here.
     const task = await post<{ preview: { mode: string; actions: string[] } }>(e, `/api/projects/${project.id}/tasks/preview`, { name: 'fix beds' });
     expect(task.preview.mode).toBe('project_folder');
-    expect(task.preview.actions.join(' ')).toContain('is stored in ACC volume acc-dev-project-demo');
+    expect(task.preview.actions.join(' ')).toContain('The task works in the project folder inside its ACC container.');
 
     const settings = await e.app.inject({ method: 'GET', url: `/api/projects/${project.id}/settings` });
     expect(settings.statusCode).toBe(200);

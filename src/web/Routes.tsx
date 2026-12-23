@@ -15,6 +15,7 @@ import { NewTrialPage, TrialPage } from './pages/TrialPage';
 import { UsagePage } from './pages/UsagePage';
 import { usePathname } from './router';
 import { Shell } from './Shell';
+import { TerminalProvider } from './terminal-store';
 
 function Page({ pathname }: { pathname: string }) {
   if (pathname === '/' || pathname === '') return <HomePage />;
@@ -41,9 +42,11 @@ export function Routes() {
   const pathname = usePathname();
   return (
     <AlertsProvider>
-      <Shell>
-        <Page pathname={pathname} />
-      </Shell>
+      <TerminalProvider>
+        <Shell>
+          <Page pathname={pathname} />
+        </Shell>
+      </TerminalProvider>
     </AlertsProvider>
   );
 }

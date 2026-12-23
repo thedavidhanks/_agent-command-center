@@ -57,6 +57,7 @@ import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
 import { AddProjectService } from './add-project/service.js';
 import { ProjectVolumes } from './add-project/volumes.js';
 import { BitbucketService, refusingBitbucketFetch } from './bitbucket/service.js';
+import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 
 export interface AppContext {
   config: Config;
@@ -108,6 +109,8 @@ export interface AppContext {
   projectVolumes: ProjectVolumes;
   /** The Bitbucket token file, the connection test, and repo creation (milestone M19). */
   bitbucket: BitbucketService;
+  /** The browser terminal for sign-in (milestone M21). */
+  terminals: TerminalService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -131,6 +134,12 @@ export interface ContextOptions {
   runtimeGit?: RuntimeGitProbe;
   /** Runs gh in a project's runtime. M2's runtime manager provides it (spec 6.13, item 1.3). */
   commandExecutor?: CommandExecutor;
+  /**
+   * Runs git and small shell commands inside a volume project's own
+   * container (milestone M22). Defaults to commandExecutor, the same
+   * executor that runs gh there.
+   */
+  volumeExec?: CommandExecutor;
   /** Replaces the system clock, for tests (milestone M4). */
   clock?: Clock;
   /** Runs commands in runtimes. Milestone M2 provides the real one. */
@@ -185,6 +194,19 @@ export interface ContextOptions {
    * `null` forces the placeholder defaults, as if no file existed.
    */
   privateDefaults?: PrivateDefaultsFile | null;
+  /**
+   * Replaces the browser terminal's parts, for tests (milestone M21). Under
+   * Vitest, the Docker Engine API is off unless a test injects a backend or
+   * sets ACC_DOCKER_TESTS=1.
+   */
+  terminals?: {
+    backend?: TtyBackend;
+    runtimes?: TerminalRuntimeSource;
+    runner?: CommandRunner;
+    image?: string;
+    maxOpen?: number;
+    idleMs?: number;
+  };
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -285,6 +307,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bus,
     runtimeGit: opts.runtimeGit ?? runtimeTasks,
     issues: new GhIssueSource(opts.commandExecutor ?? runtimeTasks),
+    volumeExec: opts.volumeExec ?? opts.commandExecutor ?? runtimeTasks,
     asana,
   });
   const clock = opts.clock ?? systemClock;
@@ -485,6 +508,38 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  // The browser terminal for sign-in (milestone M21). The browser names a
+  // purpose and an ACC id, and the terminal module picks the container.
+  const refusingBackend: TtyBackend = {
+    open: async () => {
+      throw new Error('The Docker Engine API is off in tests. Inject a terminal backend or set ACC_DOCKER_TESTS=1.');
+    },
+  };
+  const terminals = createTerminals({
+    instance: config.instance,
+    docker: opts.terminals?.runner ? new Docker(opts.terminals.runner) : runtime.docker,
+    alerts,
+    auth,
+    monitorRuntimes: opts.runtimeSource ?? runtimeMonitor,
+    runtimes: opts.terminals?.runtimes,
+    records: () => runtime.store.list(),
+    ghVolumes,
+    gcloudVolume: () => runtime.volumes.gcloud,
+    ghVolumeNames: () => ({ personal: runtime.volumes.ghPersonal, work: runtime.volumes.ghWork }),
+    ghLogins: () => {
+      const ids = settings.get('accounts.identities');
+      return { personal: ids.personal?.login ?? '', work: ids.work?.login ?? '' };
+    },
+    image: () => opts.terminals?.image ?? runtime.runnerImage,
+    extraLabels: () => runtime.extraLabels,
+    network: opts.runtime?.network ?? null,
+    backend: opts.terminals?.backend ?? (!underTest || process.env.ACC_DOCKER_TESTS === '1' ? undefined : refusingBackend),
+    clock,
+    maxOpen: opts.terminals?.maxOpen,
+    idleMs: opts.terminals?.idleMs,
+    log: opts.log,
+  });
+
   return {
     config,
     db,
@@ -516,7 +571,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     addProject,
     projectVolumes,
     bitbucket,
+    terminals,
     async close() {
+      await terminals.closeAll();
       hook.stop();
       review.stop();
       trials.stop();

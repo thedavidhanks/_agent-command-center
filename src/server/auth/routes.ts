@@ -53,9 +53,10 @@ export const signinRoutes: FastifyPluginAsync<SigninRoutesOptions> = async (app,
   );
 
   /**
-   * Dave says that he just signed in to Google. This stands in for the
-   * browser terminal, which will record the time itself (spec section 6.8,
-   * item 5). The browser terminal is not built yet (spec section 11, item 6).
+   * Dave says that he just signed in to Google (spec section 6.8, item 5).
+   * The browser terminal from milestone M21 records the time itself when its
+   * sign-in command exits with code 0, so this button covers sign-ins that
+   * Dave makes elsewhere.
    */
   app.post('/api/settings/signin/signed-in', async () => {
     auth.reminders.recordSignIn(clock.now(), 'manual');

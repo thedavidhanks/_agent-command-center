@@ -9,13 +9,15 @@ import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { ConflictError } from '../src/server/git/errors.js';
 import { proposeBranchName, shortSlug, uniqueBranchName } from '../src/server/tasks/branch-name.js';
-import { GH_ISSUE_ARGS, GhIssueSource, type CommandExecutor } from '../src/server/tasks/issues.js';
+import { GH_ISSUE_ARGS, GhIssueSource, UnavailableExecutor, type CommandExecutor } from '../src/server/tasks/issues.js';
 import { FixedRuntimeGit } from '../src/server/tasks/runtime-git.js';
-import type { TaskStartInput } from '../src/server/tasks/service.js';
+import { TaskService, type TaskStartInput } from '../src/server/tasks/service.js';
+import { TaskStore } from '../src/server/tasks/store.js';
 import type { ServerEvent } from '../src/shared/events.js';
 import type { Task, TaskPreview } from '../src/shared/tasks.js';
 import type { Project } from '../src/shared/types.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
+import { createFakeContainerExec } from './helpers/fake-container-exec.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
 import { addProjects } from './helpers/add-projects.js';
@@ -526,5 +528,173 @@ describe('task API', () => {
     expect(execFileSync('git', ['branch', '--list', 'finish'], { cwd: e.projDir, env: e.g.env, encoding: 'utf8' })).toContain('finish');
     const reopened = await e.app.inject({ method: 'PATCH', url: `/api/tasks/${task.id}`, payload: { status: 'active' } });
     expect(reopened.json().task).toMatchObject({ status: 'active', doneAt: null });
+  });
+});
+
+describe('volume project tasks (milestone M22)', () => {
+  /**
+   * Builds one volume project whose git runs through a fake "docker exec"
+   * (test/helpers/fake-container-exec.ts) against a real repo, instead of
+   * through ACC's own local git. The project's containerPath is set to that
+   * repo's real folder, the way a volume project's containerPath names the
+   * one path its own container mounts, with no separate host path to
+   * translate.
+   */
+  async function setupVolume(): Promise<{ f: Fixture; g: GitFixture; ctx: AppContext; app: FastifyInstance; project: Project; root: string }> {
+    const f = makeFixture();
+    const g = makeGitFixture(f.root);
+    const root = path.join(f.root, 'vol-demo-container');
+    g.initRepo(root, { 'CLAUDE.md': '# Vol Demo\n', 'src/app.ts': 'export const v = 1;\n' });
+    g.addBareOrigin(root, path.join(f.root, 'remotes', 'vol-demo.git'));
+
+    const exec = createFakeContainerExec(root, g.env);
+    const ctx = createContext(f.config, {
+      describer: new FakeDescriber(),
+      gitRunner: g.runner,
+      runtimeGit: new FixedRuntimeGit('git version 2.56.1'),
+      volumeExec: exec,
+    });
+    const app = await buildApp(ctx);
+    let project = ctx.store.addVolumeProject(
+      { slug: 'vol-demo', name: 'Vol Demo', volumeName: 'acc-dev-project-vol-demo', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
+      'none',
+    );
+    // A volume project's containerPath is the one path its own container
+    // mounts (DEVELOPING.md, "Add a project by git origin", item 8). This
+    // test gives it the fake's real folder directly, so git and the shell
+    // see exactly the path this test runs git against, the way the real
+    // container's own git would.
+    ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
+    project = ctx.store.get(project.id)!;
+    envs.push({ f, g, ctx, app, events: [], proj: project, projDir: root });
+    return { f, g, ctx, app, project, root };
+  }
+
+  it('creates a branch and worktree inside the container, reads them there, and removes the worktree without deleting the branch', async () => {
+    const { f, g, ctx, project, root } = await setupVolume();
+    const bareOrigin = path.join(f.root, 'remotes', 'vol-demo.git');
+
+    const preview = await ctx.tasks.preview(project.id, { name: 'Add dark mode' });
+    expect(preview).toMatchObject({
+      mode: 'worktree',
+      branch: 'add-dark-mode',
+      branchExists: false,
+      base: 'main',
+      relativePaths: true,
+      problems: [],
+    });
+    expect(preview.actions.join(' ')).toContain('is stored in ACC volume acc-dev-project-vol-demo');
+
+    const task = await ctx.tasks.create(project.id, { name: 'Add dark mode', planKey: preview.planKey });
+    expect(task).toMatchObject({
+      mode: 'worktree',
+      branch: 'add-dark-mode',
+      worktreeRelPath: '.claude/worktrees/add-dark-mode',
+      worktreeRelative: true,
+    });
+
+    const wt = path.join(root, '.claude', 'worktrees', 'add-dark-mode');
+    expect(existsSync(wt)).toBe(true);
+    expect(g.git(root, 'config', '--get', 'extensions.relativeworktrees')).toBe('true');
+    expect(readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8')).toContain('.claude/worktrees/');
+    expect(ctx.tasks.workingFolder(task.id)).toMatchObject({
+      relPath: '.claude/worktrees/add-dark-mode',
+      accPath: path.join(root, '.claude', 'worktrees', 'add-dark-mode'),
+      branch: 'add-dark-mode',
+      worktreeRelative: true,
+    });
+
+    // The branch and worktree lists, and the file views, all read through
+    // the container (the fake exec), the same as for a workspace project.
+    g.commit(wt, 'dark mode', { 'src/app.ts': 'export const v = 2;\n' });
+    const changes = await ctx.tasks.changes(task.id);
+    expect(changes.files.map((x) => x.path)).toEqual(['src/app.ts']);
+    expect((await ctx.tasks.diff(task.id, 'src/app.ts')).diff).toContain('+export const v = 2;');
+    expect((await ctx.tasks.tree(task.id)).entries.map((x) => x.name)).toEqual(['src', 'CLAUDE.md']);
+    expect((await ctx.tasks.file(task.id, 'src/app.ts')).content).toBe('export const v = 2;\n');
+    expect((await ctx.tasks.file(task.id, 'src/app.ts', 'main')).content).toBe('export const v = 1;\n');
+
+    const branches = await ctx.tasks.branches(project.id);
+    expect(branches.local.map((b) => b.name).sort()).toEqual(['add-dark-mode', 'main']);
+    const worktrees = await ctx.tasks.worktrees(project.id);
+    expect(worktrees.map((w) => [w.kind, w.relPath, w.taskId])).toEqual([
+      ['main', '', null],
+      ['task', '.claude/worktrees/add-dark-mode', task.id],
+    ]);
+
+    // Finish and remove the worktree through the container. ACC never
+    // deletes the branch and never pushes it (spec section 6.13, item 11).
+    const remoteRefsBefore = g.git(bareOrigin, 'for-each-ref');
+    const report = await ctx.tasks.markDone(task.id);
+    expect(report.unpushed).toMatchObject({ branch: 'add-dark-mode', hasRemotes: true });
+    expect(report.canRemoveWorktree).toBe(true);
+    const after = await ctx.tasks.removeWorktree(task.id);
+    expect(existsSync(wt)).toBe(false);
+    expect(after.task.worktreeRemovedAt).not.toBeNull();
+    expect(g.git(root, 'branch', '--list', 'add-dark-mode')).toContain('add-dark-mode');
+    expect(g.git(bareOrigin, 'for-each-ref')).toBe(remoteRefsBefore);
+  });
+
+  it('reports a problem, instead of crashing, when the container cannot confirm the folder', async () => {
+    const f = makeFixture();
+    const g = makeGitFixture(f.root);
+    const root = path.join(f.root, 'vol-broken-container');
+    g.initRepo(root, { 'CLAUDE.md': '# Broken\n' });
+    const ctx = createContext(f.config, {
+      describer: new FakeDescriber(),
+      gitRunner: g.runner,
+      runtimeGit: new FixedRuntimeGit('git version 2.56.1'),
+      volumeExec: { run: async () => ({ exitCode: 1, stdout: '', stderr: 'the container is not running' }) },
+    });
+    const app = await buildApp(ctx);
+    let project = ctx.store.addVolumeProject(
+      { slug: 'vol-broken', name: 'Vol Broken', volumeName: 'acc-dev-project-vol-broken', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
+      'none',
+    );
+    ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
+    project = ctx.store.get(project.id)!;
+    envs.push({ f, g, ctx, app, events: [], proj: project, projDir: root });
+
+    // The container can't even confirm the folder exists, so the preview
+    // reports a problem instead of silently offering a project-folder task.
+    const preview = await ctx.tasks.preview(project.id, { name: 'Add dark mode' });
+    expect(preview.mode).toBe('project_folder');
+    expect(preview.problems).toEqual(['The project folder is missing.']);
+  });
+
+  it('falls back to the project folder, with no blocking problem, when ACC has no executor for the container at all', async () => {
+    const f = makeFixture();
+    const g = makeGitFixture(f.root);
+    const root = path.join(f.root, 'vol-unwired-container');
+    g.initRepo(root, { 'CLAUDE.md': '# Unwired\n' });
+    // No volumeExec and no commandExecutor override: context.ts always
+    // falls back to its own RuntimeTaskAdapter, so this test builds the
+    // TaskService directly instead, the one way to see ACC with no executor
+    // for a volume project's container at all.
+    const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner, runtimeGit: new FixedRuntimeGit('git version 2.56.1') });
+    const app = await buildApp(ctx);
+    let project = ctx.store.addVolumeProject(
+      { slug: 'vol-unwired', name: 'Vol Unwired', volumeName: 'acc-dev-project-vol-unwired', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
+      'none',
+    );
+    ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
+    project = ctx.store.get(project.id)!;
+    envs.push({ f, g, ctx, app, events: [], proj: project, projDir: root });
+
+    // A bare TaskService with no volumeExec at all, the one way to see ACC
+    // with no executor for a volume project's container (milestone M22).
+    const bareTasks = new TaskService({
+      store: ctx.store,
+      tasks: new TaskStore(ctx.db),
+      git: ctx.git,
+      bus: ctx.bus,
+      runtimeGit: new FixedRuntimeGit('git version 2.56.1'),
+      issues: new GhIssueSource(new UnavailableExecutor()),
+    });
+    const preview = await bareTasks.preview(project.id, { name: 'Add dark mode' });
+    expect(preview.mode).toBe('project_folder');
+    expect(preview.problems).toEqual([]);
+    expect(preview.actions.join(' ')).toContain('The task works in the project folder inside its ACC container.');
+    expect(preview.actions.join(' ')).toContain("ACC has no way to run git inside this project's own container yet.");
   });
 });
