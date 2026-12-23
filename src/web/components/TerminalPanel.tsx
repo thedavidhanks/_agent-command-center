@@ -166,7 +166,13 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
     return () => clearTimeout(t);
   }, [secondsLeft, onClose]);
 
-  const keepOpen = () => setSecondsLeft(null);
+  // Keep it open removes the row that holds the button Dave just used, which
+  // would otherwise drop focus to <body>. Move focus to Close first, the same
+  // control Escape already sends focus to, so it never goes missing.
+  const keepOpen = () => {
+    closeButton.current?.focus();
+    setSecondsLeft(null);
+  };
 
   const apply = (next: TerminalPhase) => {
     if (next === phaseRef.current) return;

@@ -114,8 +114,10 @@ describe('terminal panel logic', () => {
     expect(autoClosesOn({ kind: 'error', message: 'Docker said no.' })).toBe(false);
     expect(autoClosesOn({ kind: 'connected' })).toBe(false);
 
-    expect(countdownLabel(5)).toBe('Closing in 5 seconds');
+    // Both the visible countdown and the one-time announcement read off the
+    // same AUTOCLOSE_SECONDS constant, so changing it needs no other edit.
+    expect(countdownLabel(AUTOCLOSE_SECONDS)).toBe(`Closing in ${AUTOCLOSE_SECONDS} seconds`);
     expect(countdownLabel(1)).toBe('Closing in 1 second');
-    expect(countdownAnnouncement(AUTOCLOSE_SECONDS)).toBe('This terminal will close itself in 5 seconds. Select Keep it open to stay open.');
+    expect(countdownAnnouncement(AUTOCLOSE_SECONDS)).toBe(`This terminal will close itself in ${AUTOCLOSE_SECONDS} seconds. Select Keep it open to stay open.`);
   });
 });

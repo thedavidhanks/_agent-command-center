@@ -149,8 +149,11 @@ export function keepTail(buffer: string, chunk: string, max = 16_384): string {
   return next.length > max ? next.slice(next.length - max) : next;
 }
 
-/** How long the panel waits before it closes itself after a successful sign-in (milestone M26). */
-export const AUTOCLOSE_SECONDS = 5;
+/** How long the panel waits before it closes itself after a successful sign-in (milestone M26).
+ * Dave set this to 20 seconds on 2026-12-23 at 20:10 UTC, so "Keep it open" has enough time to
+ * reach and use from the keyboard; WCAG 2.2.1 (Timing Adjustable) still holds because that
+ * button turns the timeout off outright, not just extends it. */
+export const AUTOCLOSE_SECONDS = 20;
 
 /** True only for a clean exit, so an error, a non-zero exit, or a disconnect never auto-closes the panel. */
 export function autoClosesOn(p: TerminalPhase): boolean {
