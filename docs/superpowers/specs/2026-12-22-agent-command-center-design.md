@@ -1593,41 +1593,25 @@ An agent built and tested the dev container on the Windows desktop.
 
 ## 11. Left to the builder
 
-1. The exact SQLite schema. The build answered this on 2026-12-23. The
-   migrations in `src/server/db/migrations/` hold the schema.
-2. The message format between the server and the browser. The build
-   answered this on 2026-12-23. The server sends every event-bus event as JSON
-   over the `/ws` WebSocket. `src/shared/events.ts` defines the events.
-3. The visual design, which comes from the `impeccable` skill. The build
-   answered this on 2026-12-23. `src/web/DESIGN.md` records the visual system.
-4. The fix for path translation chosen by the Phase 2 spike. Spike 1
-   answered this on 2026-12-23. ACC substitutes host values into a copy of
-   `devcontainer.json` and passes it with `--override-config`. Section 12
-   lists this call for Dave's review.
+1. The exact SQLite schema.
+2. The message format between the server and the browser.
+3. The visual design, which comes from the `impeccable` skill.
+4. The fix for path translation chosen by the Phase 2 spike.
 5. The exact `AskUserQuestion` answer format, confirmed against the SDK guide.
-   Spike 4 answered this on 2026-12-23. The `answers` map keys each exact
-   question text to the chosen label. A multi-select answer joins its labels
-   with `", "`.
 6. How the browser terminal for sign-in works, such as `xterm.js` over a
    `docker exec` session.
 7. The language of the outside-session hook. The hook must run in every one
    of Dave's dev containers and on both hosts, Windows and macOS, without
    new installs.
    The builder checks which of Node, Python, and `curl` each container has.
-   Spike 6 answered this on 2026-12-23. The hook is one dependency-free Node
-   file, because all 26 of Dave's dev container images have `node`.
 8. A short spike that confirms a dev container reaches the app at
    `host.docker.internal:4317` while the app's port is bound to the host's
    `127.0.0.1`. If it doesn't, the builder puts the app and the containers on
-   a shared Docker network. Spike 2 answered this on 2026-12-23 for the daily
-   instance only. A container reaches a port that Docker publishes on the
-   host's `127.0.0.1` through `host.docker.internal`. Nobody has tested the
-   development instance's options.
+   a shared Docker network.
 9. The hook's time limit. Claude Code ends a hook at its `timeout` setting,
    so the limit must be long enough for Dave to answer. The control center's
    plan `2026-12-15-a-longer-wait-for-a-person-plan.md` covers the same
-   problem. Spike 7 answered this on 2026-12-23. The hook registers
-   `"timeout": 259200` and ends itself one minute earlier.
+   problem.
 10. How Dave signs in to Salesforce from a container. The `sf org login web`
     command waits for a browser callback on port 1717, so the container must
     forward that port. The builder may use the device login flow instead.
@@ -1635,47 +1619,24 @@ An agent built and tested the dev container on the Windows desktop.
 12. What ACC does when a project's container has git older than 2.48. One
     choice is to run worktree commands in ACC's own container, which ACC
     controls. Another is to repair the paths with `git worktree repair`.
-    The build answered this on 2026-12-23. ACC's own git creates every task
-    worktree. ACC uses relative paths only when the runtime has git 2.48 or
-    later. Otherwise it uses absolute paths and runs `git worktree repair`
-    before its own git operations on the worktree.
 13. The exact `vscode://` link formats for opening a dev container and for
-    attaching to a running container. The build partly answered this on
-    2026-12-23. `src/server/history/vscode-links.ts` builds the formats from
-    spike 8. Dave has not tested the links on his machines, so each link
-    carries an "unverified" note.
+    attaching to a running container.
 14. Confirming that `claude --resume` keeps the same session ID by default.
-    The CLI's `--fork-session` option implies that it does. Spike 8
-    answered this on 2026-12-23. `claude --resume <id>` keeps the session ID.
-    The live history test confirmed it again.
+    The CLI's `--fork-session` option implies that it does.
 15. Confirming which Sonnet and Haiku model IDs the Vertex project
-    `rice-tti-pocs` offers. Spike 5 answered this on 2026-12-23. The defaults
-    are `claude-sonnet-5-6` and `claude-haiku-4-5`. No Haiku 5 model exists
-    in the project.
+    `rice-tti-pocs` offers.
 16. How ACC reads per-helper token use and duration from the SDK message
-    stream. Spike 9 answered this on 2026-12-23. ACC reads the Agent tool's
-    result and the task system messages and joins them on `tool_use_id`.
+    stream.
 17. How ACC passes project agents and skills to a session. Two candidates
     are the SDK's `agents` option and a local plugin that ACC copies into
-    the container. The build answered this on 2026-12-23. Project agents go
-    to the SDK's `agents` option. Project skills go into a temporary local
-    plugin under `/tmp/acc/skills/` in the runtime container.
+    the container.
 18. How the baseline `PreToolUse` check decides that a command targets a
-    base branch or a production target. The build answered this on
-    2026-12-23. `checkBaseline()` in `src/server/prompts/baseline.ts` runs
-    raw text checks first and then judges each parsed simple command. It
-    denies a Salesforce deploy to an org that the project names as
-    production. `docs/build/DEVELOPING.md` lists its rules and its limits.
+    base branch or a production target.
 19. The exact names of the SDK's Linux x64 and arm64 binary packages, and how
-    the app's image includes both. Spike 3 answered this on 2026-12-23. The
-    packages are `@anthropic-ai/claude-agent-sdk-linux-x64`, `-linux-arm64`,
-    `-linux-x64-musl`, and `-linux-arm64-musl`. The daily image fetches all
-    four with `npm pack` at the SDK's locked version.
+    the app's image includes both.
 20. How the Playwright add-on gets a browser on arm64. Google Chrome has no
     Linux arm64 build, so containers on the MacBook need Playwright's own
-    Chromium. The build answered this on 2026-12-23. The Playwright add-on
-    installs Playwright's own Chromium, which has Linux builds for x64 and
-    arm64. Nobody has tested the add-on on the MacBook yet.
+    Chromium.
 
 ## 12. Calls made without Dave's explicit decision
 
@@ -1815,8 +1776,7 @@ Each item waits for Dave's review. The items come from three sources.
     item 2 of the capability check (section 6.4).
 64. The spikes settle section 11 items 4, 5, 7, 9, 14, 15, 16, and 19. They
     settle item 8 for the daily instance only. Item 13 still needs one test
-    on Dave's desktop. Section 11 now carries a dated note on each answered
-    item.
+    on Dave's desktop.
 65. The outside-session hook is one dependency-free Node file. Every one of
     Dave's 26 dev container images has `node`. The spikes also proposed that
     the settings page check for Node on the Mac (section 11, item 7).
