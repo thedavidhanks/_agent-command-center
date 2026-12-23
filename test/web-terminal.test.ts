@@ -118,6 +118,8 @@ describe('terminal panel logic', () => {
     // same AUTOCLOSE_SECONDS constant, so changing it needs no other edit.
     expect(countdownLabel(AUTOCLOSE_SECONDS)).toBe(`Closing in ${AUTOCLOSE_SECONDS} seconds`);
     expect(countdownLabel(1)).toBe('Closing in 1 second');
-    expect(countdownAnnouncement(AUTOCLOSE_SECONDS)).toBe(`This terminal will close itself in ${AUTOCLOSE_SECONDS} seconds. Select Keep it open to stay open.`);
+    expect(countdownAnnouncement(AUTOCLOSE_SECONDS)).toBe(
+      `This terminal will close itself in ${AUTOCLOSE_SECONDS} seconds. Select Keep it open to stay open, or Close now to close it right away.`,
+    );
   });
 });
