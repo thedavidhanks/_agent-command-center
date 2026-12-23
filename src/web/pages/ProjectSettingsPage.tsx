@@ -1,0 +1,1056 @@
+// The project settings page (spec sections 6.12 items 4 and 5, 6.16 item 4,
+// and 6.7 item 19). The left column shows what the project's files set up:
+// plugins, skills, agents, MCP servers, permissions, and CLAUDE.md. Dave
+// gathers file changes into one draft, previews the unified diffs, and applies
+// them with the preview's plan key (CLAUDE.md rule 2). The right column holds
+// settings that live only in ACC's database. Those save at once and say what
+// changed.
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import type { CatalogItem, PermissionBundle } from '../../shared/catalog';
+import type {
+  FieldChange,
+  ProductionTarget,
+  ProjectSettingsView,
+  SettingsChangePreview,
+  SettingsFileChange,
+} from '../../shared/creation';
+import type { Account, Project } from '../../shared/types';
+import { subscribeEvents } from '../api';
+import { CopyButton } from '../components/CopyButton';
+import { localTime, plural } from '../lib/format';
+import {
+  applyLabel,
+  creationChoices,
+  describeFieldChanges,
+  inChange,
+  isEmptyChange,
+  toggleInChange,
+  withClaudeMd,
+} from '../lib/phase3-logic';
+import { catalogApi, HttpError, settingsApi, type AccProjectAgent, type ProviderInput } from '../phase3-api';
+import { Link } from '../router';
+import { tasksApi } from '../tasks-api';
+import { DiffView } from './TaskPage';
+
+type Saved = { text: string[]; error: boolean } | null;
+
+function SavedNote({ saved }: { saved: Saved }) {
+  if (!saved) return null;
+  return (
+    <div role={saved.error ? 'alert' : 'status'} className={saved.error ? 'error' : 'saved-note'} data-testid="saved-note">
+      {saved.text.map((t) => (
+        <p key={t}>{t}</p>
+      ))}
+    </div>
+  );
+}
+
+/** Runs a database-only save and turns its `changes` into sentences. */
+function useSave(onDone: () => void) {
+  const [saved, setSaved] = useState<Saved>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (p: Promise<{ changes: FieldChange[] }>) => {
+    setBusy(true);
+    p.then(
+      (r) => {
+        setSaved({ text: describeFieldChanges(r.changes), error: false });
+        onDone();
+      },
+      (e: Error) => setSaved({ text: [e.message], error: true }),
+    ).finally(() => setBusy(false));
+  };
+  return { saved, busy, run };
+}
+
+// ---- File sections ----------------------------------------------------------------
+
+interface DraftProps {
+  view: ProjectSettingsView;
+  change: SettingsFileChange;
+  setChange: (c: SettingsFileChange) => void;
+  approved: { plugins: CatalogItem[]; mcpServers: CatalogItem[] };
+  bundles: PermissionBundle[];
+}
+
+function PluginsSection({ view, change, setChange, approved }: DraftProps) {
+  const [pick, setPick] = useState('');
+  const id = useId();
+  const installed = new Set(view.plugins.map((p) => p.key));
+  const addable = approved.plugins.filter((p) => !installed.has(p.key));
+  const adding = (change.enablePlugins ?? []).filter((k) => !installed.has(k));
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="plugins-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Plugins, skills, and agents</h2>
+        <span className="panel-sub">
+          <code className="code-inline">.claude/settings.json</code>
+        </span>
+      </div>
+      {view.plugins.length === 0 ? (
+        <p className="hint">The settings file turns on no plugins.</p>
+      ) : (
+        <ul className="setting-list">
+          {view.plugins.map((p) => {
+            const field = p.enabled ? 'disablePlugins' : 'enablePlugins';
+            const marked = inChange(change, field, p.key);
+            return (
+              <li key={p.key} className={`setting-row${marked ? ' is-marked' : ''}`}>
+                <div className="setting-main">
+                  <span className="setting-name">{p.key}</span>
+                  <span className="strip-meta">
+                    <span className={`tag tag--${p.enabled ? 'ok' : 'neutral'}`}>{p.enabled ? 'On' : 'Off'}</span>
+                    {p.reviewState && <span className={`state-tag state-tag--${p.reviewState}`}>{p.reviewState}</span>}
+                    {p.catalogId === null && <span className="tag tag--warn">not in the catalog</span>}
+                  </span>
+                  {(p.skills.length > 0 || p.agents.length > 0) && (
+                    <span className="hint">
+                      {p.skills.length > 0 && `Skills: ${p.skills.join(', ')}.`} {p.agents.length > 0 && `Agents: ${p.agents.join(', ')}.`}
+                    </span>
+                  )}
+                </div>
+                <label className="choice mark-choice">
+                  <input
+                    type="checkbox"
+                    checked={marked}
+                    onChange={() => setChange(toggleInChange(change, field, p.key))}
+                    aria-label={`${p.enabled ? 'Turn off' : 'Turn on'} ${p.key}`}
+                  />
+                  <span aria-hidden="true">{p.enabled ? 'Turn off' : 'Turn on'}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding.length > 0 && (
+        <ul className="setting-list">
+          {adding.map((k) => (
+            <li key={k} className="setting-row is-marked">
+              <div className="setting-main">
+                <span className="setting-name">{k}</span>
+                <span className="hint">The change turns on this approved plugin.</span>
+              </div>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setChange(toggleInChange(change, 'enablePlugins', k))}>
+                Drop from the change
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="inline-add">
+        <label htmlFor={`${id}-add`} className="visually-hidden">
+          Approved plugin to turn on
+        </label>
+        <select id={`${id}-add`} value={pick} onChange={(e) => setPick(e.target.value)} disabled={addable.length === 0}>
+          <option value="">{addable.length ? 'Pick an approved plugin' : 'Every approved plugin is listed already'}</option>
+          {addable.map((p) => (
+            <option key={p.key} value={p.key} disabled={adding.includes(p.key)}>
+              {p.key}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!pick}
+          onClick={() => {
+            if (!inChange(change, 'enablePlugins', pick)) setChange(toggleInChange(change, 'enablePlugins', pick));
+            setPick('');
+          }}
+        >
+          Add to the change
+        </button>
+      </div>
+      {(view.projectSkills.length > 0 || view.projectAgents.length > 0) && (
+        <dl className="facts">
+          {view.projectSkills.length > 0 && (
+            <div className="facts-row">
+              <dt>Project skills</dt>
+              <dd>{view.projectSkills.join(', ')}</dd>
+            </div>
+          )}
+          {view.projectAgents.length > 0 && (
+            <div className="facts-row">
+              <dt>Project agents</dt>
+              <dd>{view.projectAgents.join(', ')}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+function McpSection({ view, change, setChange, approved }: DraftProps) {
+  const [pick, setPick] = useState('');
+  const id = useId();
+  const names = new Set(view.mcpServers.map((m) => m.name));
+  const addable = approved.mcpServers.filter((m) => !names.has(m.name));
+  const adding = change.addMcpServers ?? [];
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`}>
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>MCP servers</h2>
+        <span className="panel-sub">
+          <code className="code-inline">.mcp.json</code> and plugins
+        </span>
+      </div>
+      {view.mcpServers.length === 0 ? (
+        <p className="hint">The project has no MCP servers.</p>
+      ) : (
+        <ul className="setting-list">
+          {view.mcpServers.map((m) => {
+            const marked = m.source === '.mcp.json' && inChange(change, 'removeMcpServers', m.name);
+            return (
+              <li key={`${m.source}-${m.name}`} className={`setting-row${marked ? ' is-marked' : ''}`}>
+                <div className="setting-main">
+                  <span className="setting-name">{m.name}</span>
+                  <span className="hint">{m.source === 'plugin' ? `From the plugin ${m.plugin}.` : 'From .mcp.json.'}</span>
+                </div>
+                {m.source === '.mcp.json' && (
+                  <label className="choice mark-choice">
+                    <input
+                      type="checkbox"
+                      checked={marked}
+                      onChange={() => setChange(toggleInChange(change, 'removeMcpServers', m.name))}
+                      aria-label={`Remove ${m.name}`}
+                    />
+                    <span aria-hidden="true">Remove</span>
+                  </label>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding.length > 0 && (
+        <ul className="setting-list">
+          {adding.map((k) => (
+            <li key={k} className="setting-row is-marked">
+              <div className="setting-main">
+                <span className="setting-name">{approved.mcpServers.find((m) => m.key === k)?.name ?? k}</span>
+                <span className="hint">The change adds this approved server to .mcp.json.</span>
+              </div>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setChange(toggleInChange(change, 'addMcpServers', k))}>
+                Drop from the change
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="inline-add">
+        <label htmlFor={`${id}-add`} className="visually-hidden">
+          Approved MCP server to add
+        </label>
+        <select id={`${id}-add`} value={pick} onChange={(e) => setPick(e.target.value)} disabled={addable.length === 0}>
+          <option value="">{addable.length ? 'Pick an approved MCP server' : 'No other approved MCP server'}</option>
+          {addable.map((m) => (
+            <option key={m.key} value={m.key} disabled={adding.includes(m.key)}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!pick}
+          onClick={() => {
+            if (!inChange(change, 'addMcpServers', pick)) setChange(toggleInChange(change, 'addMcpServers', pick));
+            setPick('');
+          }}
+        >
+          Add to the change
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function RuleRows({ rules, field, change, setChange }: { rules: string[]; field: 'removeAllow' | 'removeDeny'; change: SettingsFileChange; setChange: (c: SettingsFileChange) => void }) {
+  if (rules.length === 0) return <p className="hint">None.</p>;
+  return (
+    <ul className="rule-rows">
+      {rules.map((r) => {
+        const marked = inChange(change, field, r);
+        return (
+          <li key={r} className={marked ? 'is-marked' : undefined}>
+            <code className="code-inline">{r}</code>
+            <label className="choice mark-choice">
+              <input type="checkbox" checked={marked} onChange={() => setChange(toggleInChange(change, field, r))} aria-label={`Remove ${r}`} />
+              <span aria-hidden="true">Remove</span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function PermissionsSection({ view, change, setChange, bundles }: DraftProps) {
+  const [behavior, setBehavior] = useState<'allow' | 'deny'>('allow');
+  const [rule, setRule] = useState('');
+  const [bundle, setBundle] = useState('');
+  const id = useId();
+  const local = view.files.settingsLocal;
+  const added = [...(change.addAllow ?? []).map((r) => ['allow', r] as const), ...(change.addDeny ?? []).map((r) => ['deny', r] as const)];
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`}>
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Permissions</h2>
+        <span className="panel-sub">
+          {view.permissions.defaultMode ? `Default mode ${view.permissions.defaultMode}` : 'No default mode set'}
+        </span>
+      </div>
+      <div className="perm-grid">
+        <div>
+          <h3 className="rules-title">Allow</h3>
+          <RuleRows rules={view.permissions.allow} field="removeAllow" change={change} setChange={setChange} />
+        </div>
+        <div>
+          <h3 className="rules-title">Deny</h3>
+          <RuleRows rules={view.permissions.deny} field="removeDeny" change={change} setChange={setChange} />
+        </div>
+        {view.permissions.ask.length > 0 && (
+          <div>
+            <h3 className="rules-title">Ask</h3>
+            <ul className="rule-rows">
+              {view.permissions.ask.map((r) => (
+                <li key={r}>
+                  <code className="code-inline">{r}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {added.length > 0 && (
+        <ul className="setting-list">
+          {added.map(([b, r]) => (
+            <li key={`${b}-${r}`} className="setting-row is-marked">
+              <div className="setting-main">
+                <span>
+                  The change adds the {b} rule <code className="code-inline">{r}</code>.
+                </span>
+              </div>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setChange(toggleInChange(change, b === 'allow' ? 'addAllow' : 'addDeny', r))}>
+                Drop from the change
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="inline-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const r = rule.trim();
+          if (!r) return;
+          const field = behavior === 'allow' ? 'addAllow' : 'addDeny';
+          if (!inChange(change, field, r)) setChange(toggleInChange(change, field, r));
+          setRule('');
+        }}
+      >
+        <label htmlFor={`${id}-beh`} className="visually-hidden">
+          Rule list
+        </label>
+        <select id={`${id}-beh`} value={behavior} onChange={(e) => setBehavior(e.target.value as 'allow' | 'deny')} className="narrow">
+          <option value="allow">Allow</option>
+          <option value="deny">Deny</option>
+        </select>
+        <label htmlFor={`${id}-rule`} className="visually-hidden">
+          Permission rule for the settings file
+        </label>
+        <input id={`${id}-rule`} className="mono" value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Bash(npm test:*)" spellCheck={false} />
+        <button type="submit" className="btn btn-sm" disabled={!rule.trim()}>
+          Add to the change
+        </button>
+      </form>
+      <div className="inline-add">
+        <label htmlFor={`${id}-bun`} className="visually-hidden">
+          Bundle to merge
+        </label>
+        <select id={`${id}-bun`} value={bundle} onChange={(e) => setBundle(e.target.value)}>
+          <option value="">Merge a permission bundle</option>
+          {bundles.map((b) => (
+            <option key={b.id} value={b.name} disabled={inChange(change, 'addBundles', b.name)}>
+              {b.name} ({b.allow.length} allow, {b.deny.length} deny)
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!bundle}
+          onClick={() => {
+            if (!inChange(change, 'addBundles', bundle)) setChange(toggleInChange(change, 'addBundles', bundle));
+            setBundle('');
+          }}
+        >
+          Add to the change
+        </button>
+      </div>
+      {(change.addBundles ?? []).length > 0 && (
+        <p className="hint">
+          The change merges {(change.addBundles ?? []).join(', ')}.{' '}
+          <button type="button" className="link" onClick={() => setChange({ ...change, addBundles: undefined })}>
+            Drop the bundles
+          </button>
+        </p>
+      )}
+      <details className="more">
+        <summary>
+          <code className="code-inline">.claude/settings.local.json</code> {local.exists ? '(read-only)' : '(none)'}
+        </summary>
+        <p className="hint">ACC never changes this file. It holds Dave's own local rules.</p>
+        {local.exists && <pre className="code-block">{local.error ?? JSON.stringify(local.json, null, 2)}</pre>}
+      </details>
+    </section>
+  );
+}
+
+function ClaudeMdSection({ view, change, setChange }: DraftProps) {
+  const id = useId();
+  const current = view.files.claudeMd.content;
+  const value = change.claudeMd ?? current ?? '';
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`}>
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>CLAUDE.md</h2>
+        <span className="panel-sub">{view.files.claudeMd.exists ? 'The repo file' : 'The file does not exist yet'}</span>
+        {change.claudeMd !== undefined && (
+          <div className="panel-tools">
+            <button type="button" className="btn btn-sm btn-quiet" onClick={() => setChange(withClaudeMd(change, current ?? '', current))}>
+              Undo the edits
+            </button>
+          </div>
+        )}
+      </div>
+      <label htmlFor={`${id}-md`} className="visually-hidden">
+        CLAUDE.md text
+      </label>
+      <textarea id={`${id}-md`} className="mono claude-md" rows={10} value={value} onChange={(e) => setChange(withClaudeMd(change, e.target.value, current))} spellCheck={false} />
+      <p className="hint">An edit here changes the repo file after you preview and apply it. A task's worktree sees it only after you commit it.</p>
+    </section>
+  );
+}
+
+function ChangePanel({
+  projectId,
+  change,
+  onApplied,
+  onDiscard,
+  anchor,
+  preview,
+  setPreview,
+}: {
+  projectId: number;
+  change: SettingsFileChange;
+  onApplied: (written: string[]) => void;
+  onDiscard: () => void;
+  anchor: RefObject<HTMLElement | null>;
+  preview: SettingsChangePreview | null;
+  setPreview: (p: SettingsChangePreview | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const id = useId();
+  const empty = isEmptyChange(change);
+
+  const apply = () => {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    settingsApi.apply(projectId, change, preview.planKey).then(
+      (r) => {
+        setStale(false);
+        onApplied(r.written);
+      },
+      (e: HttpError) => {
+        const fresh = e instanceof HttpError ? e.preview<SettingsChangePreview>() : null;
+        if (fresh) {
+          setPreview(fresh);
+          setStale(true);
+        }
+        setError(e.message);
+      },
+    ).finally(() => setBusy(false));
+  };
+
+  return (
+    <section className="panel change-panel" aria-labelledby={`${id}-t`} ref={anchor as RefObject<HTMLElement>} tabIndex={-1} data-testid="change-panel">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Preview and apply the file change</h2>
+      </div>
+      {!preview ? (
+        <p className="hint">{empty ? 'Pick changes in the sections above. ACC writes nothing until you apply a preview.' : 'Press Preview the change to see the diffs.'}</p>
+      ) : (
+        <div className="change-preview" data-testid="settings-preview">
+          {stale && (
+            <p className="notice" role="status" data-testid="stale-plan">
+              A file changed after you saw the preview, so ACC wrote nothing. This is the new preview. Check it again before you apply.
+            </p>
+          )}
+          <ol className="preview-actions">
+            {preview.description.map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ol>
+          {preview.warnings.length > 0 && (
+            <ul className="notice plain-list">
+              {preview.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+          {preview.problems.length > 0 && (
+            <ul className="error-list" role="alert">
+              {preview.problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          )}
+          {preview.files.map((f) => (
+            <div key={f.path} className="file-change">
+              <h3 className="file-title">
+                <code className="code-inline">{f.path}</code> {f.existed ? 'changes' : 'is new'}
+              </h3>
+              <DiffView diff={{ diff: f.diff, truncated: false }} />
+            </div>
+          ))}
+          {preview.files.length === 0 && <p className="hint">The change leaves every file as it is.</p>}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        {preview && (
+          <button
+            type="button"
+            className="btn btn-primary btn-start"
+            onClick={apply}
+            disabled={busy || preview.problems.length > 0 || preview.files.length === 0}
+            data-testid="apply-change"
+          >
+            {busy ? 'Writing…' : applyLabel(preview.files.map((f) => f.path))}
+          </button>
+        )}
+        {!empty && (
+          <button type="button" className="btn btn-quiet" onClick={onDiscard}>
+            Discard the change
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ---- Database-only sections ----------------------------------------------------
+
+function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
+  const [account, setAccount] = useState<Account>(view.account);
+  const [kind, setKind] = useState<'default' | 'vertex'>(view.provider.kind);
+  const [prov, setProv] = useState({
+    projectId: view.provider.env.ANTHROPIC_VERTEX_PROJECT_ID ?? '',
+    region: view.provider.env.CLOUD_ML_REGION ?? '',
+    model: view.provider.model ?? '',
+  });
+  const acct = useSave(onSaved);
+  const provider = useSave(onSaved);
+  const id = useId();
+
+  const saveProvider = () => {
+    const input: ProviderInput | null =
+      kind === 'default' ? null : { kind: 'vertex', projectId: prov.projectId.trim() || null, region: prov.region.trim() || null, model: prov.model.trim() || null };
+    provider.run(settingsApi.setProvider(view.projectId, input));
+  };
+
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="account-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Account, provider, and remote</h2>
+        <span className="tag">saves at once</span>
+      </div>
+      <dl className="facts">
+        <div className="facts-row">
+          <dt>GitHub login</dt>
+          <dd>{view.githubLogin ? <code className="code-inline">{view.githubLogin}</code> : 'None, because the account is none'}</dd>
+        </div>
+        <div className="facts-row">
+          <dt>Remote</dt>
+          <dd>{view.remote ? <code className="code-inline">{view.remote}</code> : 'No remote'}</dd>
+        </div>
+        {view.creation && (
+          <div className="facts-row">
+            <dt>Created by ACC</dt>
+            <dd>
+              {localTime(view.creation.createdAt)} with a {view.creation.remoteKind === 'nas' ? 'NAS' : 'GitHub'} remote ({view.creation.status})
+            </dd>
+          </div>
+        )}
+      </dl>
+      <form
+        className="inline-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          acct.run(settingsApi.setAccount(view.projectId, account));
+        }}
+      >
+        <label htmlFor={`${id}-acct`}>Account</label>
+        <select id={`${id}-acct`} value={account} onChange={(e) => setAccount(e.target.value as Account)} className="narrow">
+          <option value="personal">Personal</option>
+          <option value="work">Work</option>
+          <option value="none">None</option>
+        </select>
+        <button type="submit" className="btn btn-sm" disabled={acct.busy || account === view.account}>
+          Save the account
+        </button>
+      </form>
+      <p className="hint">The account picks the GitHub login and the Asana workspace. Each conversation gets only that account's GitHub token.</p>
+      <SavedNote saved={acct.saved} />
+
+      <div className="subsection">
+        <h3>Model provider</h3>
+        <fieldset className="field">
+          <legend className="visually-hidden">Model provider</legend>
+          <div className="choice-row">
+            <label className="choice">
+              <input type="radio" name={`${id}-prov`} checked={kind === 'default'} onChange={() => setKind('default')} />
+              <span>The default provider</span>
+            </label>
+            <label className="choice">
+              <input type="radio" name={`${id}-prov`} checked={kind === 'vertex'} onChange={() => setKind('vertex')} />
+              <span>A Vertex project of its own</span>
+            </label>
+          </div>
+          {kind === 'vertex' && (
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor={`${id}-pid`}>Vertex project</label>
+                <input id={`${id}-pid`} className="mono" value={prov.projectId} onChange={(e) => setProv({ ...prov, projectId: e.target.value })} placeholder="rice-tti-pocs" />
+              </div>
+              <div className="field">
+                <label htmlFor={`${id}-reg`}>Region</label>
+                <input id={`${id}-reg`} className="mono" value={prov.region} onChange={(e) => setProv({ ...prov, region: e.target.value })} placeholder="global" />
+              </div>
+              <div className="field">
+                <label htmlFor={`${id}-model`}>Model</label>
+                <input id={`${id}-model`} className="mono" value={prov.model} onChange={(e) => setProv({ ...prov, model: e.target.value })} placeholder="claude-opus-5-5" />
+              </div>
+            </div>
+          )}
+          <div className="actions">
+            <button type="button" className="btn btn-sm" onClick={saveProvider} disabled={provider.busy}>
+              Save the provider
+            </button>
+          </div>
+        </fieldset>
+        <SavedNote saved={provider.saved} />
+      </div>
+    </section>
+  );
+}
+
+function RuntimeSection({ view, projectId }: { view: ProjectSettingsView; projectId: number }) {
+  const id = useId();
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`}>
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Runtime</h2>
+        <div className="panel-tools">
+          <Link to={`/projects/${projectId}`} className="btn btn-sm btn-quiet">
+            Open the project page
+          </Link>
+        </div>
+      </div>
+      <dl className="facts">
+        <div className="facts-row">
+          <dt>Container</dt>
+          <dd>{view.runtime.choice === 'devcontainer' ? "The repo's own dev container" : view.runtime.choice === 'acc' ? 'An ACC container' : 'Not chosen yet'}</dd>
+        </div>
+        <div className="facts-row">
+          <dt>Template</dt>
+          <dd>
+            {view.runtime.template ?? 'Base image'}
+            {view.runtime.addons.length > 0 && `, with ${view.runtime.addons.join(' and ')}`}
+          </dd>
+        </div>
+      </dl>
+      <p className="hint">The project page starts the runtime and shows its capability check. This page reads the project's files, not the running container.</p>
+    </section>
+  );
+}
+
+function RulesSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
+  const [text, setText] = useState('');
+  const save = useSave(() => {
+    setText('');
+    onSaved();
+  });
+  const id = useId();
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="rules-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>ACC project rules</h2>
+        <span className="panel-sub">{plural(view.rules.length, 'rule')}</span>
+      </div>
+      <div className="scope-note" id={`${id}-scope`}>
+        <p>ACC adds these rules to the system prompt of every ACC session in this project, in every worktree. They live in ACC's database, not in the repo.</p>
+        <p>Sessions that you start in VS Code don't see them, and neither do conversations that you hand to VS Code. To make a rule reach VS Code, copy it into the repo's CLAUDE.md yourself.</p>
+      </div>
+      {view.rules.length === 0 ? (
+        <p className="hint">No project rules yet.</p>
+      ) : (
+        <ul className="setting-list">
+          {view.rules.map((r) => (
+            <li key={r.id} className={`setting-row${r.enabled ? '' : ' is-off'}`} data-testid="project-rule">
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={r.enabled}
+                  onChange={() => save.run(settingsApi.updateRule(view.projectId, r.id, { enabled: !r.enabled }))}
+                  aria-label={`${r.enabled ? 'Turn off' : 'Turn on'} the rule: ${r.text}`}
+                />
+                <span className="rule-text">{r.text}</span>
+              </label>
+              <div className="row-tools">
+                {r.source === 'finding' && <span className="tag">from a finding</span>}
+                <CopyButton text={r.text} what="the rule" />
+                <button type="button" className="btn btn-sm btn-quiet" onClick={() => save.run(settingsApi.deleteRule(view.projectId, r.id))} aria-label={`Delete the rule: ${r.text}`}>
+                  Delete
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="field"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) save.run(settingsApi.addRule(view.projectId, text.trim()));
+        }}
+      >
+        <label htmlFor={`${id}-new`}>New rule</label>
+        <textarea id={`${id}-new`} rows={2} value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} aria-describedby={`${id}-scope`} />
+        <div className="actions">
+          <button type="submit" className="btn btn-sm" disabled={save.busy || !text.trim()}>
+            Add the rule
+          </button>
+        </div>
+      </form>
+      <SavedNote saved={save.saved} />
+    </section>
+  );
+}
+
+function PermissionRulesSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
+  const [behavior, setBehavior] = useState<'allow' | 'deny'>('allow');
+  const [rule, setRule] = useState('');
+  const save = useSave(() => {
+    setRule('');
+    onSaved();
+  });
+  const id = useId();
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="permission-rules-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Project permission rules</h2>
+        <span className="panel-sub">{plural(view.permissionRules.length, 'rule')}</span>
+      </div>
+      <p className="hint">ACC passes these rules to every ACC session in the project. "Allow always" on a prompt adds one here. The repo's files stay unchanged.</p>
+      {view.permissionRules.length > 0 && (
+        <ul className="setting-list">
+          {view.permissionRules.map((r) => (
+            <li key={r.id} className="setting-row">
+              <div className="setting-main">
+                <span>
+                  <span className={`tag tag--${r.behavior === 'allow' ? 'ok' : 'danger'}`}>{r.behavior}</span> <code className="code-inline">{r.rule}</code>
+                </span>
+                <span className="hint">From {r.source === 'prompt' ? 'a prompt' : r.source === 'dave' ? 'you' : `a ${r.source}`}, {localTime(r.createdAt)}.</span>
+              </div>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => save.run(settingsApi.deletePermissionRule(view.projectId, r.id))} aria-label={`Delete the ${r.behavior} rule ${r.rule}`}>
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="inline-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (rule.trim()) save.run(settingsApi.addPermissionRule(view.projectId, behavior, rule.trim()));
+        }}
+      >
+        <label htmlFor={`${id}-beh`} className="visually-hidden">
+          Behavior
+        </label>
+        <select id={`${id}-beh`} value={behavior} onChange={(e) => setBehavior(e.target.value as 'allow' | 'deny')} className="narrow">
+          <option value="allow">Allow</option>
+          <option value="deny">Deny</option>
+        </select>
+        <label htmlFor={`${id}-rule`} className="visually-hidden">
+          ACC permission rule
+        </label>
+        <input id={`${id}-rule`} className="mono" value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Bash(npm run lint:*)" spellCheck={false} maxLength={500} />
+        <button type="submit" className="btn btn-sm" disabled={save.busy || !rule.trim()}>
+          Add the rule
+        </button>
+      </form>
+      <SavedNote saved={save.saved} />
+    </section>
+  );
+}
+
+function AgentsSection({ projectId }: { projectId: number }) {
+  const [agents, setAgents] = useState<AccProjectAgent[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+  useEffect(() => {
+    settingsApi.agents(projectId).then(setAgents, (e: Error) => setError(e.message));
+  }, [projectId]);
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="agents-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>ACC project agents and skills</h2>
+        {agents && <span className="panel-sub">{plural(agents.length, 'item')}</span>}
+      </div>
+      <p className="hint">ACC passes these to every ACC session in the project. Applied findings on the Review page add them.</p>
+      {error && <p className="error">{error}</p>}
+      {agents && agents.length === 0 && <p className="hint">No project agents or skills yet.</p>}
+      {agents && agents.length > 0 && (
+        <ul className="setting-list">
+          {agents.map((a) => (
+            <li key={a.id} className={`setting-row${a.enabled ? '' : ' is-off'}`}>
+              <div className="setting-main">
+                <span className="setting-name">
+                  {a.name} <span className="tag">{a.kind}</span> {!a.enabled && <span className="tag">off</span>}
+                </span>
+                <span className="hint">
+                  {a.description}
+                  {a.model ? ` Model ${a.model}.` : ''}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function TargetsSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
+  const [rows, setRows] = useState<ProductionTarget[]>(view.productionTargets);
+  const save = useSave(onSaved);
+  const id = useId();
+  useEffect(() => setRows(view.productionTargets), [view.productionTargets]);
+  const set = (i: number, patch: Partial<ProductionTarget>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const dirty = JSON.stringify(rows) !== JSON.stringify(view.productionTargets);
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="targets-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Production targets</h2>
+        <span className="panel-sub">{plural(view.productionTargets.length, 'target')}</span>
+      </div>
+      <p className="hint">A deploy to a production target always asks you first, even when a broad allow rule exists. Name Salesforce orgs by their alias.</p>
+      {rows.length > 0 && (
+        <ul className="target-list">
+          {rows.map((r, i) => (
+            <li key={i} className="target-row">
+              <label className="visually-hidden" htmlFor={`${id}-k${i}`}>
+                Kind of target {i + 1}
+              </label>
+              <select id={`${id}-k${i}`} value={r.kind} onChange={(e) => set(i, { kind: e.target.value as ProductionTarget['kind'] })}>
+                <option value="salesforce-org">Salesforce org</option>
+                <option value="other">Other</option>
+              </select>
+              <label className="visually-hidden" htmlFor={`${id}-v${i}`}>
+                Name of target {i + 1}
+              </label>
+              <input id={`${id}-v${i}`} className="mono" value={r.value} onChange={(e) => set(i, { value: e.target.value })} placeholder="prod" maxLength={100} />
+              <label className="visually-hidden" htmlFor={`${id}-n${i}`}>
+                Note for target {i + 1}
+              </label>
+              <input id={`${id}-n${i}`} value={r.note ?? ''} onChange={(e) => set(i, { note: e.target.value || null })} placeholder="Note" maxLength={500} />
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove target ${r.value || i + 1}`}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-sm" onClick={() => setRows([...rows, { kind: 'salesforce-org', value: '', note: null }])}>
+          Add a target
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={save.busy || !dirty || rows.some((r) => !r.value.trim())}
+          onClick={() => save.run(settingsApi.setTargets(view.projectId, rows.map((r) => ({ ...r, value: r.value.trim() }))))}
+        >
+          Save the targets
+        </button>
+      </div>
+      <SavedNote saved={save.saved} />
+    </section>
+  );
+}
+
+// ---- The page -------------------------------------------------------------------
+
+export function ProjectSettingsPage({ id }: { id: number }) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [view, setView] = useState<ProjectSettingsView | null>(null);
+  const [approved, setApproved] = useState<{ plugins: CatalogItem[]; mcpServers: CatalogItem[] }>({ plugins: [], mcpServers: [] });
+  const [bundles, setBundles] = useState<PermissionBundle[]>([]);
+  const [change, setChangeState] = useState<SettingsFileChange>({});
+  const [preview, setPreview] = useState<SettingsChangePreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [written, setWritten] = useState<string[] | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+
+  const load = useCallback(() => {
+    settingsApi.view(id).then(
+      (v) => {
+        setView(v);
+        setError(null);
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, [id]);
+
+  useEffect(() => {
+    tasksApi.project(id).then(setProject, (e: Error) => setError(e.message));
+    load();
+    catalogApi.list().then((r) => setApproved(creationChoices(r.items)), () => {});
+    catalogApi.bundles().then(setBundles, () => {});
+    return subscribeEvents((e) => {
+      if (e.type === 'project.settings_changed' && (e.data as { projectId?: number }).projectId === id) load();
+    });
+  }, [id, load]);
+
+  // Any edit to the draft makes the old preview stale, so the page drops it.
+  const setChange = (c: SettingsFileChange) => {
+    setChangeState(c);
+    setPreview(null);
+    setWritten(null);
+  };
+
+  const runPreview = () => {
+    setPreviewing(true);
+    setError(null);
+    settingsApi.preview(id, change).then(
+      (p) => {
+        setPreview(p);
+        requestAnimationFrame(() => anchor.current?.focus());
+      },
+      (e: Error) => setError(e.message),
+    ).finally(() => setPreviewing(false));
+  };
+
+  if (error && !view) {
+    return (
+      <div className="page">
+        <p role="alert" className="error">
+          {error}
+        </p>
+        <Link to={`/projects/${id}`}>Back to the project</Link>
+      </div>
+    );
+  }
+  if (!view) {
+    return (
+      <div className="page">
+        <h1 className="visually-hidden">Project settings</h1>
+        <p className="muted">Loading the project settings…</p>
+      </div>
+    );
+  }
+
+  const name = project?.name ?? `Project ${id}`;
+  const draftProps = { view, change, setChange, approved, bundles };
+  const empty = isEmptyChange(change);
+
+  return (
+    <div className="page page-project-settings">
+      <nav aria-label="Breadcrumb" className="crumbs">
+        <ol>
+          <li>
+            <Link to="/">Home</Link>
+          </li>
+          <li>
+            <Link to={`/projects/${id}`}>{name}</Link>
+          </li>
+          <li aria-current="page">Settings</li>
+        </ol>
+      </nav>
+      <header className="page-head">
+        <div className="page-title">
+          <h1>Settings for {name}</h1>
+          {project && project.account !== 'none' && <span className="tag">{project.account} account</span>}
+        </div>
+        <p className="page-path">
+          <code className="code-inline">{project?.relPath ?? view.folder}</code>
+        </p>
+        <p className="page-desc">
+          The left column changes the project's files. Each file change shows its diff first and needs your Apply. The right column lives in ACC's
+          database and saves at once.
+        </p>
+      </header>
+      {written && (
+        <p role="status" className="saved-note" data-testid="applied-note">
+          ACC wrote {written.length ? written.join(' and ') : 'no file'}.
+        </p>
+      )}
+      <div className="settings-page-grid">
+        <div className="settings-files">
+          <PluginsSection {...draftProps} />
+          <McpSection {...draftProps} />
+          <PermissionsSection {...draftProps} />
+          <ClaudeMdSection {...draftProps} />
+          <ChangePanel
+            projectId={id}
+            change={change}
+            anchor={anchor}
+            preview={preview}
+            setPreview={setPreview}
+            onApplied={(w) => {
+              setChangeState({});
+              setPreview(null);
+              setWritten(w);
+              load();
+            }}
+            onDiscard={() => setChange({})}
+          />
+          {!empty && !preview && (
+            <div className="change-bar" data-testid="change-bar">
+              <span>The draft holds file changes that ACC has not written.</span>
+              <button type="button" className="btn btn-primary" onClick={runPreview} disabled={previewing} data-testid="preview-change">
+                {previewing ? 'Planning…' : 'Preview the change'}
+              </button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </div>
+        <aside className="settings-db" aria-label="Settings in ACC's database">
+          <AccountSection view={view} onSaved={load} />
+          <RulesSection view={view} onSaved={load} />
+          <PermissionRulesSection view={view} onSaved={load} />
+          <AgentsSection projectId={id} />
+          <TargetsSection view={view} onSaved={load} />
+          <RuntimeSection view={view} projectId={id} />
+        </aside>
+      </div>
+    </div>
+  );
+}
