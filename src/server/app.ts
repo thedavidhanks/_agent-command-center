@@ -21,6 +21,7 @@ import { localOnlyHook } from './security.js';
 import { projectRoutes } from './routes/projects.js';
 import { indexRoutes } from './routes/index-routes.js';
 import { wsRoutes } from './routes/ws.js';
+import { runtimeRoutes, type RuntimeManager } from './runtime/index.js';
 import { taskRoutes } from './routes/tasks.js';
 import type { TaskService } from './tasks/service.js';
 import type { Settings } from './settings.js';
@@ -38,6 +39,7 @@ export interface AppDeps {
   indexer: Indexer;
   broker: PromptBroker;
   sessions: SessionManager;
+  runtime: RuntimeManager;
   tasks: TaskService;
   alerts: AlertService;
   auth: AuthModule;
@@ -60,6 +62,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(indexRoutes, { indexer: deps.indexer });
   await app.register(sessionRoutes, { sessions: deps.sessions });
   await app.register(promptRoutes, { broker: deps.broker });
+  await app.register(runtimeRoutes, { runtime: deps.runtime });
   await app.register(taskRoutes, { tasks: deps.tasks });
   await app.register(alertRoutes, { alerts: deps.alerts });
   await app.register(signinRoutes, { auth: deps.auth, clock: deps.clock });

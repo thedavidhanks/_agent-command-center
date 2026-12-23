@@ -89,12 +89,11 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
     f.write('demo/CLAUDE.md', '# Demo\nA scratch project for the live session test.');
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
-      runtime: new StaticRuntimeProvider(handle),
       log: (m, extra) => {
         if (m !== 'claude stderr') log.push(`${m} ${JSON.stringify(extra ?? {})}`);
         progress(`${m} ${JSON.stringify(extra ?? {}).slice(0, 300)}`);
       },
-      sessions: { extraOptions: { maxTurns: 6 } },
+      sessions: { runtime: new StaticRuntimeProvider(handle), extraOptions: { maxTurns: 6 } },
     });
     ctx.bus.subscribe((e) => events.push(e));
     app = await buildApp(ctx);

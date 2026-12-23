@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { buildApp } from '../src/server/app.js';
@@ -7,6 +7,7 @@ import type { ServerEvent } from '../src/shared/events.js';
 import type { Prompt } from '../src/shared/sessions.js';
 import { DEFAULT_RESUME_TEXT } from '../src/server/sessions/manager.js';
 import { StaticRuntimeProvider, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
+import type { RuntimeHandle as M2RuntimeHandle } from '../src/shared/runtime.js';
 import type { RepoState } from '../src/server/sessions/repo-state.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
@@ -29,8 +30,8 @@ describe('session manager', () => {
   const open = async () => {
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
-      runtime,
       sessions: {
+        runtime,
         query: sdk.queryFn,
         binaries: { ensure: async () => '/tmp/acc/claude-test' },
         repoState: async () => repo,
@@ -549,6 +550,78 @@ describe('session manager', () => {
     const q2 = await sdk.next();
     expect(q2.options.resume).toBe('sess-x');
     expect(await q2.nextUser()).toBe('are you there?');
+  });
+
+  it("uses M2's runtime manager and runs the auth checks before the first conversation", async () => {
+    await app.close();
+    await ctx.close();
+    ctx = createContext(f.config, {
+      describer: new FakeDescriber(),
+      sessions: {
+        query: sdk.queryFn,
+        binaries: { ensure: async () => '/tmp/acc/claude-test' },
+        repoState: async () => repo,
+        ghToken: async () => ({ token: TOKEN }),
+      },
+    });
+    app = await buildApp(ctx);
+    ctx.bus.subscribe((e) => events.push(e));
+    const m2Handle: M2RuntimeHandle = {
+      projectId: alphaId,
+      kind: 'devcontainer',
+      containerId: 'abc123',
+      containerName: 'alpha-dev',
+      remoteUser: 'node',
+      remoteHome: '/home/node',
+      workspaceFolder: '/workspaces',
+      projectFolder: '/workspaces/alpha',
+      arch: 'arm64',
+      libc: 'glibc',
+      gitVersion: '2.50.0',
+      gitSupportsRelativeWorktrees: true,
+      startedByAcc: true,
+    };
+    const order: string[] = [];
+    vi.spyOn(ctx.runtime, 'ensureRunning').mockImplementation(async () => {
+      order.push('ensureRunning');
+      return m2Handle;
+    });
+    const active = vi.spyOn(ctx.runtime, 'conversationActive');
+    const fakeRuntime = { id: 'alpha-dev' } as never;
+    vi.spyOn(ctx.runtimeMonitor, 'forProject').mockResolvedValue(fakeRuntime);
+    const checks = vi.spyOn(ctx.auth.monitor, 'beforeFirstConversation').mockImplementation(async () => {
+      order.push('auth checks');
+      return [];
+    });
+
+    const { id, q } = await start();
+    expect(order).toEqual(['ensureRunning', 'auth checks']);
+    expect(checks).toHaveBeenCalledWith(fakeRuntime);
+    expect(q.options.cwd).toBe('/workspaces/alpha');
+    expect(await q.nextUser()).toBe('hello');
+    expect(active).toHaveBeenCalledWith(alphaId, id);
+    expect(ctx.sessions.get(id)!.state).toBe('running');
+  });
+
+  it('starts the conversation when the auth checks fail', async () => {
+    await app.close();
+    await ctx.close();
+    ctx = createContext(f.config, {
+      describer: new FakeDescriber(),
+      sessions: {
+        runtime,
+        query: sdk.queryFn,
+        binaries: { ensure: async () => '/tmp/acc/claude-test' },
+        repoState: async () => repo,
+        ghToken: async () => ({ token: TOKEN }),
+        beforeConversation: async () => {
+          throw new Error('gh is missing');
+        },
+      },
+    });
+    app = await buildApp(ctx);
+    const { q } = await start();
+    expect(await q.nextUser()).toBe('hello');
   });
 
   it('records a failure to start as an error note', async () => {

@@ -58,3 +58,6 @@ export interface IndexStatus {
   lastStats: IndexRunStats | null;
   lastError: string | null;
 }
+
+// Runtime types for milestone M2 (spec section 6.4).
+export * from './runtime.js';

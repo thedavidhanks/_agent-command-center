@@ -1,10 +1,17 @@
-// Starts the ACC server. The host is always 127.0.0.1 (spec section 10, item 1).
+// Starts the ACC server. It listens on 127.0.0.1 (spec section 10, item 1).
+// Only the daily instance's container may bind 0.0.0.0, and only after the
+// check in listen-host.ts passes (spec section 6.17).
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createContext } from './context.js';
+import { assertPublishedOnLoopback } from './listen-host.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  if (config.listen.warning) console.warn(config.listen.warning);
+  if (config.listen.verifyPublishedPort) {
+    await assertPublishedOnLoopback({ port: config.port, containerRef: process.env.ACC_SELF_CONTAINER });
+  }
   const ctx = createContext(config, {
     log: (msg, extra) => console.warn(msg, extra ?? ''),
   });
@@ -19,7 +26,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
-  await app.listen({ host: config.host, port: config.port });
+  await app.listen({ host: config.listen.host, port: config.port });
   app.log.info(
     { instance: config.instance, db: config.dbPath, workspace: config.workspaceDir },
     'Agent Command Center is running',
@@ -29,6 +36,8 @@ async function main(): Promise<void> {
   ctx.indexer.run('startup').catch((err: unknown) => app.log.error(err, 'startup index failed'));
   ctx.indexer.start();
 
+  // Stop idle ACC-started containers (spec section 6.4, "Idle containers").
+  ctx.runtime.start();
   // Auth checks every 15 minutes and sign-in reminders (spec section 6.8).
   ctx.auth.start();
 }

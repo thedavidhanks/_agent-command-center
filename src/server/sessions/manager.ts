@@ -74,8 +74,14 @@ export interface SessionManagerOptions {
   runtime: RuntimeProvider;
   docker?: DockerClient;
   binaries?: BinaryProvider;
-  /** Folder with extra Claude binaries as `<platform>/claude`. */
+  /** Folder with Claude binaries as `<platform>/claude`. M8's `config.claudeBinDir` (ACC_CLAUDE_BIN_DIR). */
   claudeBinariesDir?: string | null;
+  /**
+   * Runs after the runtime is up and before the Claude process starts. The
+   * context runs the auth monitor's first-conversation checks here (spec 6.8,
+   * item 2). A failure is logged and does not stop the conversation.
+   */
+  beforeConversation?: (projectId: number) => Promise<void>;
   query?: QueryFn;
   repoState?: RepoStateReader;
   ghToken?: GhTokenFetcher;
@@ -321,6 +327,13 @@ export class SessionManager {
     const { settings, broker } = this.o;
 
     const handle = await this.o.runtime.ensureRunning(project.id);
+    if (this.o.beforeConversation) {
+      try {
+        await this.o.beforeConversation(project.id);
+      } catch (err) {
+        this.o.log?.('the checks before a conversation failed', { projectId: project.id, error: errorText(err) });
+      }
+    }
     const binPath = await this.binaries.ensure(handle);
 
     // M5 decides the folder. A removed worktree falls back to the project folder.

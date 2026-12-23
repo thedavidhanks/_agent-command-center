@@ -1,8 +1,8 @@
 // The part of the runtime manager (milestone M2) that sessions need.
 //
-// M2 builds `RuntimeManager.ensureRunning(projectId)` in src/server/runtime/.
-// The session manager accepts any object with this shape by injection, so the
-// two milestones join at merge time without either one importing the other.
+// M2's RuntimeManager lives in src/server/runtime/. The context wraps it with
+// adaptRuntimeManager() and passes it to the session manager as the default
+// provider. Tests pass their own provider with the same shape.
 
 /** A running container that can host a project's agents (spec section 6.4). */
 export interface RuntimeHandle {
@@ -41,8 +41,7 @@ export interface RuntimeProvider {
 }
 
 /**
- * The fields of M2's RuntimeHandle (branch acc/m2-runtime, src/server/runtime/)
- * that sessions use. M2's handle names the folder and container differently.
+ * The fields of M2's RuntimeHandle (src/shared/runtime.ts) that sessions use. M2's handle names the folder and container differently.
  */
 export interface M2RuntimeHandleLike {
   kind?: 'devcontainer' | 'acc' | string;
@@ -73,14 +72,16 @@ export function adaptRuntimeHandle(h: M2RuntimeHandleLike, inheritedEnv?: Record
   };
 }
 
-/** Wraps an M2-style runtime manager as a RuntimeProvider. */
+/** Wraps M2's runtime manager (src/server/runtime/manager.ts) as a RuntimeProvider. */
 export function adaptRuntimeManager(m: {
   ensureRunning(projectId: number): Promise<M2RuntimeHandleLike>;
+  touch?(projectId: number): void;
   conversationActive?(projectId: number, conversationId: number): void;
   conversationIdle?(projectId: number, conversationId: number): void;
 }): RuntimeProvider {
   return {
     ensureRunning: async (projectId) => adaptRuntimeHandle(await m.ensureRunning(projectId)),
+    markActivity: (p) => m.touch?.(p),
     conversationActive: (p, c) => m.conversationActive?.(p, c),
     conversationIdle: (p, c) => m.conversationIdle?.(p, c),
   };

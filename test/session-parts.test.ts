@@ -10,7 +10,7 @@ import type { DockerClient, ExecOptions, ExecResult } from '../src/server/sessio
 import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type SessionEnvInput } from '../src/server/sessions/environment.js';
 import { AsyncQueue } from '../src/server/sessions/message-queue.js';
 import { parseRepoState } from '../src/server/sessions/repo-state.js';
-import { adaptRuntimeHandle, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
+import { adaptRuntimeHandle, adaptRuntimeManager, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
 import { createDockerSpawner, SDK_ADDED_ENV } from '../src/server/sessions/spawn.js';
 import { runtimeCwd } from '../src/server/sessions/manager.js';
 import { buildSystemPromptAppend } from '../src/server/sessions/system-prompt.js';
@@ -234,6 +234,24 @@ describe('small helpers', () => {
     expect(h).toEqual({ container: 'vsc-demo', remoteUser: 'node', workdir: '/workspaces/repo/sub', arch: 'arm64', libc: 'glibc', kind: 'devcontainer' });
     expect(adaptRuntimeHandle({ containerId: 'id1', remoteUser: 'vscode', workspaceFolder: '/w', arch: 'x64', libc: 'musl' }).container).toBe('id1');
     expect(() => adaptRuntimeHandle({ remoteUser: 'u', arch: 'x64', libc: 'glibc' })).toThrow();
+  });
+
+  it("forwards activity and conversation states to M2's runtime manager", async () => {
+    const calls: string[] = [];
+    const m2 = {
+      ensureRunning: async () => ({ containerName: 'c9', remoteUser: 'vscode', projectFolder: '/w/p', arch: 'x64' as const, libc: 'glibc' as const }),
+      touch(p: number) {
+        calls.push(`touch:${p}`);
+      },
+      conversationActive: (p: number, c: number) => calls.push(`active:${p}:${c}`),
+      conversationIdle: (p: number, c: number) => calls.push(`idle:${p}:${c}`),
+    };
+    const provider = adaptRuntimeManager(m2);
+    expect((await provider.ensureRunning(1)).workdir).toBe('/w/p');
+    provider.markActivity!(1);
+    provider.conversationActive!(1, 7);
+    provider.conversationIdle!(1, 7);
+    expect(calls).toEqual(['touch:1', 'active:1:7', 'idle:1:7']);
   });
 
   it('parses repo state', () => {

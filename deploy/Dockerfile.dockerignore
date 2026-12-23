@@ -1,0 +1,18 @@
+# Build context rules for deploy/Dockerfile. BuildKit reads this file because
+# its name is the Dockerfile's name plus ".dockerignore".
+#
+# The context is the repo root. The list below admits only what the image
+# needs. It keeps out node_modules/, dist/, .git/, .claude/, and above all
+# projects/, which holds every project that ACC created.
+**
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.base.json
+!tsconfig.server.json
+!tsconfig.web.json
+!vite.config.ts
+!scripts/
+!src/
+!deploy/claude-bins.mjs
+!deploy/entrypoint.sh

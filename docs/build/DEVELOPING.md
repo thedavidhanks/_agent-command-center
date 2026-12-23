@@ -64,7 +64,11 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | Variable | Default | Meaning |
 |---|---|---|
 | `ACC_INSTANCE` | `dev` | `daily` uses port 4317. `dev` uses port 4318 (spec section 6.17). |
-| `ACC_PORT` | by instance | Overrides the port. The host is always `127.0.0.1`. |
+| `ACC_PORT` | by instance | Overrides the port. |
+| `ACC_LISTEN_HOST` | `127.0.0.1` | The listen address. Only `127.0.0.1` and `0.0.0.0` are accepted. `0.0.0.0` needs the next variable and a container (see "Daily instance"). |
+| `ACC_PUBLISHED_ON_HOST_LOOPBACK` | none | Set it to `1` only in a container whose port Docker publishes on the host's `127.0.0.1` alone. |
+| `ACC_SELF_CONTAINER` | the hostname | The name or ID of the app's own container. The listen check runs `docker inspect` on it. |
+| `ACC_CLAUDE_BIN_DIR` | none | Folder with one Claude binary per Linux platform. The daily image sets `/opt/acc/claude-bin`. |
 | `ACC_DATA_DIR` | `/home/vscode/.local/share/agent-command-center` | Folder for the SQLite file `acc-<instance>.db`. |
 | `ACC_WORKSPACE_DIR` | `/workspace` | The workspace as the app container sees it. |
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
@@ -75,7 +79,6 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `CLOUD_ML_REGION` | `global` | Vertex region. |
 | `ACC_WEB_DIST_DIR` | `dist/web` | Folder of the built front end. |
 | `TZ` | none | The container's time zone. The sign-in reminders use it unless the `signin.timeZone` setting names a zone. Without `TZ`, Node uses UTC. |
-| `ACC_CLAUDE_BIN_DIR` | `/opt/acc/claude-bin` | Claude binaries for container platforms, laid out as `<platform>/claude` (spec section 6.6, item 3). |
 
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
@@ -94,6 +97,7 @@ Each test builds its own temp folder under the system temp folder.
    9. `projects-store.ts` reads and writes projects and the FTS5 index.
    10. `settings.ts` holds settings with defaults, including the model IDs.
    11. `security.ts` rejects requests whose Host or Origin header is not local.
+       `listen-host.ts` decides the listen address and checks how Docker publishes the port.
    12. `db/` opens SQLite and runs migrations.
    13. `git/` runs git against the mounted project folders (spec section 6.13).
    14. `tasks/` holds the task service, the task store, branch name proposals,
@@ -109,7 +113,9 @@ Each test builds its own temp folder under the system temp folder.
 3. `src/web/` holds the React front end.
    1. `router.tsx` is a minimal History API router. `Routes.tsx` picks the page.
    2. `ProjectPage.tsx` serves `/projects/:id`. `TaskPage.tsx` serves `/tasks/:id`.
-4. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
+4. `deploy/` holds the daily instance's image, compose file, entrypoint, and smoke test.
+   `docs/build/DAILY.md` explains how to run it.
+5. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
    `test/helpers/git-fixture.ts` builds git repos in the temp folder with a private git config.
 
 ## Sessions and prompts
@@ -125,10 +131,15 @@ Milestone M3 added these modules.
    5. At startup, conversations in the running or waiting state become interrupted.
       Open ACC prompts from the earlier run become cancelled.
 2. `sessions/runtime-port.ts` defines `RuntimeHandle` and `RuntimeProvider`.
-   1. Milestone M2's runtime manager plugs in through `createContext(config, { runtime })`.
-   2. `adaptRuntimeManager()` wraps M2's manager, and `adaptRuntimeHandle()` converts M2's handle.
+   1. `createContext` wraps M2's runtime manager (`ctx.runtime`) with `adaptRuntimeManager()` and gives it to the session manager as the default provider.
+   2. `adaptRuntimeHandle()` converts M2's handle. The container is `containerName`, and the session folder is `projectFolder`.
    3. The session manager calls `conversationActive` and `conversationIdle`, so M2's idle timer waits for working conversations.
-   4. Until M2 is merged, the default provider refuses to start sessions.
+      Each message also calls M2's `touch()`.
+   4. After the runtime starts and before Claude starts, the session manager awaits the auth monitor's first-conversation checks (spec section 6.8, item 2).
+      The context runs `ctx.auth.monitor.beforeFirstConversation(await ctx.runtimeMonitor.forProject(projectId))` through the `beforeConversation` option.
+      A failed check raises its alert through the monitor. A check that throws is logged, and the conversation still starts.
+   5. Tests replace the provider with `createContext(config, { sessions: { runtime } })`.
+      The top-level `runtime` option belongs to M2 and overrides the runtime manager's own options.
 3. `sessions/spawn.ts` runs Claude through `docker exec -i -u <user> -w <dir>`.
    1. Only the variables that ACC set, plus four that the SDK adds, cross into the container.
    2. Each variable goes as `-e NAME` without a value. Docker reads the value from its own environment.
@@ -136,7 +147,8 @@ Milestone M3 added these modules.
 4. `sessions/binary.ts` copies the Claude binary to `/tmp/acc/claude-<version>` with `docker cp`.
    1. It copies only when the file is missing.
    2. It checks the copy against the SDK's `manifest.json` checksum when the container has `sha256sum`.
-   3. It looks for the binary in `ACC_CLAUDE_BIN_DIR` (default `/opt/acc/claude-bin`) first and then in the SDK's platform package.
+   3. It looks for the binary in M8's `config.claudeBinDir` first and then in the SDK's platform package.
+      `config.claudeBinDir` comes from `ACC_CLAUDE_BIN_DIR`, which the daily image sets to `/opt/acc/claude-bin`.
 5. `sessions/environment.ts` builds the Claude process's environment from scratch.
 6. `sessions/helpers.ts` counts active helpers and collects their usage.
 7. `sessions/repo-state.ts` reads the branch, the upstream, and the default branch inside the container.
@@ -273,6 +285,165 @@ The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `mo
 7. `POST /api/index` starts an index run. Add `?force=1` to describe every unlocked project again.
 8. `GET /ws` is a WebSocket. It sends every event from the event bus as JSON.
 
+## Runtime manager (milestone M2)
+
+The runtime manager lives in `src/server/runtime/`.
+It turns a project into a running container that other modules can `docker exec` into (spec sections 6.4 and 6.5).
+It drives Docker through the Docker CLI with `execFile`, so no argument passes through a shell (spec section 9, item 6).
+
+### Interface for other modules
+
+`AppContext.runtime` is a `RuntimeManager`.
+Import types from `src/shared/runtime.ts` and helpers from `src/server/runtime/index.ts`.
+
+1. `ensureRunning(projectId): Promise<RuntimeHandle>` starts the project's container when needed and returns a handle.
+   1. Calls for the same project share one start.
+   2. The first start of a repo dev container also runs the capability check and stores the result.
+   3. It throws a `RuntimeError`. Its `hint` holds a plain-English next step, such as "open it once in VS Code."
+2. `getHandle(projectId)` returns a handle when the container already runs. It starts nothing.
+3. `exec(handle, argv, opts)` runs a command in the container.
+   1. It runs as the handle's remote user in the handle's project folder unless `opts.user` or `opts.cwd` says otherwise.
+   2. `opts.env` values pass as `-e NAME` without a value, so no secret appears on a command line (spike 3).
+   3. It resolves with `{ code, stdout, stderr }` and never throws for a non-zero exit.
+4. `Docker.execArgs(container, argv, opts)` builds the same `docker exec` argument list for a spawn function that needs a live child process.
+5. `conversationActive(projectId, conversationId)` and `conversationIdle(projectId, conversationId)` feed the idle timer.
+   Call the first when a conversation starts work and the second when it goes idle or ends.
+6. `touch(projectId)` restarts the idle timer without a conversation.
+7. `stop(projectId, { force })` stops a container within the safety rules below.
+8. `status(projectId)` returns what the project page shows.
+9. `checkCapability(projectId)` runs the capability check on the repo's own dev container now.
+10. `GITHUB_LOGINS`, `GIT_IDENTITIES`, and `ghVolumeFor()` give each account's GitHub login, commit identity, and login volume.
+
+A `RuntimeHandle` has these fields.
+
+1. `kind` is `devcontainer` or `acc`.
+2. `containerId` and `containerName` name the container.
+3. `remoteUser` and `remoteHome` give the user that agents run as.
+4. `workspaceFolder` is the folder a session opens by default.
+5. `projectFolder` is the project folder inside the container. It differs from `workspaceFolder` only when a repo dev container mounts a parent folder.
+6. `arch` is `x64` or `arm64`, and `libc` is `glibc` or `musl`. They pick the Claude binary (spec section 6.6, item 3).
+7. `gitVersion` and `gitSupportsRelativeWorktrees` serve the worktree rule in spec section 6.13.
+8. `startedByAcc` is true when this instance started the container.
+
+### Adapters for other milestones
+
+`src/server/runtime/adapters.ts` lets the runtime manager serve the interfaces of M4 and M5.
+`createContext` wires them by default. Tests can still inject fakes through `runtimeExec`, `runtimeSource`, `runtimeGit`, and `commandExecutor`.
+
+1. `RuntimeMonitorAdapter` is the auth monitor's `RuntimeSource` and `RuntimeExec`.
+   1. `list()` returns each running container that ACC knows, with its projects and the names of its gcloud, gh, sf, and Bitbucket volumes.
+      Runtimes that mount the same gcloud volume therefore share one sign-in alert (spec section 6.8, item 4).
+   2. `exec()` runs a check as the container's remote user. It rejects when the container is gone or the command times out.
+   3. `forProject(projectId)` returns one project's running container in the same form. `AppContext.runtimeMonitor` exposes it.
+2. `RuntimeTaskAdapter` is the task service's `RuntimeGitProbe` and `CommandExecutor`.
+   1. `gitVersion()` answers from the stored handle. Otherwise it starts the container and waits up to 20 seconds. An unknown version gives `null`, so the task service picks absolute worktree paths.
+   2. `run()` runs a command in the project's container.
+      A `gh` command runs as the project's own account (spec sections 6.10 and 6.13, item 1.3).
+      The shell in the container reads the token with `gh auth token --user <login>` and passes it as `GH_TOKEN`, so the token never leaves the container.
+      A project with the account "none" gets a 503 error instead.
+3. `connectRuntimeEvents()` subscribes to two events.
+   1. `task.created` starts the task's container in the background (spec section 12, item 39). A failure is logged and never thrown.
+   2. `runtime.ready` runs `auth.monitor.beforeFirstConversation()` in the new container (spec section 6.8, item 2).
+4. The manager publishes `runtime.ready` when a container becomes ready and `runtime.failed` when a start fails.
+   The alert wiring raises and resolves `runtime_failed` alerts from them.
+   `runtime.ready` fires only when the container started or changed, because the alert wiring re-arms the sign-in checks on it.
+5. The session manager (M3) awaits the sign-in checks before a conversation starts.
+   It calls `auth.monitor.beforeFirstConversation(await runtimeMonitor.forProject(projectId))`.
+   The monitor runs the checks once per container start and returns the stored results after that.
+6. Under Vitest, `createContext` uses a Docker runner that refuses every command.
+   It does so unless a test injects `dockerRunner` or sets `ACC_DOCKER_TESTS=1`.
+   A test therefore never reaches the real Docker daemon by accident.
+   In that mode, `task.created` does not start a container.
+
+### What the manager does
+
+1. A repo dev container is found by its `devcontainer.local_folder` label.
+   The comparison ignores case and slash direction for Windows paths, because VS Code writes `c:\Users\...` (spike 1).
+2. A stopped repo dev container gets `docker start`.
+   A missing one is built with the devcontainer CLI.
+   ACC substitutes the host values into a copy of the config, passes it with `--override-config`, and passes both VS Code labels with `--id-label`.
+   A config that uses Docker Compose or an `initializeCommand` gets the hint to open it once in VS Code instead.
+3. The remote user comes from the `devcontainer.metadata` label.
+   The project folder comes from the container's bind mounts.
+   When git reports dubious ownership, the manager adds a `safe.directory` entry.
+4. An ACC container is named `acc-<slug>` by the daily instance and `acc-dev-<slug>` by the development instance.
+   It runs from `acc-runner`, or from a project image when the project has a template or add-ons.
+   It mounts only the project folder, the two shared volumes, one GitHub volume for the project's account, and the host's global `CLAUDE.md` and `style-examples.md` read-only.
+   It mounts an empty volume over each nested project.
+5. The capability check returns seven items with pass, warn, or fail.
+   The first five are the items in spec section 6.4.
+   The last two are the global `CLAUDE.md` comparison and the warning about exposed project folders.
+   ACC recommends the repo's container when no item fails.
+
+### Safety rules in code
+
+1. ACC never starts, stops, or replaces a container that carries the other instance's `acc.instance` label (spec section 6.17, item 4).
+2. ACC records a container's `State.StartedAt` when it starts the container.
+   A container counts as started by ACC only while that value still matches.
+   Any other running container counts as attached to VS Code, so ACC never stops it.
+3. The idle timer stops an ACC-started container 30 minutes after its last conversation goes idle.
+   It skips any container where VS Code server processes run.
+4. A definition file can add only the `sf-config` and `bitbucket-config` volumes.
+   The core mounts always come from code.
+5. The Salesforce template and the Bitbucket add-on need a work project.
+
+### Container definitions
+
+1. `containers/acc-runner/Dockerfile` defines the base image.
+   It uses no architecture-specific downloads.
+2. ACC writes `containers/<slug>/Dockerfile` and `containers/<slug>/definition.json` only when Dave confirms a template or add-on choice.
+   The route returns a preview first.
+3. A project without a definition runs `acc-runner` unchanged.
+
+### Routes
+
+1. `GET /api/projects/:id/runtime` returns the runtime status.
+2. `POST /api/projects/:id/runtime/start` starts the container and answers 202 at once.
+   Add `?wait=1` to wait for the handle.
+3. `POST /api/projects/:id/runtime/stop` stops the container. The body `{ "force": true }` stops it even while a conversation is active.
+4. `GET /api/projects/:id/runtime/capability` returns the last capability result.
+   `POST` on the same path runs the check now.
+5. `PUT /api/projects/:id/runtime/choice` with `{ "choice": "devcontainer" | "acc" }` stores Dave's container choice.
+6. `PUT /api/projects/:id/runtime/definition` with `{ "template", "addons", "confirm" }` previews the definition.
+   With `"confirm": true` it writes the files.
+
+### Events
+
+The manager publishes `runtime.state`, `runtime.capability`, `runtime.log`, `runtime.idle-stopped`, and `runtime.settings`.
+`src/server/runtime/events.ts` declares them by augmenting `ServerEventMap`.
+
+### Environment for the runtime
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACC_RUNNER_IMAGE` | `acc-runner:latest` | The base image tag. |
+| `ACC_LOCAL_CLAUDE_DIR` | `/home/vscode/.claude` | ACC's own view of the host's `CLAUDE.md` and `style-examples.md`. |
+| `ACC_DEFINITIONS_DIR` | `<ACC repo>/containers` | The folder for per-project definitions. |
+
+### Docker CLI behavior to know
+
+These findings come from Docker client 29.10.2 against Docker Desktop 29.8.1 on 2026-12-23.
+
+1. A `docker exec` without `-i` dropped its output and its exit code after about half a second.
+   `Docker.exec` therefore always passes `-i`.
+2. The client also returns about half a second after its own stdin closes, and it drops the rest of the output.
+   `ExecFileRunner` therefore keeps stdin open until the command exits when no input is given.
+   A spawn function must likewise keep stdin open for the life of the process.
+3. Docker Desktop reports file bind sources as `/run/desktop/mnt/host/c/...` in `docker inspect`.
+   `parseInspect` turns them back into Windows paths.
+
+### Tests
+
+1. `npm test` runs the runtime unit tests with a fake Docker CLI in `test/helpers/fake-docker.ts`.
+2. `ACC_DOCKER_TESTS=1 npx vitest run test/runtime-docker.test.ts` runs the tests against real Docker.
+   1. They build `acc-runner:test` and start containers for a fixture in this repo's git-ignored `projects/` folder.
+   2. They prove the two isolation tests in spec section 8.
+   3. They build a repo dev container with the devcontainer CLI.
+   4. They label every container and image `acc.test=true` and `acc.test.owner=m2-<pid>`.
+      Every volume name starts with `acc-test-m2-<pid>-`, and the image tag is `acc-runner:test-m2-<pid>`.
+   5. At the end they remove only resources that carry their own owner label.
+      Other agents' `acc.test` resources on the same daemon stay untouched.
+3. Add `ACC_DOCKER_PLAYWRIGHT=1` to also build the Playwright add-on and launch Chromium in the container.
 ### Tasks, branches, and files (spec section 6.13)
 
 1. `GET /api/projects/:id/tasks` lists the project's tasks.
@@ -426,3 +597,121 @@ The alert service publishes these events.
    The scheduler ticks every 30 seconds and saves its state in the settings table, so it catches up after a restart.
 6. The browser terminal should call `ctx.auth.reminders.recordSignIn(at, 'terminal')` when a sign-in completes.
 7. The settings live in the settings table under keys that start with `signin.`.
+
+## Daily instance
+
+`docs/build/DAILY.md` is the operator guide. This section covers what a builder needs.
+
+### The image and the dev container image
+
+Spec section 6.17, item 2, says that the compose service uses the same image as the dev container.
+`deploy/Dockerfile` follows that as closely as Docker allows.
+
+1. Both images start from `mcr.microsoft.com/devcontainers/base:bookworm` with the user `vscode`.
+2. Both install the gcloud CLI from Google's apt repository and create the same volume mount targets.
+3. The dev container gets Node 22, the GitHub CLI, and the Docker CLI from dev container features.
+   Only the devcontainer CLI or VS Code can apply features, and Docker Compose cannot.
+   `deploy/Dockerfile` therefore installs the same tools with plain steps.
+   Node comes from the official `node:22-bookworm-slim` image.
+   The Docker CLI, buildx, compose, and the GitHub CLI come from their vendors' apt repositories.
+4. The daily image adds the devcontainer CLI, the built app in `/opt/acc/app`, the four Linux Claude binaries, and an entrypoint.
+5. The daily image leaves out the Claude Code feature.
+   `/usr/local/bin/claude` links to the image's own Claude binary instead.
+6. `.devcontainer/Dockerfile` stays unchanged.
+   A change to its apt packages or mount targets should be repeated in `deploy/Dockerfile`.
+
+One shared base file would remove that duplication.
+It would need a change to the dev container files, so this milestone did not make it.
+
+Nothing in the Dockerfile names an architecture.
+The image builds on x64 and arm64.
+Only the x64 build was tested.
+
+### Claude binaries (spec section 6.6, item 3, and section 11, item 19)
+
+npm installs only the SDK platform package for the machine that builds.
+The image therefore fetches all four Linux packages with `npm pack` in its own build stage.
+
+1. The SDK version comes from `package-lock.json`.
+   Until the SDK is a dependency, the build argument `CLAUDE_AGENT_SDK_VERSION` supplies it. Its default is `0.3.357`.
+2. `deploy/claude-bins.mjs fetch` checks each binary's size and SHA-256 against the SDK's `manifest.json`.
+   A mismatch fails the build.
+3. The folder `ACC_CLAUDE_BIN_DIR` (`/opt/acc/claude-bin` in the image) has this layout:
+
+   ```text
+   /opt/acc/claude-bin/
+     manifest.json             the SDK's manifest, with the Claude Code version and the checksums
+     sdk-version               the SDK version, such as 0.3.357
+     linux-x64/claude          glibc, x86_64
+     linux-arm64/claude        glibc, aarch64
+     linux-x64-musl/claude     musl (Alpine), x86_64
+     linux-arm64-musl/claude   musl (Alpine), aarch64
+   ```
+
+4. The session manager picks `linux-<arch>` from `uname -m` in the project's container.
+   `x86_64` maps to `x64`, and `aarch64` maps to `arm64`.
+   It adds `-musl` when `/lib/ld-musl-*` exists in the container (spike 3).
+5. The session manager should read the Claude Code version from `manifest.json` for the name `/tmp/acc/claude-<version>`.
+   It can check a copy with the manifest's `checksum` for that platform.
+6. When `ACC_CLAUDE_BIN_DIR` is unset, as in the dev container, the session manager can fall back to the SDK platform package in `node_modules`.
+   That fallback serves only the dev container's own architecture.
+7. The build replaces the binary in npm's installed platform package with a link to the checked copy.
+   This saves about 330 MB once the SDK is a dependency.
+   The link is made only when the package's version equals `sdk-version`.
+8. `node /opt/acc/claude-bins.mjs verify /opt/acc/claude-bin` checks the folder again inside a running container.
+
+### The listen address (spec section 10, item 1)
+
+The server binds `127.0.0.1` everywhere except in the daily instance's container.
+Docker forwards a published port to the container's own interface, so the server must bind `0.0.0.0` there.
+`src/server/listen-host.ts` enforces these rules.
+
+1. `ACC_LISTEN_HOST` must be `127.0.0.1` or `0.0.0.0`.
+   Any other value stops the server at start.
+2. `0.0.0.0` also needs `ACC_PUBLISHED_ON_HOST_LOOPBACK=1`.
+3. `0.0.0.0` also needs `/.dockerenv` or `/run/.containerenv`, which mark a container.
+4. Before it listens, the server runs `docker inspect` on its own container.
+   It refuses to start when a binding of its port uses an address other than `127.0.0.1` or `::1`.
+   It also refuses when the container uses the host network or publishes all ports.
+   A failed inspect also stops the server, so the check fails closed.
+5. The server logs a warning whenever it binds `0.0.0.0`.
+
+`Config.host` stays `127.0.0.1`. It is the address that clients use.
+`Config.listen.host` is the address that the server binds.
+
+### The Docker socket
+
+On Docker Desktop for Windows and macOS, the socket inside a container belongs to `root:root` with mode 660.
+`deploy/entrypoint.sh` starts socat, which offers a copy at `/var/run/docker.sock` that only `vscode` can use.
+
+socat runs with `-t 86400`.
+By default socat closes a connection half a second after one side stops sending.
+The docker CLI stops sending on a `docker exec` without `-i`.
+socat's default therefore cuts off the output of any such command that runs longer than half a second, and the exit code becomes 0.
+
+The dev container's own socket proxy, from the `docker-outside-of-docker` feature, has this fault today (seen on 2026-12-23).
+In the dev container, `docker exec <container> sh -c 'sleep 1; echo hi'` prints nothing and exits 0.
+Code that runs `docker exec` in the dev container must either keep stdin open with `-i` or call the Engine API directly.
+`deploy/smoke-test.mjs` calls the Engine API for this reason.
+
+### The smoke test
+
+`node deploy/smoke-test.mjs` builds the image as `acc-test-daily:test` and runs it with the real `compose.yaml`.
+It adds a test override, a test env file, five empty `acc-test-*` volumes, and port 4397.
+It never calls Vertex, because `ANTHROPIC_VERTEX_PROJECT_ID` is empty and no gcloud login is mounted.
+
+It checks these things.
+
+1. `/api/health` answers through `host.docker.internal:4397`.
+2. Docker publishes the port only on `127.0.0.1`, and the container carries the app labels.
+3. The server runs as `vscode`, and `docker ps` and a slow `docker exec` work inside the container.
+4. git is 2.48 or later. Node 22, gh, gcloud, the devcontainer CLI, buildx, and compose run.
+5. `TZ` reaches the container.
+6. All four Claude binaries match the manifest, and the native binary runs.
+7. The app discovers the fixture project through the workspace bind mount.
+8. The host's `CLAUDE.md` is mounted read-only.
+9. A saved setting survives a container restart and a new container.
+10. The server refuses to start when its port is published on `127.0.0.2`, and it refuses `0.0.0.0` without the flag.
+
+Use `--skip-build` to reuse an image, `--keep` to leave everything running, and `--cleanup-only` to remove what a kept run left.
+

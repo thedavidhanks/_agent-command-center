@@ -1,6 +1,7 @@
 // Server configuration from the environment. Spec sections 6.17 and 7.4.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { detectContainer, resolveListenHost, type ListenDecision } from './listen-host.js';
 
 export type Instance = 'daily' | 'dev';
 
@@ -24,13 +25,24 @@ export interface Config {
   vertexRegion: string;
   /** Folder that holds the built front end. */
   webDistDir: string;
-  /** Extra Claude binaries as `<platform>/claude`, for containers of other architectures (spec 6.6, item 3). */
-  claudeBinariesDir: string;
+  /**
+   * The address the server binds to. It is 127.0.0.1 unless the container rule
+   * in listen-host.ts allows 0.0.0.0 (spec sections 6.17 and 10).
+   */
+  listen: ListenDecision;
+  /**
+   * Folder with one Claude binary per Linux platform, laid out as
+   * `<dir>/<platform>/claude` (spec section 6.6, item 3). Null when unset.
+   */
+  claudeBinDir: string | null;
 }
 
 const DEFAULT_PORTS: Record<Instance, number> = { daily: 4317, dev: 4318 };
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: { inContainer?: () => boolean } = {},
+): Config {
   const rawInstance = (env.ACC_INSTANCE ?? 'dev').trim();
   if (rawInstance !== 'daily' && rawInstance !== 'dev') {
     throw new Error(`ACC_INSTANCE must be "daily" or "dev", not "${rawInstance}"`);
@@ -63,8 +75,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostUserProfile: env.HOST_USERPROFILE?.trim() || null,
     vertexProjectId: env.ANTHROPIC_VERTEX_PROJECT_ID?.trim() || null,
     vertexRegion: env.CLOUD_ML_REGION?.trim() || 'global',
-    claudeBinariesDir: env.ACC_CLAUDE_BIN_DIR || '/opt/acc/claude-bin',
     webDistDir: env.ACC_WEB_DIST_DIR || path.join(findPackageRoot(import.meta.dirname), 'dist', 'web'),
+    listen: resolveListenHost(env, deps.inContainer ?? (() => detectContainer())),
+    claudeBinDir: env.ACC_CLAUDE_BIN_DIR?.trim() || null,
   };
 }
 
