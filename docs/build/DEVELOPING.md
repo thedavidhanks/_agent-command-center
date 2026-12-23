@@ -92,8 +92,10 @@ Milestone M3 added these modules.
    5. At startup, conversations in the running or waiting state become interrupted.
       Open ACC prompts from the earlier run become cancelled.
 2. `sessions/runtime-port.ts` defines `RuntimeHandle` and `RuntimeProvider`.
-   Milestone M2's runtime manager plugs in through `createContext(config, { runtime })`.
-   Until then, the default provider refuses to start sessions.
+   1. Milestone M2's runtime manager plugs in through `createContext(config, { runtime })`.
+   2. `adaptRuntimeManager()` wraps M2's manager, and `adaptRuntimeHandle()` converts M2's handle.
+   3. The session manager calls `conversationActive` and `conversationIdle`, so M2's idle timer waits for working conversations.
+   4. Until M2 is merged, the default provider refuses to start sessions.
 3. `sessions/spawn.ts` runs Claude through `docker exec -i -u <user> -w <dir>`.
    1. Only the variables that ACC set, plus four that the SDK adds, cross into the container.
    2. Each variable goes as `-e NAME` without a value. Docker reads the value from its own environment.
@@ -110,6 +112,18 @@ Milestone M3 added these modules.
    2. Every new session loads the stored rules as allow or deny rules.
 9. `prompts/baseline.ts` decides whether a shell command breaks the baseline deny list.
    The session's `PreToolUse` hook calls it for every tool call that has a `command`.
+
+### Docker exec through the socat proxy
+
+ACC's dev container reaches Docker through a socat proxy.
+The proxy closes a stream 0.5 seconds after the docker client closes its stdin.
+A `docker exec` without `-i` therefore returns early with exit code 0 and no output.
+The command keeps running in the container.
+
+1. `sessions/docker.ts` runs every exec with `-i` and keeps stdin open until the command ends.
+2. The Claude process keeps its stdin open for its whole life, because the SDK holds it.
+3. Closing a session first interrupts a reply in progress, so no output is lost.
+4. Short scripts that use `docker exec` without `-i` work only when the command ends within 0.5 seconds.
 
 ### Settings that sessions read
 
