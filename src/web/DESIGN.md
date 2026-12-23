@@ -283,6 +283,19 @@ Two shadows exist.
 1. A table with more than four columns sits in a scroll region with a name and `tabindex="0"`. The region scrolls sideways, and the page never does.
 2. A grid child that holds such a region gets `min-width: 0`, so the region can shrink below the table's width.
 
+### Focus below the rail (milestone M16)
+
+1. The rail wraps onto several lines on a phone, so its height is not fixed.
+2. `Shell.tsx` measures the rail with a ResizeObserver and writes the height to `--rail-live` on the root element.
+3. The `html` rule uses `--rail-live` for `scroll-padding-top` at every width. The browser therefore scrolls a focused control clear of the rail, which WCAG 2.2 criterion 2.4.11 requires.
+4. A sticky part below the rail must not assume that the rail is `--rail-h` tall on a phone.
+
+### Field errors (milestone M16)
+
+1. A field with an error sets `aria-invalid="true"` and names its error with `aria-describedby`.
+2. The shared field rule gives such a field a danger border, two pixels thick. The danger token has at least 5.7:1 contrast against every field surface in both schemes.
+3. A form message may then say "the fields marked in red", because the red border is real.
+
 ### Scope notes
 
 A scope note is a shelf-toned box with a strong rule. It gives context that is not a warning, such as where ACC project rules apply.

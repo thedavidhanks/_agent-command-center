@@ -107,17 +107,44 @@ function LiveIndicator() {
   );
 }
 
+/**
+ * Writes the rail's real height to the --rail-live custom property on the
+ * root element. The rail wraps onto several lines on a phone, so its height
+ * changes with the width and the counts. The html rule uses --rail-live for
+ * scroll-padding-top, so a focused control never ends up behind the sticky
+ * rail (WCAG 2.2 criterion 2.4.11, Focus Not Obscured).
+ */
+function useRailHeight() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const rail = ref.current;
+    if (!rail) return;
+    const root = document.documentElement;
+    const write = () => root.style.setProperty('--rail-live', `${Math.ceil(rail.getBoundingClientRect().height)}px`);
+    write();
+    if (typeof ResizeObserver === 'undefined') return () => root.style.removeProperty('--rail-live');
+    const observer = new ResizeObserver(write);
+    observer.observe(rail);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--rail-live');
+    };
+  }, []);
+  return ref;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { list } = useAlerts();
   const { counts } = list;
+  const railRef = useRailHeight();
 
   return (
     <>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <header className="rail">
+      <header className="rail" ref={railRef}>
         <Link to="/" className="rail-brand">
           <span className="rail-mark" aria-hidden="true">
             ACC

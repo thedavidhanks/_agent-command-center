@@ -20,6 +20,15 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
+/** Captures only the viewport at the current scroll, so a shot can show where a focused control sits under the rail. */
+async function shootView(page: Page, name: string): Promise<void> {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: `${OUT}/${name}-${scheme}.png` });
+  }
+}
+
 test('capture every page', async ({ page, request, baseURL }) => {
   test.setTimeout(180_000);
   mkdirSync(OUT, { recursive: true });
@@ -345,4 +354,28 @@ test('capture the Phase 6 pages', async ({ page, request }) => {
   await page.goto('/review');
   await page.getByTestId('suggestion').first().waitFor();
   await shoot(page, 'review-agents-narrow');
+
+  // The "Used" filter starts under the wrapped rail. Focus scrolls it clear (WCAG 2.2 criterion 2.4.11).
+  await page.goto('/review/usage');
+  await page.getByTestId('usage-helper').first().waitFor();
+  const usedFilter = page.getByRole('group', { name: 'Show calls by what happened next' }).getByRole('button', { name: 'Used', exact: true });
+  await usedFilter.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 117));
+  await usedFilter.focus();
+  await shootView(page, 'usage-focus-narrow');
+
+  // Fields with an error show the danger border.
+  await page.goto('/review/trials/new');
+  await page.getByTestId('case').first().waitFor();
+  await page.getByTestId('definition-form').getByLabel('Name').fill('Keys Checker');
+  await page.getByTestId('definition-form').getByLabel('Tools').fill('Read, read files');
+  await page.getByTestId('save-draft').click();
+  await shoot(page, 'trial-new-written-narrow');
+  await page.goto('/settings#trial-settings');
+  await page.getByTestId('trial-settings').waitFor();
+  await page.getByTestId('trial-settings').getByLabel('Most cases per trial').fill('9');
+  await page.getByTestId('save-trial-settings').click();
+  await page.getByTestId('trial-settings-message').waitFor();
+  await page.getByTestId('trial-settings').scrollIntoViewIfNeeded();
+  await shootView(page, 'settings-trials-narrow');
+  await roomyTrialSettings(request);
 });

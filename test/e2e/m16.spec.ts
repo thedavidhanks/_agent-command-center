@@ -3,13 +3,16 @@
 // the usage records, and the trial settings. The launcher injects a fake
 // advisor, a fake grader, and a fake trial executor (see server.mjs). No test
 // reaches Docker, Vertex, GitHub, Asana, or the real ~/.claude folder.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { clearAlerts, expectAccessible, projectId, startTask } from './helpers.js';
 import { adviseOne, applyThroughApi, HAIKU, roomyTrialSettings, runTrial, seedPageReviews, seedUsage, SONNET } from './m16-helpers.js';
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
-  // The sticky header can cover a field at some scroll positions, and axe then
-  // reports the field as too small. Dave can scroll it free, so the check runs
+  // Axe's target-size rule measures pointer targets at the current scroll
+  // position, and it counts a target that the sticky rail overlaps as too
+  // small. That is a pointer measure, not a focus problem: the test "A focused
+  // control never hides behind the wrapped rail at 390px" proves that the
+  // browser scrolls every focused control clear of the rail. So the check runs
   // from the top of the page, as the m15 checks do.
   await page.evaluate(() => window.scrollTo(0, 0));
   for (const scheme of ['light', 'dark'] as const) {
@@ -530,4 +533,48 @@ test('The Phase 6 pages fit a 390px screen without sideways scrolling', async ({
   await page.goto('/settings#trial-settings');
   await expect(page.getByTestId('trial-settings')).toBeVisible();
   await expectNoSideScroll(page, 'The settings page');
+});
+
+/**
+ * Puts the target's top at y=117, under the wrapped rail, and then moves focus
+ * to it. The focused target must end up wholly below the rail (WCAG 2.2
+ * criterion 2.4.11). The first check proves that the target really starts
+ * under the rail, so the test can not pass by accident.
+ */
+async function expectFocusClearOfRail(page: Page, target: Locator, label: string, move: () => Promise<void>): Promise<void> {
+  await target.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 117));
+  const railBottom = await page.locator('header.rail').evaluate((el) => el.getBoundingClientRect().bottom);
+  const before = await target.evaluate((el) => el.getBoundingClientRect().top);
+  expect(before, `${label} starts under the rail`).toBeLessThan(railBottom);
+  await move();
+  await expect(target).toBeFocused();
+  const after = await target.evaluate((el) => el.getBoundingClientRect().top);
+  expect(after, `${label} is at ${after}px, and the rail ends at ${railBottom}px`).toBeGreaterThanOrEqual(railBottom);
+}
+
+test('A focused control never hides behind the wrapped rail at 390px', async ({ page, request }) => {
+  await seedPageReviews(request, tag());
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto('/review/usage');
+  await expect(page.getByTestId('usage-helper').first()).toBeVisible();
+  const filters = page.getByRole('group', { name: 'Show calls by what happened next' });
+  // The rail wraps to several lines here, which is the case that WCAG 2.4.11 is about.
+  const railHeight = await page.locator('header.rail').evaluate((el) => el.getBoundingClientRect().height);
+  expect(railHeight).toBeGreaterThan(150);
+  const used = filters.getByRole('button', { name: 'Used', exact: true });
+  await expectFocusClearOfRail(page, used, 'The Used filter after focus()', () => used.focus());
+  // The keyboard gets the same result: Tab from "All" to "Used" while "Used" sits under the rail.
+  await filters.getByRole('button', { name: 'All', exact: true }).focus();
+  await expectFocusClearOfRail(page, used, 'The Used filter after Tab', () => page.keyboard.press('Tab'));
+
+  await page.goto('/review');
+  const advisor = page.getByTestId('run-advisor');
+  await expect(advisor).toBeVisible();
+  await expectFocusClearOfRail(page, advisor, 'Run the advisor now', () => advisor.focus());
+
+  await page.goto('/settings');
+  const check = page.getByRole('button', { name: 'Check sign-ins now' });
+  await expect(check).toBeVisible();
+  await expectFocusClearOfRail(page, check, 'Check sign-ins now', () => check.focus());
 });

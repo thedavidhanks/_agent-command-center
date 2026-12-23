@@ -1908,8 +1908,9 @@ The only server change in this milestone is the wording of the unverified link n
 2. `POST /__e2e/usage-seed` stores helper usage records. `commit: "head"` records the project's HEAD, so the call can be a case.
 3. `POST /__e2e/adoption-check` runs the adoption check now. `POST /__e2e/trials-settled` waits until the advisor and every trial have finished.
 4. `test/e2e/m16-helpers.ts` seeds a page-review pattern with usable and excluded calls, runs the advisor, runs a trial, and applies a suggestion through the API.
-5. `test/e2e/m16.spec.ts` runs in the "core" project. It covers every flow above with axe in light and dark mode, keyboard checks, and a 390px check of each new page.
-6. `test/e2e/screenshots.spec.ts` also saves `review-agents`, `review-suggestion`, `trial-new`, `trial-new-written`, `trial-estimate`, `trial-running`, `trial-results`, `adopt-preview`, `usage`, `settings-trials`, `trial-results-narrow`, `usage-narrow`, and `review-agents-narrow`.
+5. `test/e2e/m16.spec.ts` runs in the "core" project. It covers every flow above with axe in light and dark mode, keyboard checks, and a 390px check of each new page. One test puts a control under the wrapped rail at 390px, focuses it, and checks that it ends up below the rail on the Usage, Review, and Settings pages.
+6. `test/e2e/screenshots.spec.ts` also saves `review-agents`, `review-suggestion`, `trial-new`, `trial-new-written`, `trial-estimate`, `trial-running`, `trial-results`, `adopt-preview`, `usage`, `settings-trials`, `trial-results-narrow`, `usage-narrow`, `review-agents-narrow`, `usage-focus-narrow`, `trial-new-written-narrow`, and `settings-trials-narrow`.
+7. `usage-focus-narrow` and `settings-trials-narrow` capture only the viewport. The first shows the "Used" filter after focus scrolled it clear of the wrapped rail.
 
 ### Gaps that the pages work around
 
