@@ -175,7 +175,7 @@ test('Settings shows the sign-in status and placeholders', async ({ page }) => {
 });
 
 test('Every page passes the accessibility check', async ({ page, request }) => {
-  const pid = await projectId(request, 'rice-link-shortener');
+  const pid = await projectId(request, 'acme-link-shortener');
   await seedAlert(request, { kind: 'signin', title: 'Google sign-in failed in acc-dev-climbing-log', fixCommand: 'gcloud auth login --update-adc', runtimeId: 'acc-dev-climbing-log' });
   await seedAlert(request, { kind: 'task_done', title: 'Finished: tidy the README', projectId: pid });
   for (const url of ['/', '/?q=links', '/catalog', '/review', `/projects/${pid}/settings`, '/nowhere']) {

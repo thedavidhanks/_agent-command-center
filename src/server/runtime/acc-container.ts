@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { Account } from '../../shared/types.js';
 import type { Instance } from '../config.js';
 import { hostFlavorOf, normalizeHostPath } from '../paths.js';
-import { GIT_IDENTITIES, LABELS, TARGETS, VSCODE_USER, ghVolumeFor, type VolumeNames } from './constants.js';
+import { LABELS, TARGETS, VSCODE_USER, ghVolumeFor, type VolumeNames } from './constants.js';
 import { hashText, requiresWorkAccount, type Definition } from './definitions.js';
 
 export interface PlannedMount {
@@ -36,6 +36,8 @@ export interface AccContainerInput {
   /** Whether the host's ~/.claude/CLAUDE.md and style-examples.md exist. A bind with a missing source fails. */
   hostFiles: { claudeMd: boolean; styleExamples: boolean };
   volumes: VolumeNames;
+  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
+  identities: Record<'personal' | 'work', { login: string; name: string; email: string }>;
   definition: Pick<Definition, 'template' | 'addons' | 'mounts' | 'env'>;
   /** Provider variables (spec section 6.14). */
   providerEnv: Record<string, string>;
@@ -177,7 +179,7 @@ export function planAccContainer(input: AccContainerInput): AccContainerPlan {
     ...input.definition.env,
   };
   if (project.account !== 'none') {
-    const id = GIT_IDENTITIES[project.account];
+    const id = input.identities[project.account];
     env.GIT_AUTHOR_NAME = id.name;
     env.GIT_AUTHOR_EMAIL = id.email;
     env.GIT_COMMITTER_NAME = id.name;

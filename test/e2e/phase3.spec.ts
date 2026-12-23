@@ -129,18 +129,18 @@ test('The new project page previews everything and creates a GitHub project afte
   await expect(preview.getByLabel('Contents of projects/reading-list/CLAUDE.md')).toContainText('Books to read and notes on each one.');
   await expect(preview.getByLabel('Contents of projects/reading-list/.claude/settings.json')).toContainText('"impeccable@impeccable": true');
   await expect(preview).toContainText('git init -b main');
-  await expect(preview).toContainText('gh repo create thedavidhanks/reading-list --private');
+  await expect(preview).toContainText('gh repo create octo-home/reading-list --private');
   await expect(preview).toContainText('git push -u origin main');
   await expect(preview).toContainText('containers/reading-list');
   await expect(page.getByTestId('creation-warnings')).toContainText('unreviewed');
 
   const create = page.getByTestId('create-project');
-  await expect(create).toHaveText('Create projects/reading-list: write 3 files, commit, create the private GitHub repo thedavidhanks/reading-list, and push once');
+  await expect(create).toHaveText('Create projects/reading-list: write 3 files, commit, create the private GitHub repo octo-home/reading-list, and push once');
   await expect(create).toBeDisabled();
   const confirm = page.getByTestId('github-confirm').getByRole('textbox');
-  await confirm.fill('thedavidhanks/Reading-List');
+  await confirm.fill('octo-home/Reading-List');
   await expect(create).toBeDisabled();
-  await confirm.fill('thedavidhanks/reading-list');
+  await confirm.fill('octo-home/reading-list');
   await expect(create).toBeEnabled();
   await bothSchemes(page, 'New project preview');
   await create.click();
@@ -151,8 +151,8 @@ test('The new project page previews everything and creates a GitHub project afte
   await expect(result.locator('.check--fail')).toHaveCount(0);
   const calls = await fakeCalls(request);
   const gh = calls.filter((c) => c.kind === 'github');
-  expect(gh.at(-1)?.login).toBe('thedavidhanks');
-  expect(gh.at(-1)?.argv?.slice(0, 4)).toEqual(['gh', 'repo', 'create', 'thedavidhanks/reading-list']);
+  expect(gh.at(-1)?.login).toBe('octo-home');
+  expect(gh.at(-1)?.argv?.slice(0, 4)).toEqual(['gh', 'repo', 'create', 'octo-home/reading-list']);
   expect(calls.filter((c) => c.kind === 'push').length).toBeGreaterThan(0);
   await result.getByRole('link', { name: 'Open the project' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'reading-list' })).toBeVisible();
@@ -178,10 +178,10 @@ test('A stale creation plan shows the new preview instead of creating', async ({
 });
 
 test('A project settings file change goes through preview and apply, and a stale plan shows the new diff', async ({ page, request, baseURL }) => {
-  const pid = await projectId(request, 'rice-link-shortener');
+  const pid = await projectId(request, 'acme-link-shortener');
   await page.goto(`/projects/${pid}`);
   await page.getByRole('link', { name: 'Project settings' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Settings for rice-link-shortener' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings for acme-link-shortener' })).toBeVisible();
 
   await page.getByLabel('Permission rule for the settings file').fill('Bash(npm test:*)');
   await page.getByLabel('Permission rule for the settings file').press('Enter');
@@ -195,7 +195,7 @@ test('A project settings file change goes through preview and apply, and a stale
   await bothSchemes(page, 'Project settings with a preview');
   await apply.click();
   await expect(page.getByTestId('applied-note')).toHaveText('ACC wrote .claude/settings.json.');
-  const file = path.join(fixtureWorkspace(portOf(baseURL)), 'rice-link-shortener/.claude/settings.json');
+  const file = path.join(fixtureWorkspace(portOf(baseURL)), 'acme-link-shortener/.claude/settings.json');
   expect(readFileSync(file, 'utf8')).toContain('Bash(npm test:*)');
   await expect(page.getByRole('checkbox', { name: 'Remove Bash(npm test:*)' })).toBeVisible();
 
@@ -204,7 +204,7 @@ test('A project settings file change goes through preview and apply, and a stale
   await page.getByLabel('Permission rule for the settings file').press('Enter');
   await page.getByTestId('preview-change').click();
   await expect(page.getByTestId('apply-change')).toBeVisible();
-  writeFixture(portOf(baseURL), 'rice-link-shortener', { '.claude/settings.json': '{\n  "permissions": { "allow": ["Read"] }\n}\n' });
+  writeFixture(portOf(baseURL), 'acme-link-shortener', { '.claude/settings.json': '{\n  "permissions": { "allow": ["Read"] }\n}\n' });
   await page.getByTestId('apply-change').click();
   await expect(page.getByTestId('stale-plan')).toBeVisible();
   await expect(page.getByTestId('settings-preview').locator('.dl--add').filter({ hasText: 'npm run lint' })).toBeVisible();
@@ -249,7 +249,7 @@ test('The Asana picker fills the start form and the first message', async ({ pag
   await page.goto(`/projects/${pid}`);
   await page.getByRole('button', { name: 'Pick an Asana task' }).click();
   const picker = page.getByTestId('asana-picker');
-  await expect(picker).toContainText('Your open Asana tasks in Rice University.');
+  await expect(picker).toContainText('Your open Asana tasks in Example University.');
   await expect(picker.getByRole('button')).toHaveCount(3);
   await bothSchemes(page, 'Project page with the Asana picker');
   await picker.getByRole('button', { name: /Add grade filters to the climbing log/ }).click();
@@ -280,14 +280,14 @@ test('A project with the account none explains why the Asana picker is empty', a
 test('Settings shows the NAS key, the failed test with setup steps, and the Asana tokens', async ({ page }) => {
   await page.goto('/settings');
   const nas = page.getByTestId('nas-section');
-  await expect(nas.getByLabel('Host')).toHaveValue('192.168.1.85');
+  await expect(nas.getByLabel('Host')).toHaveValue('your-nas-host');
   const generate = nas.getByRole('button', { name: 'Generate the key' });
   if (await generate.isVisible()) await generate.click();
   await expect(nas.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519 ');
   await expect(nas.getByRole('button', { name: 'Copy the public key' })).toBeVisible();
   await nas.getByRole('button', { name: 'Test connection' }).click();
   const result = nas.getByTestId('nas-test');
-  await expect(result).toContainText('ACC could not sign in to dphanks@192.168.1.85 over SSH.');
+  await expect(result).toContainText('ACC could not sign in to your-nas-user@your-nas-host over SSH.');
   await expect(result.locator('.setup-steps li').first()).toContainText('Open DSM on the Synology');
 
   const personal = page.getByTestId('asana-personal');
@@ -302,15 +302,15 @@ test('Settings shows the NAS key, the failed test with setup steps, and the Asan
   const work = page.getByTestId('asana-work');
   await work.getByLabel('Work Asana token').fill('asana-test-work-token');
   await work.getByRole('button', { name: 'Save the token' }).click();
-  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Rice TSS sandbox' });
-  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Rice TSS sandbox.');
+  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Example TSS sandbox' });
+  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Example TSS sandbox.');
   await work.getByRole('button', { name: 'Test', exact: true }).click();
-  await expect(work.getByRole('status')).toContainText('David Hanks');
+  await expect(work.getByRole('status')).toContainText('Jane Example');
   await expect(page.getByTestId('github-section')).toContainText('Login volumes for ACC containers');
   await bothSchemes(page, 'Settings with the NAS test');
   // The test listed the workspaces again, so Dave can switch back here.
-  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Rice University' });
-  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Rice University.');
+  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Example University' });
+  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Example University.');
 });
 
 test('The catalog, new project, and project settings pages pass axe in light and dark mode', async ({ page, request }) => {

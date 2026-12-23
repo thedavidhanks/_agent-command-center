@@ -107,7 +107,7 @@ describe('session manager', () => {
     expect(sp.append).toContain('1. Use pnpm, not npm.');
     expect(o.env).toMatchObject({
       CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs',
+      ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
       CLOUD_ML_REGION: 'global',
       CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet-5-6',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5',
@@ -115,9 +115,9 @@ describe('session manager', () => {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
       ACC_MANAGED: '1',
       GH_TOKEN: TOKEN,
-      GIT_AUTHOR_NAME: 'David Hanks',
-      GIT_AUTHOR_EMAIL: 'dphanks@gmail.com',
-      GIT_COMMITTER_EMAIL: 'dphanks@gmail.com',
+      GIT_AUTHOR_NAME: 'Your Name',
+      GIT_AUTHOR_EMAIL: 'you@example.com',
+      GIT_COMMITTER_EMAIL: 'you@example.com',
     });
     expect(o.env!.PATH).toBeUndefined();
     expect(o.env!.HOME).toBeUndefined();
@@ -144,6 +144,22 @@ describe('session manager', () => {
     expect(q.options.model).toBe('claude-haiku-4-5');
     expect((q.options.systemPrompt as { append: string }).append).toContain('All tests pass and the README explains the flag.');
     expect(q.options.disallowedTools).toContain('Bash(git push origin develop:*)');
+  });
+
+  it('lets the task pin win over the project lead model (milestone M23)', async () => {
+    ctx.db.prepare('UPDATE projects SET model_pin = ? WHERE id = ?').run('sonnet', alphaId);
+    const taskId = insertTask();
+    const c = ctx.sessions.create({ projectId: alphaId, taskId });
+    ctx.sessions.send(c.id, 'go');
+    const q = await sdk.next();
+    // The task's own pin ('haiku', from insertTask) wins over the project's ('sonnet').
+    expect(q.options.model).toBe('claude-haiku-4-5');
+  });
+
+  it('uses the project lead model when the task has no pin of its own', async () => {
+    ctx.db.prepare('UPDATE projects SET model_pin = ? WHERE id = ?').run('sonnet', alphaId);
+    const { q } = await start();
+    expect(q.options.model).toBe('claude-sonnet-5-6');
   });
 
   it('falls back to the project folder when the worktree is removed', async () => {

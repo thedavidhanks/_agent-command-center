@@ -130,7 +130,7 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await shoot(page, 'new-project');
   await page.getByTestId('show-preview').click();
   await page.getByTestId('creation-preview').waitFor();
-  await page.getByTestId('github-confirm').getByRole('textbox').fill('thedavidhanks/reading-list');
+  await page.getByTestId('github-confirm').getByRole('textbox').fill('octo-home/reading-list');
   await shoot(page, 'new-project-preview');
 
   await request.post(`/api/projects/${climbing}/settings/rules`, { data: { text: 'Run npm test before you commit, and paste the summary in the chat.' } });

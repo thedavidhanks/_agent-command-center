@@ -42,7 +42,7 @@ import { RecordFolderIndex } from '../claude-records.js';
 import { PathTranslator } from '../paths.js';
 import { inspectProjectFolder } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
-import { GITHUB_LOGINS, GIT_IDENTITIES, type RuntimeManager } from '../runtime/index.js';
+import type { RuntimeManager } from '../runtime/index.js';
 import type { Settings } from '../settings.js';
 import { shellQuote, type GitHubExecutor, type PushExecutor, type SshExecutor } from './executors.js';
 import { validateNasSettings, type NasService } from './nas.js';
@@ -160,7 +160,7 @@ export class CreationService {
     else if (form.remote === 'github-personal' || form.remote === 'github-work') {
       remote = 'github';
       const remoteAccount = form.remote === 'github-work' ? 'work' : 'personal';
-      githubLogin = GITHUB_LOGINS[remoteAccount];
+      githubLogin = this.deps.settings.get('accounts.identities')[remoteAccount].login;
       // A project uses only its own account's GitHub login (anti-goal 1).
       if (remoteAccount !== account) {
         problems.push(`A ${account} project can't use the ${remoteAccount} GitHub account. Pick "github-${account}" or the NAS.`);
@@ -243,7 +243,7 @@ export class CreationService {
     // The files (spec section 6.11, item 3).
     const files = this.renderFiles(f, folder, selection, permissions, remote.url);
 
-    const identity = GIT_IDENTITIES[f.account];
+    const identity = this.deps.settings.get('accounts.identities')[f.account];
     const commitMessage = `Create ${f.name} with Agent Command Center`;
     const gitCommands: PlannedCommand[] = [
       { where: 'local-git', argv: ['git', 'init', '-b', FIRST_BRANCH], description: `ACC creates a git repo in ${folder} on the branch "${FIRST_BRANCH}".` },
@@ -346,6 +346,7 @@ export class CreationService {
       problems.push(`The NAS settings are not valid. ${(err as Error).message}`);
     }
     if (!this.deps.nas.keyStatus().exists) problems.push('ACC has no NAS key yet. Generate it on the settings page and add it to the NAS first.');
+    if (!this.deps.nas.pinnedHostKey()) problems.push('ACC has not trusted the NAS host key yet. Check it and trust it on the settings page first.');
     const nasPath = `${nas.basePath}/${f.slug}.git`;
     const portPart = nas.port === 22 ? '' : `:${nas.port}`;
     const url = `ssh://${nas.user}@${nas.host}${portPart}${nasPath}`;
@@ -373,7 +374,7 @@ export class CreationService {
     permissions: { allow: string[]; deny: string[] },
     remoteUrl: string,
   ): PlannedFile[] {
-    const identity = GIT_IDENTITIES[f.account];
+    const identity = this.deps.settings.get('accounts.identities')[f.account];
     const date = this.now().toISOString().slice(0, 10);
     const claudeMd = [
       `# ${f.name}`,
@@ -396,7 +397,7 @@ export class CreationService {
       model: this.deps.settings.get('models.opus'),
       env: {
         CLAUDE_CODE_USE_VERTEX: '1',
-        ANTHROPIC_VERTEX_PROJECT_ID: this.deps.config.vertexProjectId ?? 'rice-tti-pocs',
+        ANTHROPIC_VERTEX_PROJECT_ID: this.deps.config.vertexProjectId ?? this.deps.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID,
         CLOUD_ML_REGION: this.deps.config.vertexRegion,
       },
       permissions: { allow: permissions.allow, deny: permissions.deny },
@@ -512,6 +513,7 @@ export class CreationService {
     try {
       const [create, addOrigin] = preview.remote.commands;
       if (preview.remote.kind === 'nas') {
+        await this.deps.nas.requireTrustedHostKey();
         const res = await this.deps.ssh.run(this.deps.nas.target(), create!.argv[0]!, { timeoutMs: 60_000 });
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `SSH exited with code ${res.code}.`);
       } else if (preview.remote.kind === 'bitbucket') {

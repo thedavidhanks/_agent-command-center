@@ -120,7 +120,7 @@ describe('runtime adapters for M4 and M5', () => {
       expect(r.exitCode).toBe(0);
       const call = fake.calls[fake.calls.length - 1]!;
       const argv = call.args.slice(call.args.indexOf('-w') + 3);
-      expect(argv).toEqual(['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', 'rice-dh55', 'gh', 'issue', 'list']);
+      expect(argv).toEqual(['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', 'your-work-login', 'gh', 'issue', 'list']);
       expect(call.args[call.args.indexOf('-w') + 1]).toBe('/workspaces/claude-convos');
     });
   });

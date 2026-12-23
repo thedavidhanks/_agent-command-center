@@ -18,7 +18,7 @@ const goodProbe: ProbeFacts = {
   tools: { git: true, gh: true, node: true, python3: true, sf: false, gcloud: true, npx: true },
   pythonFull: false,
   playwrightBrowser: false,
-  ghLogins: { 'rice-dh55': true, thedavidhanks: false },
+  ghLogins: { 'octo-work': true, 'octo-personal': false },
 };
 
 function facts(p: Partial<CapabilityFacts> = {}): CapabilityFacts {
@@ -35,6 +35,7 @@ function facts(p: Partial<CapabilityFacts> = {}): CapabilityFacts {
     env: {},
     account: 'work',
     volumes: DEFAULT_VOLUMES,
+    githubLogins: { personal: 'octo-personal', work: 'octo-work' },
     accDefinition: null,
     containerClaudeMd: '# rules\n',
     hostClaudeMd: '# rules\r\n',
@@ -79,7 +80,7 @@ describe('capability check (spec 6.4, five items plus two warnings)', () => {
     expect(status(facts(), 'github').status).toBe('pass');
     expect(status(facts({ probe: { ...goodProbe, tools: { ...goodProbe.tools, gh: false } } }), 'github').status).toBe('fail');
     expect(status(facts({ probe: { ...goodProbe, ghLogins: {} } }), 'github').status).toBe('fail');
-    const both = facts({ probe: { ...goodProbe, ghLogins: { 'rice-dh55': true, thedavidhanks: true } } });
+    const both = facts({ probe: { ...goodProbe, ghLogins: { 'octo-work': true, 'octo-personal': true } } });
     expect(status(both, 'github')).toMatchObject({ status: 'warn' });
     expect(status(both, 'github').reason).toMatch(/both GitHub accounts/);
     const shared = facts({ mounts: [vol('gh-config', '/home/vscode/.config/gh')] });
@@ -140,11 +141,11 @@ describe('exposed projects', () => {
 describe('probe output', () => {
   it('parses the facts', () => {
     const p = parseProbe(
-      ['arch=aarch64', 'libc=musl', 'home=/home/vscode', 'git=git version 2.39.5', 'tool.gh=1', 'tool.sf=0', 'python.full=1', 'playwright=0', 'ghlogin.rice-dh55=1', 'probe=done'].join('\n'),
+      ['arch=aarch64', 'libc=musl', 'home=/home/vscode', 'git=git version 2.39.5', 'tool.gh=1', 'tool.sf=0', 'python.full=1', 'playwright=0', 'ghlogin.octo-work=1', 'probe=done'].join('\n'),
     );
     expect(p).toMatchObject({ arch: 'arm64', libc: 'musl', gitVersion: '2.39.5', pythonFull: true, playwrightBrowser: false });
     expect(p.tools).toEqual({ gh: true, sf: false });
-    expect(p.ghLogins).toEqual({ 'rice-dh55': true });
+    expect(p.ghLogins).toEqual({ 'octo-work': true });
     expect(() => parseProbe('arch=x86_64')).toThrow();
     expect(archFromMachine('x86_64')).toBe('x64');
     expect(archFromMachine('armv7l')).toBeNull();

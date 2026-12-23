@@ -96,12 +96,12 @@ git('climbing-log', 'init', '-q');
 git('climbing-log', 'add', '-A');
 git('climbing-log', 'commit', '-q', '-m', 'Start the climbing log');
 
-write('rice-link-shortener/.claude/settings.json', '{}\n');
-write('rice-link-shortener/README.md', '# Link shortener\n');
-git('rice-link-shortener', 'init', '-q');
-git('rice-link-shortener', 'add', '-A');
-git('rice-link-shortener', 'commit', '-q', '-m', 'Initial commit');
-git('rice-link-shortener', 'remote', 'add', 'origin', 'https://github.com/example/rice-link-shortener.git');
+write('acme-link-shortener/.claude/settings.json', '{}\n');
+write('acme-link-shortener/README.md', '# Link shortener\n');
+git('acme-link-shortener', 'init', '-q');
+git('acme-link-shortener', 'add', '-A');
+git('acme-link-shortener', 'commit', '-q', '-m', 'Initial commit');
+git('acme-link-shortener', 'remote', 'add', 'origin', 'https://github.com/example/acme-link-shortener.git');
 
 write('employee-portal/CLAUDE.md', '# Employee portal\n');
 write('employee-portal/.devcontainer/devcontainer.json', '{ "image": "mcr.microsoft.com/devcontainers/base:bookworm" }\n');
@@ -129,11 +129,11 @@ execFileSync('git', ['add', '-A'], { cwd: seedDir });
 execFileSync('git', ['commit', '-q', '-m', 'Start the seed notes'], { cwd: seedDir });
 execFileSync('git', ['clone', '-q', '--bare', seedDir, seedBare]);
 
-const ADDED_PROJECTS = ['climbing-log', 'rice-link-shortener', 'employee-portal', 'claude-convos', 'claude-convos/travel-assistant', 'claude-convos/meal-planner'];
+const ADDED_PROJECTS = ['climbing-log', 'acme-link-shortener', 'employee-portal', 'claude-convos', 'claude-convos/travel-assistant', 'claude-convos/meal-planner'];
 
 const DESCRIPTIONS = {
   'climbing-log': ['A small web app that tracks climbing routes, grades, and gym sessions.', ['climbing', 'bouldering', 'routes', 'grades']],
-  'rice-link-shortener': ['A URL shortener for Rice University departments with click statistics.', ['links', 'urls', 'redirects', 'analytics']],
+  'acme-link-shortener': ['A URL shortener for Example University departments with click statistics.', ['links', 'urls', 'redirects', 'analytics']],
   'employee-portal': ['The HR self-service portal where staff update records and request leave.', ['hr', 'staff', 'leave', 'salesforce']],
   'claude-convos': ['Topic conversations that have no code of their own.', ['topics', 'notes']],
   'claude-convos/travel-assistant': ['Plans trips, books trains, and prints itineraries.', ['travel', 'itinerary', 'trains', 'chicago']],
@@ -206,7 +206,7 @@ const writeClaude = (rel, content) => {
   writeFileSync(p, typeof content === 'string' ? content : JSON.stringify(content, null, 2));
 };
 writeClaude('plugins/known_marketplaces.json', {
-  'github-workflows': { source: { source: 'github', repo: 'thedavidhanks/github-workflows' } },
+  'github-workflows': { source: { source: 'github', repo: 'octo-personal/github-workflows' } },
   impeccable: { source: { source: 'github', repo: 'pbakaus/impeccable' } },
   'claude-plugins-official': { source: { source: 'github', repo: 'anthropics/claude-plugins-official' } },
 });
@@ -267,6 +267,14 @@ const githubExecutor = {
     return { code: 0, stdout: `https://github.com/${argv[3] ?? ''}\n`, stderr: '' };
   },
 };
+/**
+ * Fakes `ssh-keyscan` for the NAS host key test (milestone M23). ACC trusts
+ * this key once at startup below, so every NAS action in these tests works
+ * without each spec checking and trusting it itself.
+ */
+const hostKeyScanner = {
+  scan: async () => ({ code: 0, stdout: 'placeholder ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEZBS0VFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVF\n', stderr: '' }),
+};
 const pushExecutor = {
   push: async (req) => {
     const argv = ['git', 'push', '-u', 'origin', req.branch];
@@ -278,14 +286,14 @@ const pushExecutor = {
 const ASANA_USERS = {
   'asana-test-work-token': {
     gid: '9001',
-    name: 'David Hanks',
+    name: 'Jane Example',
     email: 'dave@example.invalid',
     workspaces: [
-      { gid: '1001', name: 'Rice University' },
-      { gid: '1002', name: 'Rice TSS sandbox' },
+      { gid: '1001', name: 'Example University' },
+      { gid: '1002', name: 'Example TSS sandbox' },
     ],
   },
-  'asana-test-personal-token': { gid: '9002', name: 'David Hanks', email: 'dave@example.invalid', workspaces: [{ gid: '2001', name: 'Home' }] },
+  'asana-test-personal-token': { gid: '9002', name: 'Jane Example', email: 'dave@example.invalid', workspaces: [{ gid: '2001', name: 'Home' }] },
 };
 const ASANA_TASKS = [
   { gid: '5001', name: 'Add grade filters to the climbing log', notes: 'The gym asked for a V-grade filter on the route list.\nKeep the current sort.', due_on: '2027-01-08', workspace: { gid: '1001' } },
@@ -578,6 +586,7 @@ const ctx = createContext(config, {
   sshExecutor,
   githubExecutor,
   pushExecutor,
+  hostKeyScanner,
   asanaFetch,
   bitbucketFetch,
   projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
@@ -618,6 +627,9 @@ ctx.settings.set('accounts.identities', {
   personal: { login: GH_LOGINS.personal, name: 'Test Person', email: 'home@example.invalid' },
   work: { login: GH_LOGINS.work, name: 'Test Person', email: 'office@example.invalid' },
 });
+// Trusts the fake NAS host key once, so the browser tests need not check and
+// trust it themselves before a NAS action (milestone M23).
+await ctx.nas.trustHostKey();
 
 // ---- Test-only seeding routes ---------------------------------------------------
 /** Waits for the first bus event that matches, or fails after `ms`. */

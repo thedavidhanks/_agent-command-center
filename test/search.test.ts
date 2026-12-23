@@ -36,7 +36,7 @@ describe('ProjectsStore search', () => {
     for (const f of [
       facts('claude-convos/travel-assistant', { kind: 'topic' }),
       facts('claude-convos/meal-planner'),
-      facts('rice-link-shortener'),
+      facts('acme-link-shortener'),
       facts('BCC-rentals'),
     ]) {
       store.addProject(f, inferAccount(f.gitRemote, owners));
@@ -53,8 +53,8 @@ describe('ProjectsStore search', () => {
       keywords: ['recipes', 'groceries', 'meal prep', 'cooking'],
       indexedAt: at,
     });
-    store.saveIndexResult(id('rice-link-shortener'), {
-      description: 'A URL shortener for Rice University, with booking of vanity links.',
+    store.saveIndexResult(id('acme-link-shortener'), {
+      description: 'A URL shortener for Example University, with booking of vanity links.',
       keywords: ['url', 'links', 'redirect', 'shortener'],
       indexedAt: at,
     });
@@ -77,7 +77,7 @@ describe('ProjectsStore search', () => {
   it('matches partial words by prefix', () => {
     expect(store.search('itin')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
     expect(store.search('groc')[0]!.project.relPath).toBe('claude-convos/meal-planner');
-    expect(store.search('short').map((r) => r.project.relPath)).toContain('rice-link-shortener');
+    expect(store.search('short').map((r) => r.project.relPath)).toContain('acme-link-shortener');
   });
 
   it('matches word stems', () => {
@@ -87,7 +87,7 @@ describe('ProjectsStore search', () => {
 
   it('ranks a keyword match above a description-only match', () => {
     const ranked = store.search('booking').map((r) => r.project.relPath);
-    expect(ranked.indexOf('claude-convos/travel-assistant')).toBeLessThan(ranked.indexOf('rice-link-shortener'));
+    expect(ranked.indexOf('claude-convos/travel-assistant')).toBeLessThan(ranked.indexOf('acme-link-shortener'));
     for (let i = 1; i < ranked.length; i++) {
       // bm25 scores are negative, and lower is better.
       expect(store.search('booking')[i]!.rank).toBeGreaterThanOrEqual(store.search('booking')[i - 1]!.rank);
@@ -172,12 +172,12 @@ describe('store helpers', () => {
   });
 
   it('infers the account from the remote owner', () => {
-    const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
-    expect(remoteOwner('git@github.com:thedavidhanks/x.git')).toBe('thedavidhanks');
-    expect(inferAccount('https://github.com/rice-dh55/x.git', owners)).toBe('work');
-    expect(inferAccount('https://bitbucket.org/ricews/x.git', owners)).toBe('work');
-    expect(inferAccount('https://github.com/thedavidhanks/x', owners)).toBe('personal');
-    expect(inferAccount('ssh://dphanks@192.168.1.85/volume1/x.git', owners)).toBe('none');
+    const owners: Record<string, 'personal' | 'work'> = { 'octo-personal': 'personal', 'octo-work': 'work', octoworks: 'work' };
+    expect(remoteOwner('git@github.com:octo-personal/x.git')).toBe('octo-personal');
+    expect(inferAccount('https://github.com/octo-work/x.git', owners)).toBe('work');
+    expect(inferAccount('https://bitbucket.org/octoworks/x.git', owners)).toBe('work');
+    expect(inferAccount('https://github.com/octo-personal/x', owners)).toBe('personal');
+    expect(inferAccount('ssh://octo-nas@192.0.2.10/volume1/x.git', owners)).toBe('none');
     expect(inferAccount(null, owners)).toBe('none');
   });
 

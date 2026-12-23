@@ -177,7 +177,7 @@ export function insertTask(ctx: AppContext, projectId: number, extra: { status?:
     ctx.db
       .prepare(
         `INSERT INTO tasks (project_id, title, description, status, work_mode, issue_url, created_at, updated_at, done_at)
-         VALUES (?, 'Fix the login page', 'The login button does nothing.', ?, 'project_folder', 'https://github.com/thedavidhanks/alpha/issues/3', ?, ?, ?)`,
+         VALUES (?, 'Fix the login page', 'The login button does nothing.', ?, 'project_folder', 'https://github.com/octo-personal/alpha/issues/3', ?, ?, ?)`,
       )
       .run(projectId, extra.status ?? 'active', new Date().toISOString(), new Date().toISOString(), extra.doneAt ?? null).lastInsertRowid,
   );

@@ -172,25 +172,25 @@ describe('AuthMonitor', () => {
   });
 
   it('checks each Salesforce org from .sf/config.json, only where sf exists', async () => {
-    f.write('sales/.sf/config.json', JSON.stringify({ 'target-org': 'rice-prod', 'target-dev-hub': 'devhub' }));
+    f.write('sales/.sf/config.json', JSON.stringify({ 'target-org': 'acme-prod', 'target-dev-hub': 'devhub' }));
     const projectId = insertProject(ctx.db, 'sales', { containerPath: `${f.workspace}/sales` });
     runtimes.runtimes = [{ id: 'acc-sales', projects: [{ projectId, cwd: '/workspaces/sales' }], volumes: { sf: 'sf-config' } }];
     exec.respond = (_rt, argv) => {
       if (argv[0] !== 'sf') return ok();
-      if (argv[4] === 'rice-prod') return fail('Error (1): No authorization information found for rice-prod.');
+      if (argv[4] === 'acme-prod') return fail('Error (1): No authorization information found for acme-prod.');
       return ok(JSON.stringify({ status: 0, result: { connectedStatus: 'Connected' } }));
     };
     await ctx.auth.monitor.runAll();
     expect(exec.callsFor('sf').map((c) => c.argv)).toEqual([
-      ['sf', 'org', 'display', '--target-org', 'rice-prod', '--json'],
+      ['sf', 'org', 'display', '--target-org', 'acme-prod', '--json'],
       ['sf', 'org', 'display', '--target-org', 'devhub', '--json'],
     ]);
     const open = ctx.alerts.openWhere({ kind: 'signin' });
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({
-      title: 'Sign in to Salesforce org rice-prod',
-      fixCommand: 'sf org login web --alias rice-prod',
-      dedupeKey: 'signin:sf:volume:sf-config:rice-prod',
+      title: 'Sign in to Salesforce org acme-prod',
+      fixCommand: 'sf org login web --alias acme-prod',
+      dedupeKey: 'signin:sf:volume:sf-config:acme-prod',
       projectId,
     });
 
@@ -208,8 +208,8 @@ describe('AuthMonitor', () => {
   });
 
   it('runs git ls-remote origin in Bitbucket projects only', async () => {
-    const bb = insertProject(ctx.db, 'rice/portal', { gitRemote: 'https://bitbucket.org/ricews/portal.git' });
-    const gh = insertProject(ctx.db, 'mine/app', { gitRemote: 'https://github.com/thedavidhanks/app.git' });
+    const bb = insertProject(ctx.db, 'acme/portal', { gitRemote: 'https://bitbucket.org/octoworks/portal.git' });
+    const gh = insertProject(ctx.db, 'mine/app', { gitRemote: 'https://github.com/octo-personal/app.git' });
     runtimes.runtimes = [
       {
         id: 'acc-portal',

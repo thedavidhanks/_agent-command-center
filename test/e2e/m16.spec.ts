@@ -306,8 +306,8 @@ test('Dave applies a passed suggestion after a preview, and a stale preview appl
   const s = await adviseOne(request, name);
   const trial = await runTrial(request, s.id, usable.slice(0, 2), { models: [HAIKU, SONNET], compareToday: false });
   expect(trial.passed).toBe(true);
-  // The project agent goes to rice-link-shortener, so the Phase 3 tests still find climbing-log without agents.
-  const target = await projectId(request, 'rice-link-shortener');
+  // The project agent goes to acme-link-shortener, so the Phase 3 tests still find climbing-log without agents.
+  const target = await projectId(request, 'acme-link-shortener');
   // The plugin choice lists the plugins in the fixture catalog.
   await request.post('/api/catalog/scan');
 
@@ -324,11 +324,11 @@ test('Dave applies a passed suggestion after a preview, and a stale preview appl
   await expect(adopt.getByLabel('Model')).toContainText("The trial's recommendation: Sonnet");
   await adopt.getByTestId('adopt-preview-button').click();
   const preview = adopt.getByTestId('adopt-preview');
-  await expect(preview).toContainText(`ACC adds the agent ${name} to the ACC project agents of rice-link-shortener.`);
+  await expect(preview).toContainText(`ACC adds the agent ${name} to the ACC project agents of acme-link-shortener.`);
   await expect(preview).toContainText("ACC changes only its own database. The project's repo stays unchanged.");
   await expect(preview).toContainText(`name: ${name}`);
   const apply = adopt.getByTestId('adopt-apply');
-  await expect(apply).toHaveText(`Apply: add ${name} to the ACC project agents of rice-link-shortener`);
+  await expect(apply).toHaveText(`Apply: add ${name} to the ACC project agents of acme-link-shortener`);
   await bothSchemes(page, 'The Apply preview');
 
   // An agent with the same name appears after the preview, so Apply refuses and shows the new preview.
@@ -340,7 +340,7 @@ test('Dave applies a passed suggestion after a preview, and a stale preview appl
   expect(agents.agents.find((a) => a.name === name)?.description).toBe('An older checker.');
 
   await adopt.getByTestId('adopt-apply').click();
-  await expect(page.getByTestId('suggestions-message')).toHaveText(`ACC applied ${name}. It is an ACC project agent in rice-link-shortener.`);
+  await expect(page.getByTestId('suggestions-message')).toHaveText(`ACC applied ${name}. It is an ACC project agent in acme-link-shortener.`);
   agents = (await (await request.get(`/api/projects/${target}/settings/agents`)).json()) as typeof agents;
   expect(agents.agents.find((a) => a.name === name)).toMatchObject({ source: 'suggestion' });
   await expect(page.getByTestId('adoption').filter({ hasText: name })).toBeVisible();
@@ -385,13 +385,13 @@ test('An adopted agent shows its live numbers next to its trial, and its finding
   const name = `live-${t}`;
   const s = await adviseOne(request, name);
   const trial = await runTrial(request, s.id, usable.slice(0, 2), { models: [HAIKU, SONNET], compareToday: false });
-  // The project agent goes to rice-link-shortener, so the Phase 3 tests still find climbing-log without agents.
-  const target = await projectId(request, 'rice-link-shortener');
+  // The project agent goes to acme-link-shortener, so the Phase 3 tests still find climbing-log without agents.
+  const target = await projectId(request, 'acme-link-shortener');
   await applyThroughApi(request, s.id, { destination: 'project_agent', projectId: target });
   await seedUsage(
     request,
     Array.from({ length: 5 }, (_, i) => ({
-      relPath: 'rice-link-shortener',
+      relPath: 'acme-link-shortener',
       agentType: name,
       model: SONNET,
       description: `Live check ${i + 1}`,
@@ -426,7 +426,7 @@ test('An adopted agent shows its live numbers next to its trial, and its finding
   await finding.locator('.strip-main').click();
   await expect(finding).toContainText('Live and trial numbers');
   await expect(finding).toContainText('ACC proposes the next stronger model for this agent.');
-  await expect(finding).toContainText(`Run the agent ${name} in rice-link-shortener on Opus instead of Sonnet.`);
+  await expect(finding).toContainText(`Run the agent ${name} in acme-link-shortener on Opus instead of Sonnet.`);
   // No other finding source is mislabeled as the judge.
   await expect(page.getByTestId('finding').filter({ hasText: `The adopted agent ${name}` }).getByText('from the judge')).toHaveCount(0);
   await bothSchemes(page, 'The Review page with an adopted agent');
@@ -468,7 +468,7 @@ test('The usage page groups helper calls, lists finished tasks, and shows what h
   await expect(helpers.getByTestId('usage-helper').filter({ hasText: `Review the report page ${t}` })).toContainText('Your next message corrected the agent.');
 
   // The project filter narrows every table.
-  await page.getByLabel('Show the records of').selectOption({ label: 'rice-link-shortener' });
+  await page.getByLabel('Show the records of').selectOption({ label: 'acme-link-shortener' });
   await expect(page.getByTestId('usage-task').filter({ hasText: `Tidy the route list ${t}` })).toHaveCount(0);
   await bothSchemes(page, 'The usage page');
 });

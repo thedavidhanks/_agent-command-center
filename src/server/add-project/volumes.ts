@@ -29,7 +29,7 @@ export function projectVolumeName(instance: Instance, slug: string): string {
 
 export type CloneSecret =
   | { kind: 'token'; username: string; token: string }
-  | { kind: 'ssh-key'; privateKey: string }
+  | { kind: 'ssh-key'; privateKey: string; knownHostsLine: string }
   | { kind: 'none' };
 
 /**
@@ -37,6 +37,11 @@ export type CloneSecret =
  * kind of secret. A token or a key arrives on stdin. The credential helper
  * reads the token from the environment, so the token never shows on a
  * command line. Only https and ssh may run, and no hook or submodule runs.
+ *
+ * For an SSH clone, the first line on stdin is the known_hosts line Dave
+ * trusted for the NAS in Settings (milestone M23). The script writes it to
+ * its own temp file and uses `StrictHostKeyChecking=yes`, so the clone
+ * refuses a host key that is not the one Dave trusted.
  */
 export const CLONE_SCRIPT = [
   'set -eu',
@@ -47,8 +52,10 @@ export const CLONE_SCRIPT = [
   '    IFS= read -r ACC_GIT_USER; IFS= read -r ACC_GIT_TOKEN; export ACC_GIT_USER ACC_GIT_TOKEN',
   `    set -- -c credential.helper= -c 'credential.helper=!f() { test "$1" = get || exit 0; echo "username=$ACC_GIT_USER"; echo "password=$ACC_GIT_TOKEN"; }; f' ;;`,
   '  ssh-key)',
-  '    umask 077; K="$(mktemp)"; cat > "$K"',
-  '    export GIT_SSH_COMMAND="ssh -i $K -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"',
+  '    umask 077; KH="$(mktemp)"; K="$(mktemp)"',
+  '    IFS= read -r ACC_KNOWN_HOSTS_LINE; printf \'%s\\n\' "$ACC_KNOWN_HOSTS_LINE" > "$KH"',
+  '    cat > "$K"',
+  '    export GIT_SSH_COMMAND="ssh -i $K -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KH -o ConnectTimeout=15"',
   '    set -- -c credential.helper= ;;',
   '  *)',
   '    export GIT_SSH_COMMAND="ssh -o BatchMode=yes"',
@@ -171,7 +178,11 @@ export class ProjectVolumes {
   async clone(volume: string, projectId: number, url: string, secret: CloneSecret): Promise<void> {
     await this.o.ensureImage?.();
     const input =
-      secret.kind === 'token' ? `${secret.username}\n${secret.token}\n` : secret.kind === 'ssh-key' ? secret.privateKey.replace(/\n*$/, '\n') : '';
+      secret.kind === 'token'
+        ? `${secret.username}\n${secret.token}\n`
+        : secret.kind === 'ssh-key'
+          ? `${secret.knownHostsLine}\n${secret.privateKey.replace(/\n*$/, '\n')}`
+          : '';
     const r = await this.o.docker.raw(this.cloneArgs(volume, projectId, url, secret.kind), { input, holdStdin: true, timeoutMs: 15 * 60_000 });
     if (r.code !== 0) {
       const detail = lastLines(r.stderr || r.stdout);

@@ -43,7 +43,7 @@ export async function seedPageReviews(request: APIRequestContext, tag: string): 
     { ...base, relPath: 'climbing-log', description: `Review the route list page ${tag}`, prompt: `Review the route list page for layout and contrast problems (${tag}).`, outcome: 'used', agoMs: 50_000 },
     { ...base, relPath: 'climbing-log', description: `Review the session log page ${tag}`, prompt: `Review the session log page at 390px and list each problem (${tag}).`, outcome: 'used', costUsd: 0.7, agoMs: 40_000 },
     { ...base, relPath: 'climbing-log', description: `Review the grade chart ${tag}`, prompt: `Check the grade chart for contrast in dark mode (${tag}).`, outcome: 'rerun', outcomeReason: 'The lead ran the same helper again with a narrower prompt.', costUsd: 0.9, agoMs: 30_000 },
-    { ...base, relPath: 'rice-link-shortener', description: `Review the report page ${tag}`, prompt: `Review the click report page with the keyboard only (${tag}).`, outcome: 'corrected', outcomeReason: 'Your next message corrected the agent.', costUsd: 0.85, agoMs: 20_000 },
+    { ...base, relPath: 'acme-link-shortener', description: `Review the report page ${tag}`, prompt: `Review the click report page with the keyboard only (${tag}).`, outcome: 'corrected', outcomeReason: 'Your next message corrected the agent.', costUsd: 0.85, agoMs: 20_000 },
     { ...base, relPath: 'climbing-log', description: `Review and push ${tag}`, prompt: `Review the footer, then commit the fix and git push it (${tag}).`, outcome: 'used', agoMs: 10_000 },
   ]);
   const excluded = await seedUsage(request, [

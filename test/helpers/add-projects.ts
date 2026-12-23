@@ -10,6 +10,14 @@ import { inferAccount, type ProjectsStore } from '../../src/server/projects-stor
 import type { Settings } from '../../src/server/settings.js';
 import type { Indexer } from '../../src/server/indexing/indexer.js';
 
+/**
+ * The owner map for the fixture's synthetic remotes (milestone M23: the real
+ * `accounts.ownerMap` default is empty, because the repo ships no real
+ * owner). `alpha`'s remote in fixture.ts uses `octo-personal`, so tests that
+ * add it without an explicit account still infer "personal".
+ */
+const TEST_OWNER_MAP: Record<string, 'personal' | 'work'> = { 'octo-personal': 'personal', 'octo-work': 'work', octoworks: 'work' };
+
 /** The folders that the standard fixture workspace holds as projects. */
 export const STANDARD_PROJECTS = [
   'alpha',
@@ -48,7 +56,7 @@ export async function addProjects(
       records,
       accRepoDir: ctx.config.accRepoDir,
     });
-    const account = opts.account ?? inferAccount(facts.gitRemote, ctx.settings.get('accounts.ownerMap'));
+    const account = opts.account ?? inferAccount(facts.gitRemote, { ...TEST_OWNER_MAP, ...ctx.settings.get('accounts.ownerMap') });
     added.push(ctx.store.addProject(facts, account));
   }
   if (opts.index !== false) await ctx.indexer.run('test');

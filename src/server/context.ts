@@ -16,7 +16,7 @@ import { createRuntimeManager, type CommandRunner, type RuntimeManager } from '.
 import type { RuntimeManagerOptions } from './runtime/manager.js';
 import { RuntimeMonitorAdapter, RuntimeTaskAdapter, connectRuntimeEvents } from './runtime/adapters.js';
 import { disabledDockerRunner } from './runtime/command.js';
-import { Settings } from './settings.js';
+import { loadPrivateDefaults, privateDefaultsPath, Settings, type PrivateDefaultsFile } from './settings.js';
 import path from 'node:path';
 import { PromptBroker } from './prompts/broker.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
@@ -43,7 +43,7 @@ import {
   type PushExecutor,
   type SshExecutor,
 } from './creation/executors.js';
-import { NasService } from './creation/nas.js';
+import { NasService, SshKeyscanScanner, type HostKeyScanner } from './creation/nas.js';
 import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
 import { EffectiveSetupService, type EffectiveSetupDeps } from './project-settings/effective.js';
@@ -151,6 +151,8 @@ export interface ContextOptions {
   pushExecutor?: PushExecutor;
   /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
   sshDir?: string;
+  /** Scans the NAS for its SSH host key (milestone M23). Under Vitest the default refuses every call. */
+  hostKeyScanner?: HostKeyScanner;
   /** Overrides hook options, such as a temp settings folder or a fake container lookup, for tests (milestone M10). */
   hook?: Partial<Omit<HookServiceOptions, 'db' | 'broker' | 'mapper'>> & {
     inspect?: (ref: string) => Promise<import('./runtime/docker.js').ContainerInfo | null>;
@@ -177,11 +179,23 @@ export interface ContextOptions {
   projectVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader };
   /** Replaces how the effective setup read finds and runs in a runtime, for the browser tests (milestone M17). */
   effectiveSetup?: Partial<Pick<EffectiveSetupDeps, 'getHandle' | 'exec'>>;
+  /**
+   * Replaces the private defaults file, for tests (milestone M23). `undefined`
+   * reads the real file at `ACC_PRIVATE_DEFAULTS`, or `<dataDir>/private-defaults.json`.
+   * `null` forces the placeholder defaults, as if no file existed.
+   */
+  privateDefaults?: PrivateDefaultsFile | null;
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
   const db = openDatabase(config.dbPath);
-  const settings = new Settings(db);
+  const privateDefaults =
+    opts.privateDefaults !== undefined
+      ? opts.privateDefaults
+      : process.env.VITEST
+        ? null
+        : loadPrivateDefaults(privateDefaultsPath(config.dataDir), opts.log);
+  const settings = new Settings(db, privateDefaults);
   const store = new ProjectsStore(db);
   const bus = new EventBus();
   const translator = new PathTranslator(config.workspaceDir, config.hostWorkspaceDir);
@@ -289,10 +303,16 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   // SSH, GitHub, or a push unless they inject an executor.
   const underTest = Boolean(process.env.VITEST);
   const ssh = opts.sshExecutor ?? (underTest ? refusingSsh : new OpenSshExecutor());
+  const refusingHostKeyScanner: HostKeyScanner = {
+    scan: async () => {
+      throw new Error('Scanning the NAS host key is turned off in tests. A test must inject a fake scanner.');
+    },
+  };
   const nas = new NasService({
     settings,
     sshDir: opts.sshDir ?? (underTest ? path.join(config.dataDir, 'ssh') : process.env.ACC_SSH_DIR?.trim() || '/home/vscode/.ssh'),
     ssh,
+    hostKeyScanner: opts.hostKeyScanner ?? (underTest ? refusingHostKeyScanner : new SshKeyscanScanner()),
   });
   // Milestone M19: the Bitbucket token file and client. Tests never reach
   // Bitbucket unless they inject a fetch or set ACC_BITBUCKET_LIVE=1.
@@ -334,7 +354,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     image: () => runtime.runnerImage,
     log: opts.log,
   });
-  const projectSettings = new ProjectSettingsService({ db, bus, store, catalog });
+  const projectSettings = new ProjectSettingsService({ db, bus, store, catalog, settings });
   // Milestone M17. getHandle never starts a container (spec section 6.12, item 4).
   const effectiveSetup = new EffectiveSetupService({
     store,

@@ -156,7 +156,7 @@ describe.skipIf(!LIVE)('live history in a throwaway container', () => {
       {
         user: 'vscode',
         workdir: '/workspaces/demo',
-        env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: process.env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'rice-tti-pocs', CLOUD_ML_REGION: 'global' },
+        env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: process.env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project', CLOUD_ML_REGION: 'global' },
         timeoutMs: 180_000,
       },
     );

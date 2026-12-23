@@ -6,12 +6,12 @@
 // there, acc_nas_ed25519 and acc_nas_ed25519.pub, and its own known hosts
 // file. It never touches any other file in that folder.
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { NasKeyStatus, NasSettings, NasTestResult } from '../../shared/creation.js';
+import type { HostKeyCheckResult, NasKeyStatus, NasSettings, NasTestResult, ScannedHostKey } from '../../shared/creation.js';
 import { ConflictError, InvalidInputError } from '../git/errors.js';
 import type { Settings } from '../settings.js';
-import { shellQuote, type SshExecutor, type SshTarget } from './executors.js';
+import { type ExecResult, knownHostsPathFor, run, shellQuote, type SshExecutor, type SshTarget } from './executors.js';
 
 export const NAS_KEY_NAME = 'acc_nas_ed25519';
 export const NAS_KEY_COMMENT = 'agent-command-center';
@@ -35,9 +35,21 @@ export function validateNasSettings(s: NasSettings): NasSettings {
   return { host, user, port, basePath };
 }
 
+/** Scans a host for its SSH host keys. Production uses `ssh-keyscan`. */
+export interface HostKeyScanner {
+  scan(host: string, port: number): Promise<ExecResult>;
+}
+
+/** Runs the real `ssh-keyscan`. */
+export class SshKeyscanScanner implements HostKeyScanner {
+  scan(host: string, port: number): Promise<ExecResult> {
+    return run('ssh-keyscan', ['-p', String(port), '-T', '10', host], { timeoutMs: 15_000 });
+  }
+}
+
 export class NasService {
   constructor(
-    private readonly deps: { settings: Settings; sshDir: string; ssh: SshExecutor },
+    private readonly deps: { settings: Settings; sshDir: string; ssh: SshExecutor; hostKeyScanner: HostKeyScanner },
   ) {}
 
   get sshDir(): string {
@@ -89,11 +101,106 @@ export class NasService {
     return { host: s.host, user: s.user, port: s.port, keyPath: this.keyPath() };
   }
 
+  // ---- Host key pinning (milestone M23, spec section 12, item 73) ----
+  //
+  // ACC never accepts a NAS host key on its own. Dave checks the key's
+  // fingerprint once in Settings and trusts it; after that, every ACC SSH
+  // command (the connection test, the bare-repo create, the first push, and
+  // a volume clone) refuses to proceed unless the live key still matches the
+  // one Dave trusted.
+
+  knownHostsPath(): string {
+    return knownHostsPathFor(this.keyPath());
+  }
+
+  /** The host key Dave has trusted, or null when none is pinned yet. */
+  pinnedHostKey(): ScannedHostKey | null {
+    const p = this.knownHostsPath();
+    if (!existsSync(p)) return null;
+    const line = readFileSync(p, 'utf8').split('\n').find((l) => l.trim().length > 0);
+    if (!line) return null;
+    const fingerprint = fingerprintOfKnownHostsLine(line);
+    const keyType = line.trim().split(/\s+/)[1];
+    if (!fingerprint || !keyType) return null;
+    return { keyType, fingerprint, line: line.trim() };
+  }
+
+  /**
+   * Scans the NAS for its current host key and compares it with the one Dave
+   * trusted. This is the single check behind both the Settings "Check host
+   * key" button and every real SSH command ACC makes to the NAS.
+   */
+  async checkHostKey(): Promise<HostKeyCheckResult> {
+    const s = this.settings();
+    const pinned = this.pinnedHostKey();
+    let scanRes: ExecResult;
+    try {
+      scanRes = await this.deps.hostKeyScanner.scan(s.host, s.port);
+    } catch (err) {
+      return { status: 'scan-failed', ok: false, message: `ACC could not reach ${s.host}:${s.port} to read its host key. ${(err as Error).message}`, pinned, scanned: null };
+    }
+    const scanned = scanRes.code === 0 ? parseHostKeyScan(s.host, s.port, scanRes.stdout) : null;
+    if (!scanned) {
+      return {
+        status: 'scan-failed',
+        ok: false,
+        message: `ACC could not read a host key from ${s.host}:${s.port}. Check the NAS address and port, and that SSH is enabled.`,
+        pinned,
+        scanned: null,
+      };
+    }
+    if (!pinned) {
+      return {
+        status: 'no-key',
+        ok: false,
+        message: `ACC has not trusted a host key for ${s.host}:${s.port} yet. It currently offers ${scanned.keyType} ${scanned.fingerprint}. Check this with the NAS, then trust it in Settings.`,
+        pinned: null,
+        scanned,
+      };
+    }
+    if (pinned.line === scanned.line) {
+      return { status: 'match', ok: true, message: `The NAS host key matches the one ACC trusted: ${scanned.keyType} ${scanned.fingerprint}.`, pinned, scanned };
+    }
+    return {
+      status: 'changed',
+      ok: false,
+      message: `The NAS host key changed. ACC trusted ${pinned.keyType} ${pinned.fingerprint}, but ${s.host}:${s.port} now offers ${scanned.keyType} ${scanned.fingerprint}. Check with the NAS before you trust the new key. Re-trust it in Settings only if this change is expected.`,
+      pinned,
+      scanned,
+    };
+  }
+
+  /** Scans the NAS again and trusts whatever key it offers right now. */
+  async trustHostKey(): Promise<HostKeyCheckResult> {
+    const result = await this.checkHostKey();
+    if (!result.scanned) return result;
+    mkdirSync(this.deps.sshDir, { recursive: true, mode: 0o700 });
+    writeFileSync(this.knownHostsPath(), `${result.scanned.line}\n`, { mode: 0o600 });
+    return { status: 'match', ok: true, message: `ACC now trusts the NAS host key: ${result.scanned.keyType} ${result.scanned.fingerprint}.`, pinned: result.scanned, scanned: result.scanned };
+  }
+
+  /** Removes the trusted host key, so Dave must check and trust it again before the next SSH command. */
+  removeHostKey(): void {
+    const p = this.knownHostsPath();
+    if (existsSync(p)) unlinkSync(p);
+  }
+
+  /** Throws with `checkHostKey`'s message unless the live key matches the trusted one. Every real NAS SSH command calls this first. */
+  async requireTrustedHostKey(): Promise<void> {
+    const result = await this.checkHostKey();
+    if (!result.ok) throw new ConflictError(result.message);
+  }
+
   /** Tests the connection, git on the NAS, and the base path. */
   async test(): Promise<NasTestResult> {
     const s = this.settings();
     if (!this.keyStatus().exists) {
       return { ok: false, message: 'ACC has no NAS key yet. Generate one first.', setupSteps: setupSteps(s, null), gitVersion: null, basePathExists: null };
+    }
+    try {
+      await this.requireTrustedHostKey();
+    } catch (err) {
+      return { ok: false, message: (err as Error).message, setupSteps: setupSteps(s, this.keyStatus().publicKey), gitVersion: null, basePathExists: null };
     }
     const cmd = `git --version && if test -d ${shellQuote(s.basePath)}; then echo ACC_BASE_OK; else echo ACC_BASE_MISSING; fi`;
     let res;
@@ -148,12 +255,61 @@ function uint32(n: number): Buffer {
   return b;
 }
 
-/** Returns the OpenSSH "SHA256:" fingerprint of a public key line. */
+function sha256FingerprintOfBlob(base64Blob: string): string {
+  const digest = createHash('sha256').update(Buffer.from(base64Blob, 'base64')).digest('base64').replace(/=+$/, '');
+  return `SHA256:${digest}`;
+}
+
+/** Returns the OpenSSH "SHA256:" fingerprint of a public key line ("type base64 comment"). */
 export function fingerprintOf(publicKeyLine: string): string | null {
   const blob = publicKeyLine.trim().split(/\s+/)[1];
   if (!blob) return null;
-  const digest = createHash('sha256').update(Buffer.from(blob, 'base64')).digest('base64').replace(/=+$/, '');
-  return `SHA256:${digest}`;
+  return sha256FingerprintOfBlob(blob);
+}
+
+/** Returns the OpenSSH "SHA256:" fingerprint of a known_hosts line ("host type base64"). */
+export function fingerprintOfKnownHostsLine(line: string): string | null {
+  const blob = line.trim().split(/\s+/)[2];
+  if (!blob) return null;
+  return sha256FingerprintOfBlob(blob);
+}
+
+/** The host key types ssh-keyscan may report, ranked from most to least preferred. */
+const KEY_TYPE_RANK: Record<string, number> = {
+  'ssh-ed25519': 0,
+  'ecdsa-sha2-nistp256': 1,
+  'ecdsa-sha2-nistp384': 1,
+  'ecdsa-sha2-nistp521': 1,
+  'rsa-sha2-512': 2,
+  'rsa-sha2-256': 2,
+  'ssh-rsa': 2,
+};
+
+/**
+ * Picks the best key from `ssh-keyscan`'s output and builds the known_hosts
+ * line ACC would pin for it. ACC writes the host part itself, using the
+ * bracketed `[host]:port` form for a non-default port, because ssh-keyscan's
+ * own host column does not carry the port.
+ */
+export function parseHostKeyScan(host: string, port: number, stdout: string): ScannedHostKey | null {
+  const candidates: { keyType: string; blob: string }[] = [];
+  for (const raw of stdout.split('\n')) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const parts = trimmed.split(/\s+/);
+    const keyType = parts[1];
+    const blob = parts[2];
+    if (!keyType || !blob || !(keyType in KEY_TYPE_RANK)) continue;
+    candidates.push({ keyType, blob });
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => KEY_TYPE_RANK[a.keyType]! - KEY_TYPE_RANK[b.keyType]!);
+  const picked = candidates[0]!;
+  const hostPart = port === 22 ? host : `[${host}]:${port}`;
+  const line = `${hostPart} ${picked.keyType} ${picked.blob}`;
+  const fingerprint = fingerprintOfKnownHostsLine(line);
+  if (!fingerprint) return null;
+  return { keyType: picked.keyType, fingerprint, line };
 }
 
 /**

@@ -72,7 +72,7 @@ describe.skipIf(!enabled)('hook end to end with Claude Code', () => {
       HOME: home,
       CLAUDE_CONFIG_DIR: configDir,
       CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: process.env.ANTHROPIC_VERTEX_PROJECT_ID || 'rice-tti-pocs',
+      ANTHROPIC_VERTEX_PROJECT_ID: process.env.ANTHROPIC_VERTEX_PROJECT_ID || 'your-gcp-project',
       CLOUD_ML_REGION: process.env.CLOUD_ML_REGION || 'global',
       GOOGLE_APPLICATION_CREDENTIALS: ADC,
       DISABLE_AUTOUPDATER: '1',

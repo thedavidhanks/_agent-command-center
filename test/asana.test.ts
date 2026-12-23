@@ -94,7 +94,7 @@ function fakeAsana() {
       return respond(200, {
         data:
           token === WORK_TOKEN
-            ? { gid: '9001', name: 'Work Dave', email: 'work@example.invalid', workspaces: [{ gid: WORK_WS, name: 'Rice' }] }
+            ? { gid: '9001', name: 'Work Dave', email: 'work@example.invalid', workspaces: [{ gid: WORK_WS, name: 'Example Co' }] }
             : {
                 gid: '9002',
                 name: 'Home Dave',
@@ -194,7 +194,7 @@ describe('the Asana client', () => {
     const fake = fakeAsana();
     const client = new AsanaClient({ token: WORK_TOKEN, fetch: fake.fetch, baseUrl: base });
     const me = await client.me();
-    expect(me).toEqual({ gid: '9001', name: 'Work Dave', email: 'work@example.invalid', workspaces: [{ gid: WORK_WS, name: 'Rice' }] });
+    expect(me).toEqual({ gid: '9001', name: 'Work Dave', email: 'work@example.invalid', workspaces: [{ gid: WORK_WS, name: 'Example Co' }] });
     const tasks = await client.openTasks(WORK_WS);
     expect(tasks.map((t) => t.gid)).toEqual(['5001', '5002']);
     expect(tasks[0]).toEqual({
@@ -286,11 +286,11 @@ describe('the Asana token store', () => {
     expect(store.file).toBe(file);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(store.get('work')).toMatchObject({ token: WORK_TOKEN, workspaceGid: null });
-    store.setWorkspace('work', WORK_WS, 'Rice');
+    store.setWorkspace('work', WORK_WS, 'Example Co');
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(store.status())).not.toContain(WORK_TOKEN);
     expect(store.status()).toEqual([
-      expect.objectContaining({ account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Rice' }),
+      expect.objectContaining({ account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Example Co' }),
       expect.objectContaining({ account: 'personal', configured: false, workspaceGid: null }),
     ]);
     // No temp file stays behind.
@@ -390,8 +390,8 @@ describe('the Asana service, routes, and task start', () => {
     const saved = await call(e, 'PUT', '/api/settings/asana/work', { token: WORK_TOKEN });
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({
-      account: { account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Rice', lastTest: { ok: true } },
-      workspaces: [{ gid: WORK_WS, name: 'Rice' }],
+      account: { account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Example Co', lastTest: { ok: true } },
+      workspaces: [{ gid: WORK_WS, name: 'Example Co' }],
     });
     const file = path.join(e.f.dataDir, ASANA_TOKEN_FILE);
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -418,7 +418,7 @@ describe('the Asana service, routes, and task start', () => {
     // Each project lists the tasks of the workspace that matches its account.
     const workTasks = await call(e, 'GET', `/api/projects/${e.work.id}/asana/tasks`);
     expect(workTasks.status).toBe(200);
-    expect(workTasks.body.workspace).toEqual({ gid: WORK_WS, name: 'Rice' });
+    expect(workTasks.body.workspace).toEqual({ gid: WORK_WS, name: 'Example Co' });
     expect((workTasks.body.tasks as AsanaTask[]).map((t) => t.gid)).toEqual(['5001', '5002']);
     const homeTasks = await call(e, 'GET', `/api/projects/${e.personal.id}/asana/tasks`);
     expect((homeTasks.body.tasks as AsanaTask[]).map((t) => t.gid)).toEqual(['6001']);

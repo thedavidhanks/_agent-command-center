@@ -5,7 +5,7 @@
 // The advisor cites the usage record IDs that show each pattern. ACC computes
 // the evidence numbers itself from those records, so no count, cost, or time
 // comes from the model. Like the judge, the call sets no `strict` flag,
-// because the organization policy of rice-tti-pocs rejects structured
+// because the Vertex project's organization policy rejects structured
 // outputs on claude-opus-5-5 (see review/vertex-call.ts). ACC checks the tool
 // input in code instead.
 import type { HelperGroup, SuggestionKind } from '../../shared/trials.js';

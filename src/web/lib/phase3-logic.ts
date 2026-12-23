@@ -259,6 +259,8 @@ export function describeFieldChange(c: FieldChange): string {
       return `The provider changed from ${providerText(c.before)} to ${providerText(c.after)}.`;
     case 'productionTargets':
       return `The production targets changed from ${targetsText(c.before)} to ${targetsText(c.after)}.`;
+    case 'leadModel':
+      return `The lead model changed from ${c.before ? String(c.before) : 'the default'} to ${c.after ? String(c.after) : 'the default'}.`;
     case 'rules':
       if (!before && after) return `ACC added the project rule ${quote(after.text)}.`;
       if (before && !after) return `ACC removed the project rule ${quote(before.text)}.`;

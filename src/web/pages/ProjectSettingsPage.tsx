@@ -28,8 +28,10 @@ import {
   withClaudeMd,
 } from '../lib/phase3-logic';
 import { catalogApi, HttpError, settingsApi, type ProviderInput } from '../phase3-api';
+import { choiceToPin, pinLabel, pinToChoice, type ModelChoice } from '../lib/runtime-logic';
 import { reviewApi, type ProjectAgentFull } from '../review-api';
 import { Link } from '../router';
+import { runtimeApi } from '../runtime-api';
 import { tasksApi } from '../tasks-api';
 import { DiffView } from './TaskPage';
 import { EffectiveSetupPanel } from '../components/EffectiveSetup';
@@ -563,15 +565,35 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
     region: view.provider.env.CLOUD_ML_REGION ?? '',
     model: view.provider.model ?? '',
   });
+  const [choices, setChoices] = useState<ModelChoice[]>([]);
+  const leadInitial = pinToChoice(view.leadModel, choices);
+  const [leadSelect, setLeadSelect] = useState(leadInitial.select);
+  const [leadOther, setLeadOther] = useState(leadInitial.other);
   const acct = useSave(onSaved);
   const provider = useSave(onSaved);
+  const leadModel = useSave(onSaved);
   const id = useId();
+
+  useEffect(() => {
+    runtimeApi.modelChoices().then(
+      (cs) => {
+        setChoices(cs);
+        const c = pinToChoice(view.leadModel, cs);
+        setLeadSelect(c.select);
+        setLeadOther(c.other);
+      },
+      () => setChoices([]),
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveProvider = () => {
     const input: ProviderInput | null =
       kind === 'default' ? null : { kind: 'vertex', projectId: prov.projectId.trim() || null, region: prov.region.trim() || null, model: prov.model.trim() || null };
     provider.run(settingsApi.setProvider(view.projectId, input));
   };
+
+  const nextLeadModel = choiceToPin(leadSelect, leadOther);
+  const saveLeadModel = () => leadModel.run(settingsApi.setLeadModel(view.projectId, nextLeadModel));
 
   return (
     <section className="panel" aria-labelledby={`${id}-t`} data-testid="account-section">
@@ -635,7 +657,7 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
             <div className="field-row">
               <div className="field">
                 <label htmlFor={`${id}-pid`}>Vertex project</label>
-                <input id={`${id}-pid`} className="mono" value={prov.projectId} onChange={(e) => setProv({ ...prov, projectId: e.target.value })} placeholder="rice-tti-pocs" />
+                <input id={`${id}-pid`} className="mono" value={prov.projectId} onChange={(e) => setProv({ ...prov, projectId: e.target.value })} placeholder="your-gcp-project" />
               </div>
               <div className="field">
                 <label htmlFor={`${id}-reg`}>Region</label>
@@ -654,6 +676,52 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
           </div>
         </fieldset>
         <SavedNote saved={provider.saved} />
+      </div>
+
+      <div className="subsection">
+        <h3>Lead model</h3>
+        <div className="field">
+          <label htmlFor={`${id}-lead`}>Lead model</label>
+          <select id={`${id}-lead`} value={leadSelect} onChange={(e) => setLeadSelect(e.target.value)} className="narrow" aria-describedby={`${id}-lead-hint`}>
+            <option value="">Use the default</option>
+            {choices.map((c) => (
+              <option key={c.alias} value={c.alias}>
+                {c.label} ({c.model})
+              </option>
+            ))}
+            <option value="other">Another model ID…</option>
+          </select>
+          {leadSelect === 'other' && (
+            <>
+              <label htmlFor={`${id}-lead-other`} className="visually-hidden">
+                Model ID
+              </label>
+              <input
+                id={`${id}-lead-other`}
+                className="mono"
+                value={leadOther}
+                onChange={(e) => setLeadOther(e.target.value)}
+                placeholder="claude-opus-5-5"
+                maxLength={100}
+              />
+            </>
+          )}
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={saveLeadModel}
+            disabled={leadModel.busy || (leadSelect === 'other' && !leadOther.trim()) || nextLeadModel === view.leadModel}
+          >
+            Save the lead model
+          </button>
+        </div>
+        <p className="hint" id={`${id}-lead-hint`}>
+          Conversations in this project use the lead model unless a task has its own model pin, which wins. Currently{' '}
+          {view.leadModel ? pinLabel(view.leadModel, choices) : 'the default'}.
+        </p>
+        <SavedNote saved={leadModel.saved} />
       </div>
     </section>
   );

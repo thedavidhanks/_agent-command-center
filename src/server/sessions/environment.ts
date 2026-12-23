@@ -19,7 +19,7 @@ export interface Provider {
 export const PROVIDER_VARS = ['CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_VERTEX_PROJECT_ID', 'CLOUD_ML_REGION', 'ANTHROPIC_MODEL'];
 
 export interface GitIdentity {
-  /** The GitHub login, such as `thedavidhanks`. */
+  /** The GitHub login, such as `your-personal-login`. */
   login: string;
   name: string;
   email: string;

@@ -98,9 +98,13 @@ describe('ProjectVolumes', () => {
     await volumes.clone('acc-dev-project-demo', 7, URL, { kind: 'none' });
     expect(fake.calls.find((c) => c.args.includes('acc.kind=project-clone'))!.stdin).toBe('');
     await volumes.create('acc-dev-project-two', 8);
-    await volumes.clone('acc-dev-project-two', 8, URL, { kind: 'ssh-key', privateKey: '-----BEGIN FAKE KEY-----\nabc\n-----END FAKE KEY-----' });
+    await volumes.clone('acc-dev-project-two', 8, URL, {
+      kind: 'ssh-key',
+      privateKey: '-----BEGIN FAKE KEY-----\nabc\n-----END FAKE KEY-----',
+      knownHostsLine: 'example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAFAKEKEY',
+    });
     const second = fake.calls.filter((c) => c.args.includes('acc.kind=project-clone'))[1]!;
-    expect(second.stdin).toBe('-----BEGIN FAKE KEY-----\nabc\n-----END FAKE KEY-----\n');
+    expect(second.stdin).toBe('example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAFAKEKEY\n-----BEGIN FAKE KEY-----\nabc\n-----END FAKE KEY-----\n');
     expect(second.args[second.args.length - 1]).toBe('ssh-key');
   });
 
@@ -169,6 +173,7 @@ describe('planAccContainer for a volume project', () => {
       hostUserProfile: null,
       hostFiles: { claudeMd: false, styleExamples: false },
       volumes: DEFAULT_VOLUMES,
+      identities: { personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' }, work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' } },
       definition: { template: null, addons: [], mounts: [], env: {} },
       providerEnv: {},
       image: 'acc-runner:test',
@@ -192,6 +197,7 @@ describe('planAccContainer for a volume project', () => {
         hostUserProfile: null,
         hostFiles: { claudeMd: false, styleExamples: false },
         volumes: DEFAULT_VOLUMES,
+        identities: { personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' }, work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' } },
         definition: { template: null, addons: [], mounts: [], env: {} },
         providerEnv: {},
         image: 'acc-runner:test',

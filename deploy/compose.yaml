@@ -54,7 +54,7 @@ services:
       # ANTHROPIC_VERTEX_PROJECT_ID turns indexing off. Only tests use that.
       CLAUDE_CONFIG_DIR: /home/vscode/.claude
       CLAUDE_CODE_USE_VERTEX: ${CLAUDE_CODE_USE_VERTEX:-1}
-      ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID-rice-tti-pocs}
+      ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID-your-gcp-project}
       CLOUD_ML_REGION: ${CLOUD_ML_REGION:-global}
       ANTHROPIC_MODEL: claude-opus-5-5
       ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-5

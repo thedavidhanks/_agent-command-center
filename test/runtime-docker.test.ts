@@ -185,8 +185,8 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     expect(out).toMatch(/Google Cloud SDK/);
     // Seed the fake logins now that the image exists.
     for (const [vol, login, token] of [
-      [VOLUMES.ghPersonal, 'thedavidhanks', PERSONAL_TOKEN],
-      [VOLUMES.ghWork, 'rice-dh55', WORK_TOKEN],
+      [VOLUMES.ghPersonal, 'octo-personal', PERSONAL_TOKEN],
+      [VOLUMES.ghWork, 'octo-work', WORK_TOKEN],
     ] as const) {
       docker('run', '--rm', '--label', 'acc.test=true', '--label', OWNER, '--user', 'root', '--mount', `type=volume,source=${vol},target=/gh`, IMAGE, 'sh', '-c', `printf '%s' "$0" > /gh/hosts.yml && chown -R 1000:1000 /gh && chmod 600 /gh/hosts.yml`, hostsYml(login, token));
     }
@@ -258,10 +258,10 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     expect(names).not.toContain(VOLUMES.ghShared);
     expect(info.Mounts.find((m) => m.Destination === '/home/vscode/.config/gh')?.Name).toBe(VOLUMES.ghWork);
 
-    const work = await ctx.runtime.exec(handle, ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'rice-dh55']);
+    const work = await ctx.runtime.exec(handle, ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'octo-work']);
     expect(work.code).toBe(0);
     expect(work.stdout.trim()).toBe(WORK_TOKEN);
-    const personal = await ctx.runtime.exec(handle, ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'thedavidhanks']);
+    const personal = await ctx.runtime.exec(handle, ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'octo-personal']);
     expect(personal.code).not.toBe(0);
     expect(personal.stdout).not.toContain(PERSONAL_TOKEN);
     const grep = await ctx.runtime.exec(

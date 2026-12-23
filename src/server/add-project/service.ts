@@ -283,9 +283,15 @@ export class AddProjectService {
         return none;
       }
       if (!this.d.nas.keyStatus().exists) problems.push('ACC has no NAS key yet. Generate it on the settings page and add it to the NAS first.');
+      if (!this.d.nas.pinnedHostKey()) problems.push('ACC has not trusted the NAS host key yet. Check it and trust it on the settings page first.');
       return {
-        sentence: "ACC passes its own NAS SSH key to the clone container on stdin. The key lives only in that container's temp folder, which disappears with the container.",
-        secret: async () => ({ kind: 'ssh-key', privateKey: readFileSync(this.d.nas.keyPath(), 'utf8') }),
+        sentence:
+          "ACC passes its own NAS SSH key, and the host key Dave trusted in Settings, to the clone container on stdin. Both live only in that container's temp files, which disappear with the container. The clone refuses a NAS host key that does not match the trusted one.",
+        secret: async () => {
+          const check = await this.d.nas.checkHostKey();
+          if (!check.ok) throw new ConflictError(check.message);
+          return { kind: 'ssh-key', privateKey: readFileSync(this.d.nas.keyPath(), 'utf8'), knownHostsLine: check.pinned!.line };
+        },
       };
     }
     if (p.scheme === 'ssh') {

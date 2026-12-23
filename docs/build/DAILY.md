@@ -43,6 +43,31 @@ Do these steps once on each machine.
 
 Git ignores `deploy/.env`, so each machine keeps its own copy.
 
+5. Optional, but recommended. The repo's code ships only placeholder personal
+   details (a GitHub login of `your-personal-login`, a NAS user of
+   `your-nas-user`, a Vertex project of `your-gcp-project`, and so on), because
+   the repo is public. Write Dave's real values into a private defaults file
+   instead, so Settings shows them without Dave typing them in by hand:
+
+   ```sh
+   docker run --rm -v acc-data:/data busybox sh -c 'cat > /data/private-defaults.json' <<'JSON'
+   {
+     "accounts": {
+       "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
+       "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
+     },
+     "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
+     "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
+     "vertexProjectId": "your-gcp-project"
+   }
+   JSON
+   ```
+
+   Replace every placeholder with Dave's real value first. The file lives in
+   the `acc-data` volume, never in the repo, so git never sees it. A value
+   Dave later saves on a settings page always wins over this file. See
+   "Private defaults file" in `docs/build/DEVELOPING.md` for the full shape.
+
 ## First start
 
 ```sh
