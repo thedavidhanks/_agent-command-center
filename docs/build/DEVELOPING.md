@@ -342,9 +342,10 @@ They were designed with the impeccable skill.
 4. `api.ts` calls the main API. Its `subscribeEvents()` shares one WebSocket to `/ws` across the page and reconnects after a drop.
 5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and the needs-you bay read it.
 6. `tasks-api.ts` calls the task, branch, and file API.
-7. `pages/` holds Home, Project, Task, Settings, Catalog, New project, and Project settings.
-   `PlaceholderPage.tsx` holds the Review placeholder and the page for unknown paths.
+7. `pages/` holds Home, Project, Task, Settings, Catalog, New project, Project settings, Review, and Conversations.
+   `PlaceholderPage.tsx` holds the page for unknown paths.
    The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
+   The section "Review, hook, and history pages (milestone M15)" describes the Review and Conversations pages.
 8. `components/` holds the needs-you bay (`NeedsYou.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
 9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
@@ -1509,7 +1510,78 @@ They were designed with the impeccable skill and extend the "strip bay" system i
 1. No route reports whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route fills them (spec section 6.10, item 1a). The GitHub section shows only the monitor's `gh` checks.
 2. The project settings view does not read the running runtime's effective setup yet (spec section 6.12, item 4). The page says that it reads the project's files.
 3. The project settings view has no ACC project agents (spec section 6.19, item 13.3).
-   The page reads them from M12's `GET /api/projects/:id/settings/agents` and lists them read-only. The Review page milestone adds editing.
+   The page reads them from M12's `GET /api/projects/:id/settings/agents`. Milestone M15 made the list editable through the same routes.
+
+## Review, hook, and history pages (milestone M15)
+
+Milestone M15 built the pages for the outside-session hook (spec section 6.7), the host conversations (spec section 6.15), and the Review page (spec sections 6.19 and 6.20).
+The pages follow the "strip bay" system in `src/web/DESIGN.md`.
+The server code did not change in this milestone.
+
+### Pages and parts
+
+1. `pages/ReviewPage.tsx` is the Review page at `/review`.
+   1. The header count follows the `findings.count` event.
+   2. The main meter is interactions per finished task. The other meters are finished tasks, Dave's interactions, open findings, and the judge's cost today.
+   3. Open findings are grouped by project, newest first. Each finding links to the messages that it cites. Findings never enter the needs-you list.
+   4. Each finding offers "Apply…", "Dismiss…", and Later. "Apply…" shows the preview, and the apply button names the change and sends the preview's plan key.
+   5. A 409 answer shows the new preview with a notice, and ACC changes nothing.
+   6. A change to the global `CLAUDE.md` or `style-examples.md` shows the exact text with Copy buttons. Dave makes the change himself and presses "Check that I made the change".
+   7. The "Always allow" proposals have their own panel. They stay out of the project groups.
+   8. The side column shows the interactions per project and by week, the before and after rates of each applied change, and the judge's runs and cost today.
+   9. A change with too few later conversations says "too few conversations to tell".
+2. `pages/HookSettings.tsx` adds two sections to the Settings page.
+   1. The hook section shows the status of the dev container install and the host install, with the last test request and the last prompt from each.
+   2. The dev container install previews the install or the removal as unified diffs. The diff hides the secret.
+   3. The apply button names the files that it writes and sends the preview's token. A 409 answer asks for a new preview, shows it with a notice, and writes nothing.
+   4. The preview shows the server's note about port 4318 when the instance is not the daily one.
+   5. The host install shows the Windows and macOS paths, the steps, the download links, the settings fragment, and the check command. The Check button reports the last test request and whether the host's settings hold the hook.
+   6. The judge section sets the daily limit, the wait after idle, and whether ACC counts warning signs at all (`GET` and `PUT /api/settings/review`).
+3. `pages/ConversationsPage.tsx` is the Conversations page at `/conversations`.
+   1. "In VS Code now" lists the ACC conversations that Dave moved to VS Code. Each one opens the in-VS-Code panel in place.
+   2. A project list picks the project whose host conversations the page shows.
+4. `components/HostConversations.tsx` lists a project's outside conversations. The project page shows it too.
+   1. Each record is a strip with a Host or Container holder. Tags mark live records and records that Dave already continued in ACC.
+   2. An open strip says in numbered sentences what "Continue in ACC" does, and it offers an optional first message.
+   3. A live record gets a 409 answer. The strip then lists the reasons and offers "Continue anyway and split it into two copies", which sends `confirmLive`.
+   4. A continued record opens on the project page at `/projects/:id?conversation=<id>`.
+5. `components/VscodeHandoff.tsx` holds the handoff parts.
+   1. `HandoffConfirm` says what the handoff does. A busy conversation offers to wait for the reply or to stop it.
+   2. A refusal because a prompt is open or a reply is running offers "Stop the reply and move the conversation".
+   3. `InVscodePanel` shows the `vscode://` link with an "unverified link" tag, the folder, and the resume command with Copy buttons.
+   4. "Bring back to ACC" handles a live 409 by listing the reasons and offering to bring the conversation back anyway.
+6. The chat panel changed in four ways.
+   1. Each message has a quiet "Went wrong" button that shows on hover or focus. It opens a short form that posts to `POST /api/messages/:id/went-wrong`.
+   2. The composer has "Continue in VS Code…" for ACC conversations that have a Claude session.
+   3. A conversation in VS Code shows the in-VS-Code panel in place of the composer.
+   4. The address `?conversation=<id>&message=<id>` opens that conversation and scrolls to that message.
+7. The project page lists conversations without a task and opens one in place.
+8. Outside prompts in the needs-you list say where they came from. "Allow always" for an outside prompt says that the rule applies to that VS Code session only.
+9. Project settings can add, replace, and delete ACC project agents and skills.
+10. The rail has Conversations and Review links. The rail's findings count links to Review.
+11. `review-api.ts` calls the review, hook, and history routes.
+    `lib/review-logic.ts` holds the pure logic, and `test/web-review.test.ts` covers it.
+
+### Browser test fakes
+
+1. `test/e2e/server.mjs` writes fixture Claude folders under `<ACC_E2E_ROOT>`.
+   1. `claude-projects` holds three host records for climbing-log. One of them changed at startup, so it counts as live for ten minutes.
+   2. `claude-volume` stands in for the shared Claude settings volume. It holds one hook of its own, so the install diff shows the merge.
+   3. `runtime-claude` stands in for a runtime's Claude folder. A local shell runs the storage scripts there, so no container starts.
+   4. `host-claude` holds a fixture `CLAUDE.md`, `style-examples.md`, and `settings.json`.
+2. `ACC_CLAUDE_CONFIG_PROJECTS` points at the fixture volume. Without it, the history lister would read the real Claude config folder.
+3. The fake judge returns what a test posts to `POST /__e2e/judge-next`.
+4. `POST /__e2e/runtime-record` writes a record into the fixture runtime, as VS Code would after a handoff.
+5. `GET /__e2e/paths` returns the fixture folders, so a test can change a file and force a stale plan.
+6. The fake SDK keeps the session ID when a query resumes, and it ends its output when its input ends. Both match Claude Code.
+7. `test/e2e/m15.spec.ts` runs in the "core" project. It covers every flow above, with axe in light and dark mode, keyboard checks, and a 390px check.
+8. `test/e2e/screenshots.spec.ts` also saves `review`, `review-preview`, `settings-hook`, `conversations`, `chat-flag-handoff`, `chat-in-vscode`, `project-history`, `project-agents`, `review-narrow`, and `conversations-narrow`.
+
+### Gaps that the pages work around
+
+1. The hook apply route answers a 409 with only an error. The page asks for a new preview and shows it.
+2. An outside prompt with the status `answer_in_vscode` can't be answered from ACC. The page says so and asks Dave to mark the alert done once he answered in VS Code.
+3. The Review page has no "Run the judge now" button and no "Check signs" button. The routes exist, but the spec does not ask for the buttons.
 
 ## Phase 6: agent suggestions and trials (milestone M14)
 

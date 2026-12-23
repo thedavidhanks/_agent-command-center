@@ -33,7 +33,8 @@ const qs = (params: Record<string, string | number | undefined>) => {
 };
 
 export const sessionsApi = {
-  conversations: (filter: { projectId?: number; taskId?: number; limit?: number }) =>
+  /** `taskId: 'none'` lists the project's conversations without a task (spec section 6.16, item 2). */
+  conversations: (filter: { projectId?: number; taskId?: number | 'none'; limit?: number }) =>
     call<{ conversations: Conversation[] }>('GET', `/api/conversations${qs(filter)}`).then((r) => r.conversations),
   conversation: (id: number) => call<{ conversation: Conversation; helpers: HelperUsage[] }>('GET', `/api/conversations/${id}`),
   create: (projectId: number, input: { taskId?: number; title?: string; model?: string; message?: string }) =>

@@ -8,7 +8,7 @@ import { subscribeEvents } from '../api';
 import { ChatPanel, PromptsPanel, UsagePanel } from '../components/SessionPanels';
 import { FileIcon, FolderIcon, RefreshIcon } from '../components/icons';
 import { plural } from '../lib/format';
-import { Link } from '../router';
+import { Link, useSearch } from '../router';
 import { clearFirstMessage, peekFirstMessage } from '../sessions/first-message';
 import { useTaskSessions } from '../sessions/useTaskSessions';
 import { tasksApi, type WorkingFolder } from '../tasks-api';
@@ -398,12 +398,13 @@ function FilesSection({ task, refreshKey, onRefresh }: { task: Task; refreshKey:
   );
 }
 
-function SessionArea({ task }: { task: Task }) {
-  const s = useTaskSessions(task.projectId, task.id);
+/** `?conversation=<id>&message=<id>` selects a conversation and marks a message, as a Review link asks (spec section 6.19, item 22). */
+function SessionArea({ task, conversationId, messageId }: { task: Task; conversationId: number | null; messageId: number | null }) {
+  const s = useTaskSessions(task.projectId, task.id, conversationId);
   const [firstMessage] = useState(() => peekFirstMessage(task.id));
   return (
     <div className="task-grid">
-      <ChatPanel s={s} firstMessage={firstMessage} onFirstSent={() => clearFirstMessage(task.id)} />
+      <ChatPanel s={s} firstMessage={firstMessage} onFirstSent={() => clearFirstMessage(task.id)} focusMessageId={messageId} />
       <div className="task-side">
         <PromptsPanel s={s} />
         <UsagePanel s={s} />
@@ -418,6 +419,13 @@ export function TaskPage({ id }: { id: number }) {
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const query = new URLSearchParams(useSearch());
+  const positive = (v: string | null) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  };
+  const conversationId = positive(query.get('conversation'));
+  const messageId = positive(query.get('message'));
 
   const load = useCallback(() => {
     tasksApi.task(id).then(
@@ -536,7 +544,7 @@ export function TaskPage({ id }: { id: number }) {
         />
       </header>
 
-      <SessionArea key={task.id} task={task} />
+      <SessionArea key={`${task.id}-${conversationId ?? 'latest'}`} task={task} conversationId={conversationId} messageId={messageId} />
 
       {hasGit ? (
         <FilesSection task={task} refreshKey={refreshKey} onRefresh={() => setRefreshKey((k) => k + 1)} />

@@ -1,17 +1,24 @@
 // The project page (spec section 6.16, item 2): its tasks, the task start form
 // with its preview (sections 6.13 items 2 to 4, and 6.20 item 2), the runtime
-// status and capability check (section 6.4), and room for conversations that
-// later milestones fill.
+// status and capability check (section 6.4), the conversations without a task,
+// and the host conversations (section 6.15). `?conversation=<id>` opens a
+// conversation without a task in a chat at the top, and `&message=<id>` marks
+// the message that a Review link names (section 6.19, item 22).
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { AsanaTask } from '../../shared/asana';
 import type { BranchList, GitHubIssue, Task, TaskPreview } from '../../shared/tasks';
 import type { CapabilityItem, Project, RuntimeStatus } from '../../shared/types';
+import type { Conversation } from '../../shared/sessions';
 import { api, subscribeEvents } from '../api';
+import { HostConversations } from '../components/HostConversations';
 import { RefreshIcon } from '../components/icons';
+import { ChatPanel, PromptsPanel } from '../components/SessionPanels';
 import { localTime, plural } from '../lib/format';
-import { Link, navigate } from '../router';
+import { Link, navigate, useSearch } from '../router';
 import { asanaApi } from '../phase3-api';
+import { sessionsApi } from '../sessions/api';
 import { saveFirstMessage } from '../sessions/first-message';
+import { useTaskSessions } from '../sessions/useTaskSessions';
 import { ApiError, tasksApi, type StartForm } from '../tasks-api';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'Active', waiting: 'Waiting on Dave', done: 'Done' };
@@ -575,11 +582,102 @@ function RuntimePanel({ project }: { project: Project }) {
   );
 }
 
+const CONV_STATE_LABEL: Record<Conversation['state'], string> = {
+  running: 'Running',
+  waiting: 'Waiting',
+  idle: 'Idle',
+  needs_signin: 'Sign-in',
+  error: 'Error',
+  interrupted: 'Stopped',
+  in_vscode: 'VS Code',
+};
+
+const CONV_STATE_TONE: Record<Conversation['state'], string> = {
+  running: 'task-active',
+  waiting: 'question',
+  idle: 'history',
+  needs_signin: 'signin',
+  error: 'failure',
+  interrupted: 'history',
+  in_vscode: 'permission',
+};
+
+/** The project's conversations without a task (spec section 6.16, item 2). Each opens in the chat at the top of the page. */
+function LooseConversations({ projectId, current }: { projectId: number; current: number | null }) {
+  const [list, setList] = useState<Conversation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    sessionsApi.conversations({ projectId, taskId: 'none' }).then(
+      (l) => setList([...l].sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt))),
+      (e: Error) => setError(e.message),
+    );
+  }, [projectId]);
+  useEffect(() => {
+    load();
+    return subscribeEvents((e) => {
+      if (e.type === 'conversation.created' || e.type === 'conversation.state' || e.type === 'conversation.history_imported' || e.type === 'hello') load();
+    });
+  }, [load]);
+  return (
+    <section className="panel" aria-labelledby="loose-title" data-testid="loose-conversations">
+      <div className="panel-head">
+        <h2 id="loose-title">Conversations without a task</h2>
+        {list && <span className="panel-sub">{list.length}</span>}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {list && list.length === 0 && <p className="hint">None yet. A host conversation that you continue in ACC lands here.</p>}
+      {list && list.length > 0 && (
+        <ul className="strips">
+          {list.map((c) => (
+            <li key={c.id} className={`strip strip--${CONV_STATE_TONE[c.state]}${c.id === current ? ' is-selected' : ''}`}>
+              <span className="strip-kind">{CONV_STATE_LABEL[c.state]}</span>
+              <Link className="strip-main" to={`/projects/${projectId}?conversation=${c.id}`} aria-current={c.id === current ? 'true' : undefined}>
+                <span className="strip-title">{c.title ?? c.firstPrompt ?? `Conversation ${c.id}`}</span>
+                <span className="strip-meta">
+                  {c.origin === 'imported' && <span>continued from outside ACC</span>}
+                  {c.state === 'in_vscode' && <span className="tag tag--warn">in VS Code</span>}
+                </span>
+              </Link>
+              <span className="strip-time">{localTime(c.lastActivityAt ?? c.createdAt)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The chat for a conversation without a task, with its prompts. */
+function LooseChat({ projectId, conversationId, messageId }: { projectId: number; conversationId: number; messageId: number | null }) {
+  // The page keys this part by the conversation, so a new address starts fresh with that conversation selected.
+  const s = useTaskSessions(projectId, null, conversationId);
+  return (
+    <div className="loose-chat" data-testid="loose-chat">
+      <ChatPanel
+        s={s}
+        title="Conversation"
+        focusMessageId={messageId}
+        tools={
+          <Link to={`/projects/${projectId}`} className="btn btn-sm btn-quiet">
+            Close the conversation
+          </Link>
+        }
+      />
+      {s.prompts.length > 0 && <PromptsPanel s={s} />}
+    </div>
+  );
+}
+
 export function ProjectPage({ id }: { id: number }) {
   const [project, setProject] = useState<Project | null>(null);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const query = new URLSearchParams(useSearch());
+  const convParam = Number(query.get('conversation'));
+  const conversationId = Number.isInteger(convParam) && convParam > 0 ? convParam : null;
+  const msgParam = Number(query.get('message'));
+  const messageId = Number.isInteger(msgParam) && msgParam > 0 ? msgParam : null;
 
   const load = useCallback(() => {
     tasksApi.project(id).then(setProject, (e: Error) => setError(e.message));
@@ -646,6 +744,7 @@ export function ProjectPage({ id }: { id: number }) {
 
       <div className="project-grid">
         <div className="project-main">
+          {conversationId !== null && <LooseChat key={conversationId} projectId={project.id} conversationId={conversationId} messageId={messageId} />}
           <section className="panel" aria-labelledby="tasks-title">
             <div className="panel-head">
               <h2 id="tasks-title">Tasks</h2>
@@ -681,23 +780,8 @@ export function ProjectPage({ id }: { id: number }) {
         </div>
         <aside className="project-side" aria-label="Project details">
           <RuntimePanel project={project} />
-          <section className="panel panel--placeholder" aria-labelledby="loose-title">
-            <div className="panel-head">
-              <h2 id="loose-title">Conversations without a task</h2>
-            </div>
-            <p className="hint">
-              Conversations that ACC runs outside any task will appear here. The session manager (milestone M3) fills this list.
-            </p>
-          </section>
-          <section className="panel panel--placeholder" aria-labelledby="imported-title">
-            <div className="panel-head">
-              <h2 id="imported-title">Host conversations</h2>
-            </div>
-            <p className="hint">
-              Conversations from VS Code and the host's Claude records will appear here by date and first prompt, so you can continue
-              them in ACC (spec section 6.15). A later milestone fills this list.
-            </p>
-          </section>
+          <LooseConversations projectId={project.id} current={conversationId} />
+          <HostConversations projectId={project.id} projectName={project.name} />
         </aside>
       </div>
     </div>

@@ -27,7 +27,8 @@ import {
   toggleInChange,
   withClaudeMd,
 } from '../lib/phase3-logic';
-import { catalogApi, HttpError, settingsApi, type AccProjectAgent, type ProviderInput } from '../phase3-api';
+import { catalogApi, HttpError, settingsApi, type ProviderInput } from '../phase3-api';
+import { reviewApi, type ProjectAgentFull } from '../review-api';
 import { Link } from '../router';
 import { tasksApi } from '../tasks-api';
 import { DiffView } from './TaskPage';
@@ -806,39 +807,167 @@ function PermissionRulesSection({ view, onSaved }: { view: ProjectSettingsView; 
   );
 }
 
+/**
+ * ACC project agents and skills (spec section 6.19, item 13.3). They live in
+ * ACC's database, so they save at once. ACC passes the agents to every ACC
+ * session in the project. Adding one with an existing name replaces it.
+ */
 function AgentsSection({ projectId }: { projectId: number }) {
-  const [agents, setAgents] = useState<AccProjectAgent[] | null>(null);
+  const [agents, setAgents] = useState<ProjectAgentFull[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ kind: 'agent' as 'agent' | 'skill', name: '', description: '', prompt: '', tools: '', model: '' });
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<Saved>(null);
   const id = useId();
-  useEffect(() => {
-    settingsApi.agents(projectId).then(setAgents, (e: Error) => setError(e.message));
+  const load = useCallback(() => {
+    reviewApi.agents(projectId).then(setAgents, (e: Error) => setError(e.message));
   }, [projectId]);
+  useEffect(load, [load]);
+
+  const replaces = agents?.find((a) => a.kind === draft.kind && a.name === draft.name.trim()) ?? null;
+  const ready = draft.name.trim() && draft.description.trim() && draft.prompt.trim();
+
+  const add = () => {
+    if (!ready) return;
+    const tools = draft.tools
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    setBusy(true);
+    reviewApi
+      .saveAgent(projectId, {
+        kind: draft.kind,
+        name: draft.name.trim(),
+        description: draft.description.trim(),
+        prompt: draft.prompt.trim(),
+        ...(tools.length ? { tools } : {}),
+        ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
+      })
+      .then(
+        (a) => {
+          setSaved({ text: [`ACC ${replaces ? 'replaced' : 'added'} the project ${a.kind} ${a.name}. The next ACC session in this project gets it.`], error: false });
+          setDraft({ kind: draft.kind, name: '', description: '', prompt: '', tools: '', model: '' });
+          setAdding(false);
+          load();
+        },
+        (e: Error) => setSaved({ text: [e.message], error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  const remove = (a: ProjectAgentFull) => {
+    setBusy(true);
+    reviewApi
+      .deleteAgent(projectId, a.id)
+      .then(
+        () => {
+          setSaved({ text: [`ACC deleted the project ${a.kind} ${a.name}. Later ACC sessions in this project no longer get it.`], error: false });
+          load();
+        },
+        (e: Error) => setSaved({ text: [e.message], error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
   return (
     <section className="panel" aria-labelledby={`${id}-t`} data-testid="agents-section">
       <div className="panel-head">
         <h2 id={`${id}-t`}>ACC project agents and skills</h2>
         {agents && <span className="panel-sub">{plural(agents.length, 'item')}</span>}
+        <span className="tag">saves at once</span>
       </div>
-      <p className="hint">ACC passes these to every ACC session in the project. Applied findings on the Review page add them.</p>
+      <p className="hint">ACC passes these to every ACC session in the project. They live in ACC&rsquo;s database, so the repo&rsquo;s files stay unchanged. Applied findings on the Review page add them too.</p>
       {error && <p className="error">{error}</p>}
       {agents && agents.length === 0 && <p className="hint">No project agents or skills yet.</p>}
       {agents && agents.length > 0 && (
         <ul className="setting-list">
           {agents.map((a) => (
-            <li key={a.id} className={`setting-row${a.enabled ? '' : ' is-off'}`}>
+            <li key={a.id} className={`setting-row${a.enabled ? '' : ' is-off'}`} data-testid="project-agent">
               <div className="setting-main">
                 <span className="setting-name">
                   {a.name} <span className="tag">{a.kind}</span> {!a.enabled && <span className="tag">off</span>}
+                  {a.source === 'finding' && <span className="tag">from a finding</span>}
                 </span>
                 <span className="hint">
                   {a.description}
                   {a.model ? ` Model ${a.model}.` : ''}
+                  {a.tools && a.tools.length ? ` Tools: ${a.tools.join(', ')}.` : ''}
                 </span>
+                <details className="prompt-details">
+                  <summary>Prompt</summary>
+                  <p className="rule-text">{a.prompt}</p>
+                </details>
               </div>
+              <button type="button" className="btn btn-sm btn-quiet" disabled={busy} onClick={() => remove(a)} aria-label={`Delete the ${a.kind} ${a.name}`}>
+                Delete
+              </button>
             </li>
           ))}
         </ul>
       )}
+      {!adding ? (
+        <div className="actions">
+          <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+            Add an agent or skill
+          </button>
+        </div>
+      ) : (
+        <form
+          className="agent-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+          data-testid="agent-form"
+        >
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor={`${id}-kind`}>Kind</label>
+              <select id={`${id}-kind`} value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as 'agent' | 'skill' })}>
+                <option value="agent">Agent</option>
+                <option value="skill">Skill</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor={`${id}-name`}>Name</label>
+              <input id={`${id}-name`} className="mono" value={draft.name} maxLength={64} spellCheck={false} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="test-runner" />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-desc`}>Description</label>
+            <input id={`${id}-desc`} value={draft.description} maxLength={2000} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="When the lead should use it, in one sentence." />
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-prompt`}>Prompt</label>
+            <textarea id={`${id}-prompt`} rows={4} value={draft.prompt} maxLength={50000} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor={`${id}-tools`}>
+                Tools <span className="optional">comma-separated, optional</span>
+              </label>
+              <input id={`${id}-tools`} className="mono" value={draft.tools} onChange={(e) => setDraft({ ...draft, tools: e.target.value })} placeholder="Read, Grep, Bash" />
+            </div>
+            <div className="field">
+              <label htmlFor={`${id}-model`}>
+                Model <span className="optional">optional</span>
+              </label>
+              <input id={`${id}-model`} className="mono" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} placeholder="claude-sonnet-5-6" />
+            </div>
+          </div>
+          {replaces && <p className="notice">A project {replaces.kind} with this name exists. Saving replaces it.</p>}
+          <div className="actions">
+            <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !ready}>
+              {replaces ? `Replace the ${draft.kind} ${draft.name.trim()}` : `Add the ${draft.kind}`}
+            </button>
+            <button type="button" className="btn btn-sm btn-quiet" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      <SavedNote saved={saved} />
     </section>
   );
 }

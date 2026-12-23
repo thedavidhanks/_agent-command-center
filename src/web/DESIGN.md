@@ -224,6 +224,37 @@ Two shadows exist.
 8. A panel whose settings live only in ACC's database carries a "saves at once" tag.
    After a save, a green note says in full sentences what changed.
 
+### Findings (milestone M15)
+
+1. A finding is a strip whose holder names what Dave can do with it.
+   1. Proposed takes the buff holder, because the change waits on Dave.
+   2. Check takes the buff holder too. ACC waits for Dave's manual change.
+   3. Allow takes the permission holder. It marks an "Always allow" proposal.
+   4. Flagged takes the failure holder. It marks Dave's own flag before the judge reads it.
+   5. No change takes the neutral holder. The judge found a problem but proposed nothing.
+2. A global file change carries a warn tag that says "you edit it by hand".
+3. The proposed text sits in a quote block. The preview shows "Now" and "After the change" side by side.
+
+### Went wrong (milestone M15)
+
+1. Each chat message has a quiet "Went wrong" button in a third column beside the message.
+2. The button shows on hover and on focus. A touch screen shows it always.
+3. The open form spans the whole row under the message, so the message keeps its width.
+4. A targeted message from a finding's link takes a focus-blue outline.
+
+### Handoff boxes (milestone M15)
+
+1. A handoff box is a shelf-toned decision box inside the chat panel.
+2. It lists the effect in numbered sentences before the button.
+3. The button names the effect, such as "Move to VS Code: end ACC's Claude process".
+4. An unverified link carries a warn tag that says "unverified link".
+
+### History strips (milestone M15)
+
+1. An outside conversation is a strip with a Host or Container holder in the neutral tone.
+2. A live record carries a warn tag. A continued record carries a green tag.
+3. In a side column, an open strip drops the holder stripe so the text keeps its width.
+
 ### Scope notes
 
 A scope note is a shelf-toned box with a strong rule. It gives context that is not a warning, such as where ACC project rules apply.

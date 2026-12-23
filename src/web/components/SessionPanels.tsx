@@ -1,13 +1,16 @@
 // The task page's chat, pending prompts, and helper and usage panels (spec
 // sections 3 goal 3, 6.6, 6.7, and 6.16 item 3). They read the session
 // manager's API through sessions/api.ts.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { formatCost, formatDuration, formatTokens, localTime } from '../lib/format';
-import { splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
+import { entryKeyForMessage, splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
+import { reviewApi } from '../review-api';
 import type { TaskSessions } from '../sessions/useTaskSessions';
+import type { VscodeHandoff } from '../../shared/history';
 import type { Conversation } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
 import { PromptAnswer } from './PromptAnswer';
+import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
 
 const STATE_LABEL: Record<Conversation['state'], string> = {
   running: 'Running',
@@ -37,60 +40,162 @@ function Prose({ text }: { text: string }) {
   );
 }
 
-function Entry({ entry }: { entry: ChatEntry }) {
+/**
+ * The Went wrong button on one message (spec section 6.19, items 6 and 7). It
+ * asks for a short reason and creates a finding whose source is Dave. The
+ * finding waits on the Review page and never enters the needs-you list.
+ */
+function WentWrong({ messageId }: { messageId: number }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    if (open) field.current?.focus();
+  }, [open]);
+
+  const send = () => {
+    if (!reason.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    reviewApi.wentWrong(messageId, reason.trim()).then(
+      () => {
+        setDone(true);
+        setOpen(false);
+        setReason('');
+      },
+      (e: Error) => setError(e.message),
+    ).finally(() => setBusy(false));
+  };
+
+  if (done) {
+    return (
+      <p role="status" className="saved-note chat-flag-done">
+        ACC flagged this message. The judge looks at the conversation later, and the finding waits on the Review page.
+      </p>
+    );
+  }
+  if (!open) {
+    return (
+      <div className="chat-actions">
+        <button type="button" className="btn btn-sm btn-quiet" onClick={() => setOpen(true)} data-testid="went-wrong">
+          Went wrong
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="prompt-form chat-flag"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <label htmlFor={`${id}-r`}>What went wrong? The judge reads your reason.</label>
+      <textarea
+        id={`${id}-r`}
+        ref={field}
+        rows={2}
+        maxLength={2000}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false);
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="actions">
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !reason.trim()}>
+          Flag the message
+        </button>
+        <button type="button" className="btn btn-sm btn-quiet" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean; target: boolean }) {
+  const flag = canFlag ? <WentWrong messageId={entry.messageId} /> : null;
+  const mark = target ? ' is-target' : '';
+  const attrs = { 'data-message-id': entry.messageId, 'data-entry-key': entry.key };
   switch (entry.kind) {
     case 'dave':
       return (
-        <li className="chat-entry chat-entry--dave">
+        <li className={`chat-entry chat-entry--dave${mark}`} {...attrs}>
           <span className="chat-who">Dave</span>
           <div className="chat-body">
-            <Prose text={entry.text} />
+            <div className="chat-bubble">
+              <Prose text={entry.text} />
+            </div>
           </div>
+          {flag}
         </li>
       );
     case 'text':
       return (
-        <li className={`chat-entry chat-entry--agent${entry.helper ? ' is-helper' : ''}`}>
+        <li className={`chat-entry chat-entry--agent${entry.helper ? ' is-helper' : ''}${mark}`} {...attrs}>
           <span className="chat-who">{entry.helper ? 'Helper' : 'Agent'}</span>
           <div className="chat-body">
             <Prose text={entry.text} />
           </div>
+          {flag}
         </li>
       );
     case 'tool':
       return (
-        <li className={`chat-entry chat-entry--tool${entry.helper ? ' is-helper' : ''}${entry.isError ? ' is-error' : ''}`}>
+        <li className={`chat-entry chat-entry--tool${entry.helper ? ' is-helper' : ''}${entry.isError ? ' is-error' : ''}${mark}`} {...attrs}>
           <span className="chat-who">{entry.helper ? 'Helper' : ''}</span>
-          <details className="chat-tool">
-            <summary>
-              <ChevronIcon />
-              <span className="chat-tool-name">{entry.name}</span>
-              <span className="chat-tool-summary">{entry.summary}</span>
-              {entry.result === null && <span className="tag">running</span>}
-              {entry.isError && <span className="tag tag--danger">error</span>}
-            </summary>
-            <pre className="code-block">{JSON.stringify(entry.input, null, 2)}</pre>
-            {entry.result !== null && <pre className="code-block chat-tool-result">{entry.result.slice(0, 20000)}</pre>}
-          </details>
+          <div className="chat-cell">
+            <details className="chat-tool">
+              <summary>
+                <ChevronIcon />
+                <span className="chat-tool-name">{entry.name}</span>
+                <span className="chat-tool-summary">{entry.summary}</span>
+                {entry.result === null && <span className="tag">running</span>}
+                {entry.isError && <span className="tag tag--danger">error</span>}
+              </summary>
+              <pre className="code-block">{JSON.stringify(entry.input, null, 2)}</pre>
+              {entry.result !== null && <pre className="code-block chat-tool-result">{entry.result.slice(0, 20000)}</pre>}
+            </details>
+          </div>
+          {flag}
         </li>
       );
     case 'result':
       return (
-        <li className={`chat-entry chat-entry--result${entry.ok ? '' : ' is-error'}`}>
+        <li className={`chat-entry chat-entry--result${entry.ok ? '' : ' is-error'}${mark}`} {...attrs}>
           <span className="chat-who" />
-          <p className="chat-meta">{entry.text}</p>
+          <div className="chat-cell">
+            <p className="chat-meta">{entry.text}</p>
+          </div>
+          {flag}
         </li>
       );
     case 'system':
       return (
-        <li className="chat-entry chat-entry--system">
+        <li className={`chat-entry chat-entry--system${mark}`} {...attrs}>
           <span className="chat-who" />
           <p className="chat-meta">{entry.text}</p>
         </li>
       );
     case 'note':
       return (
-        <li className={`chat-entry chat-entry--note${entry.tone === 'warn' ? ' is-warn' : ''}`}>
+        <li className={`chat-entry chat-entry--note${entry.tone === 'warn' ? ' is-warn' : ''}${mark}`} {...attrs}>
           <span className="chat-who">ACC</span>
           <p className="chat-meta">{entry.text}</p>
         </li>
@@ -102,13 +207,23 @@ export function ChatPanel({
   s,
   firstMessage = null,
   onFirstSent,
+  focusMessageId = null,
+  title = 'Lead agent',
+  tools = null,
 }: {
   s: TaskSessions;
   /** Pre-fills the composer while the task has no conversation yet (spec section 6.13, item 1.2). */
   firstMessage?: string | null;
   onFirstSent?: () => void;
+  /** A message to scroll to and mark, such as the one that a Review link names (spec section 6.19, item 22). */
+  focusMessageId?: number | null;
+  title?: string;
+  /** Extra controls for the panel head, such as a link that closes the conversation. */
+  tools?: React.ReactNode;
 }) {
   const [text, setText] = useState('');
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoff, setHandoff] = useState<VscodeHandoff | null>(null);
   const seeded = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +247,27 @@ export function ChatPanel({
 
   const c = s.selected;
   const empty = s.state === 'ready' && s.conversations.length === 0;
+  const canFlag = !!c && c.origin !== 'outside';
+  const targetKey = focusMessageId !== null && c ? entryKeyForMessage(s.messages, entries, focusMessageId) : null;
+  const scrolledTo = useRef<string | null>(null);
+
+  // Scroll a linked message into view once, when its entry first appears.
+  useEffect(() => {
+    if (!targetKey || scrolledTo.current === targetKey) return;
+    const el = log.current?.querySelector<HTMLElement>(`[data-entry-key="${targetKey}"]`);
+    if (!el) return;
+    scrolledTo.current = targetKey;
+    el.scrollIntoView({ block: 'center' });
+  }, [targetKey, entries.length]);
+
+  // A different conversation drops the open handoff form. A state change keeps
+  // it open, because the form shows the choice that fits the new state.
+  useEffect(() => {
+    setHandoffOpen(false);
+  }, [c?.id]);
+  useEffect(() => {
+    if (c?.state !== 'in_vscode') setHandoff(null);
+  }, [c?.id, c?.state]);
   // The seed fills the composer once, and only before the first conversation.
   useEffect(() => {
     if (seeded.current || !empty || !firstMessage) return;
@@ -153,7 +289,7 @@ export function ChatPanel({
   return (
     <section className="panel chat" aria-labelledby="chat-title" data-testid="chat-panel">
       <div className="panel-head">
-        <h2 id="chat-title">Lead agent</h2>
+        <h2 id="chat-title">{title}</h2>
         {c && <span className={`tag tag--conv-${c.state}`}>{STATE_LABEL[c.state]}</span>}
         {s.state === 'ready' && (
           <div className="panel-tools">
@@ -175,6 +311,7 @@ export function ChatPanel({
                 New conversation
               </button>
             )}
+            {tools}
           </div>
         )}
       </div>
@@ -197,12 +334,23 @@ export function ChatPanel({
               </li>
             )}
             {entries.map((e) => (
-              <Entry key={e.key} entry={e} />
+              <Entry key={e.key} entry={e} canFlag={canFlag} target={e.key === targetKey} />
             ))}
           </ol>
           {c?.lastError && <p className="error">{c.lastError}</p>}
+          {c && handoffOpen && c.state !== 'in_vscode' && (
+            <HandoffConfirm
+              conversation={c}
+              onCancel={() => setHandoffOpen(false)}
+              onDone={(h) => {
+                setHandoff(h);
+                setHandoffOpen(false);
+                s.reload();
+              }}
+            />
+          )}
           {c?.state === 'in_vscode' ? (
-            <p className="notice">This conversation is open in VS Code. Bring it back to ACC before you send a message.</p>
+            <InVscodePanel key={c.id} conversation={c} initial={handoff} onBack={() => s.reload()} />
           ) : (
             <form
               className="composer"
@@ -239,6 +387,11 @@ export function ChatPanel({
                 {c?.canResume && (c.state === 'interrupted' || c.state === 'error' || c.state === 'idle') && (
                   <button type="button" className="btn" disabled={busy} onClick={() => run(s.resume())}>
                     Resume
+                  </button>
+                )}
+                {c && c.origin !== 'outside' && c.sdkSessionId && !handoffOpen && (
+                  <button type="button" className="btn btn-quiet composer-aside" onClick={() => setHandoffOpen(true)} data-testid="continue-in-vscode">
+                    Continue in VS Code…
                   </button>
                 )}
               </div>

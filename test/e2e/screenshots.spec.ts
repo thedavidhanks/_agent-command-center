@@ -99,10 +99,6 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.waitForTimeout(400);
   await shoot(page, 'task');
 
-
-  await page.goto('/review');
-  await shoot(page, 'review');
-
   // Phase 3 pages (milestone M13).
   await page.goto('/catalog');
   await page.locator('li.strip').filter({ hasText: 'Issue, pull request' }).getByRole('button', { name: /^Show/ }).click();
@@ -154,4 +150,87 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.goto('/');
   await page.getByTestId('needs-you-list').waitFor();
   await shoot(page, 'home-narrow');
+});
+
+// The pages of milestone M15: Review, the hook settings, and the host conversations.
+test('capture the review, hook, and history pages', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  mkdirSync(OUT, { recursive: true });
+  await clearAlerts(request);
+  const climbing = await projectId(request, 'climbing-log');
+  const meal = await projectId(request, 'claude-convos/meal-planner');
+  const task = await startTask(request, climbing, 'Filter routes by wall');
+  const { conversation } = (await (await request.post('/__e2e/conversation', { data: { projectId: climbing, taskId: task.id } })).json()) as { conversation: { id: number } };
+  const messages = (await (await request.get(`/api/conversations/${conversation.id}/messages`)).json()) as { messages: { id: number; origin: string }[] };
+  const daveMessage = messages.messages.find((m) => m.origin === 'dave')!;
+  await request.post(`/api/messages/${daveMessage.id}/went-wrong`, { data: { reason: 'It ran the whole test suite when I asked for one file.' } });
+  await request.post('/__e2e/judge-next', {
+    data: {
+      findings: [
+        { whatWentWrong: 'The agent ran every test instead of the one file that Dave named.', messageIndexes: [0, 3], cause: 'missing_instruction', signKind: 'corrected', proposal: { kind: 'project_rule', summary: 'Limits test runs to the changed files.', text: 'Run only the tests for the files that you changed, unless Dave asks for the whole suite.' } },
+        { whatWentWrong: 'The agent wrote a long paragraph where the style asks for one idea per sentence.', messageIndexes: [2], cause: 'ignored_rule', proposal: { kind: 'global_claude_md', summary: 'Adds a line about short summaries.', text: '7. Keep a summary under five sentences.' } },
+        { whatWentWrong: 'The agent misread the route file once.', messageIndexes: [1], cause: 'unclear_request', proposal: null },
+      ],
+    },
+  });
+  await request.post(`/api/review/conversations/${conversation.id}/judge`);
+  for (let i = 0; i < 5; i++) {
+    const r = await request.post('/__e2e/prompt', { data: { projectId: meal, kind: 'permission', toolName: 'Bash', input: { command: `npm run shopping-list -- week${i}` } } });
+    const { promptId } = (await r.json()) as { promptId: number };
+    await request.post(`/api/prompts/${promptId}/answer`, { data: { decision: 'allow_once' } });
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/review');
+  await page.getByTestId('finding').first().waitFor();
+  await shoot(page, 'review');
+  const rule = page.getByTestId('finding').filter({ hasText: 'ran every test' });
+  await rule.locator('.strip-main').click();
+  await rule.getByRole('button', { name: 'Apply…' }).click();
+  const manual = page.getByTestId('finding').filter({ hasText: 'long paragraph' });
+  await manual.locator('.strip-main').click();
+  await manual.getByRole('button', { name: 'Apply…' }).click();
+  await manual.getByTestId('manual-change').waitFor();
+  await shoot(page, 'review-preview');
+
+  await page.goto('/settings#hook');
+  await page.getByTestId('hook-preview-install').click();
+  await page.getByTestId('hook-preview').waitFor();
+  await page.getByTestId('host-check').click();
+  await page.getByTestId('host-settings-check').waitFor();
+  await shoot(page, 'settings-hook');
+
+  await page.goto(`/conversations?project=${climbing}`);
+  const entry = page.getByTestId('history-entry').filter({ hasText: 'Fix the grade parser' });
+  await entry.locator('.strip-main').click();
+  await entry.getByTestId('continue-go').waitFor();
+  await shoot(page, 'conversations');
+
+  await page.goto(`/tasks/${task.id}?conversation=${conversation.id}&message=${daveMessage.id}`);
+  const first = page.locator('.chat-entry--dave').first();
+  await first.hover();
+  await first.getByTestId('went-wrong').click();
+  await page.getByLabel('What went wrong? The judge reads your reason.').fill('It ignored the sort order.');
+  await page.getByTestId('continue-in-vscode').click();
+  await page.getByTestId('handoff-confirm').waitFor();
+  await shoot(page, 'chat-flag-handoff');
+  await page.getByTestId('handoff-go').click();
+  await page.getByTestId('resume-command').waitFor();
+  await shoot(page, 'chat-in-vscode');
+
+  await page.goto(`/projects/${climbing}`);
+  await page.getByTestId('host-conversations').waitFor();
+  await shoot(page, 'project-history');
+
+  await page.goto(`/projects/${meal}/settings`);
+  await page.getByTestId('agents-section').getByRole('button', { name: 'Add an agent or skill' }).click();
+  await shoot(page, 'project-agents');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/review');
+  await page.getByTestId('finding').first().waitFor();
+  await shoot(page, 'review-narrow');
+  await page.goto(`/conversations?project=${climbing}`);
+  await page.getByTestId('history-entry').first().waitFor();
+  await shoot(page, 'conversations-narrow');
 });

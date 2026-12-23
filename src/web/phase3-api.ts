@@ -39,7 +39,8 @@ export class HttpError extends Error {
   }
 }
 
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** Calls the API with an optional JSON body. A failed call raises HttpError. The M15 clients share it. */
+export async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },

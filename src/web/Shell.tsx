@@ -12,6 +12,7 @@ const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
   { to: '/', label: 'Home', match: (p) => p === '/' || (p.startsWith('/projects') && !p.startsWith('/projects/new')) || p.startsWith('/tasks') },
   { to: '/projects/new', label: 'New project', match: (p) => p.startsWith('/projects/new') },
   { to: '/catalog', label: 'Catalog', match: (p) => p.startsWith('/catalog') },
+  { to: '/conversations', label: 'Conversations', match: (p) => p.startsWith('/conversations') },
   { to: '/review', label: 'Review', match: (p) => p.startsWith('/review') },
   { to: '/settings', label: 'Settings', match: (p) => p.startsWith('/settings') },
 ];
