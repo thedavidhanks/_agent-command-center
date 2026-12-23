@@ -55,6 +55,8 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
    The test runs one real conversation on `claude-sonnet-5-6` with at most six turns per message.
    Set `ACC_LIVE_MODEL` to try another model.
    The first run copies the Claude binary into the container, which takes about 20 seconds.
+9. `npm run test:e2e` builds the app and runs the Playwright browser tests.
+   The section "Front end (milestone M7)" explains them.
 
 The first start can take several seconds.
 The workspace sits on a bind mount from the host, so loading `node_modules` is slow.
@@ -115,9 +117,7 @@ Each test builds its own temp folder under the system temp folder.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
    `tasks.ts` defines the task, git, and worktree types and adds the task events.
    `catalog.ts`, `creation.ts`, and `asana.ts` hold the Phase 3 types for the browser.
-3. `src/web/` holds the React front end.
-   1. `router.tsx` is a minimal History API router. `Routes.tsx` picks the page.
-   2. `ProjectPage.tsx` serves `/projects/:id`. `TaskPage.tsx` serves `/tasks/:id`.
+3. `src/web/` holds the React front end. The section "Front end (milestone M7)" lists its parts.
 4. `deploy/` holds the daily instance's image, compose file, entrypoint, and smoke test.
    `docs/build/DAILY.md` explains how to run it.
 5. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
@@ -299,6 +299,89 @@ These limits remain.
    3. A pull request command whose title mentions a push and whose base is `main` is denied unless it follows a resolved push in the same command.
    4. `git log --grep=push main` is denied.
 8. Other denies may hit harmless commands, such as `$EDITOR notes && git push origin feature` or `gh alias import aliases.yml`.
+
+## Front end (milestone M7)
+
+The pages follow spec section 6.16.
+They were designed with the impeccable skill.
+`src/web/DESIGN.md` records the visual system, and `src/web/PRODUCT.md` records the product facts that the design serves.
+
+### Layout of src/web
+
+1. `main.tsx` mounts the app and imports the four stylesheets in `styles/`.
+   1. `tokens.css` holds every colour, size, and space token for light and dark mode.
+   2. `base.css` styles plain elements and the header rail.
+   3. `components.css` styles shared parts, such as buttons, tags, panels, strips, and prompts.
+   4. `pages.css` lays out each page.
+2. `Routes.tsx` picks the page. `Shell.tsx` draws the rail with the navigation, the search bar, the counts, and the live indicator.
+3. `router.tsx` is a minimal History API router. `useSearch()` returns the query string, so Home reads `?q=`.
+4. `api.ts` calls the main API. Its `subscribeEvents()` shares one WebSocket to `/ws` across the page and reconnects after a drop.
+5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and the needs-you bay read it.
+6. `tasks-api.ts` calls the task, branch, and file API.
+7. `pages/` holds Home, Project, Task, Settings, and the placeholder pages for Catalog, Review, project settings, and unknown paths.
+8. `components/` holds the needs-you bay (`NeedsYou.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
+9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
+   Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
+
+### The session manager's API
+
+The chat, prompt, and usage panels use the routes in the section "Conversation and prompt API" above.
+
+1. `sessions/api.ts` is the only module that calls those routes.
+   A failed call raises `SessionsApiError`, which carries the HTTP status and the server's error text.
+2. The browser imports its types from `src/shared/sessions.ts`.
+   That file also adds the session events to `ServerEventMap`, so `/ws` events are typed without casts.
+3. A failed load shows the server's error in the panel. The other panels keep working.
+4. An answer that gets HTTP 409 means the prompt closed meanwhile, for example because its session ended.
+   The prompt then reloads and shows its closed status, and its alert offers Done.
+5. `sessions/useTaskSessions.ts` loads a task's conversations, messages, helpers, and prompts.
+   It listens for `conversation.created`, `conversation.message`, `conversation.state`, `conversation.helpers`, `conversation.usage`, `usage.helper`, and the three prompt events.
+6. `sessions/first-message.ts` carries the preview's `firstMessageSeed` from the start form to the task page (spec section 6.13, item 1.2).
+   The project page stores it in `sessionStorage` when the task starts.
+   The chat composer starts with that text until the task's first conversation starts.
+
+### Keyboard
+
+The needs-you bay on Home answers these keys outside a text field.
+
+1. `j` and `k` move between alerts. The arrow keys do the same while focus is in the bay.
+2. `o` or Enter opens or closes the selected alert.
+3. `l` moves the alert to Later.
+4. `d` marks the alert done. A prompt alert offers Done only when ACC cannot answer it, and then Done dismisses it with `?force=1`.
+5. `y` allows an open permission prompt once, and `a` opens "allow always".
+6. `n` opens the deny reason. Enter in the reason field sends it.
+7. `1` to `9` pick an option in the active question. Focus must be in the bay or on nothing. A single choice makes the next question active.
+8. `/` moves to the search bar from any page. `?` shows the key list.
+
+After Later, Done, or an answer, the next alert opens and takes focus (spec section 6.9, item 7).
+A held key repeats only `j`, `k`, and the arrow keys. Every other key needs a fresh press, so a held key cannot act on the alert that opens next.
+Radio buttons and checkboxes do not count as text fields, so the keys keep working after Dave clicks an option.
+
+### Browser tests
+
+1. Install Chromium once per container with `npx playwright install --with-deps chromium`.
+2. `npm run test:e2e` builds the app and runs `playwright test`.
+3. `playwright.config.ts` starts two servers with `test/e2e/server.mjs`.
+   1. The "core" project uses port 4398.
+   2. The "sessions" project uses port 4399. It covers the prompt, chat, and usage panels and takes the screenshots.
+   3. Both servers run the real session manager and prompt broker.
+      A scripted fake of the SDK's `query()` in `test/e2e/fake-sdk.mjs` stands in for Claude.
+4. `test/e2e/server.mjs` follows these safety rules.
+   1. It builds a fixture workspace in `/tmp/acc-e2e-<port>` and deletes it first at every start.
+   2. It sets a private git config and `HOME` inside that folder.
+   3. It sets `VITEST=1`, so `createContext` refuses every Docker command and starts no container.
+   4. It removes `ANTHROPIC_VERTEX_PROJECT_ID`, so indexing never calls Claude.
+   5. It reports a fixed runtime git version, so a task preview never tries to start a container.
+   6. The session manager gets a fixed runtime handle, a Docker client that refuses every command, and no GitHub token.
+   7. `VITEST=1` also makes the Asana, SSH, GitHub, and push clients refuse every call.
+5. The launcher adds test-only routes under `/__e2e/` to seed alerts, prompts, and a demo conversation.
+   1. `/__e2e/prompt` sends a message that makes the fake agent call `canUseTool`. The broker then opens a real prompt and raises its alert.
+   2. `/__e2e/conversation` makes the fake agent run a demo exchange with a helper call and usage.
+   3. A message without a script gets the reply "Fake agent received: <text>".
+   4. These routes exist only in the launcher. The real server has none of them.
+6. Every page runs an axe check for WCAG 2.2 AA in light and dark mode. A serious or critical finding fails the test.
+7. `test/e2e/screenshots.spec.ts` saves every page in light and dark mode to `/tmp/acc-screens`.
+   Set `ACC_SCREENS_DIR` to change the folder. The test skips itself when `CI` is set.
 
 ## Database migrations
 
