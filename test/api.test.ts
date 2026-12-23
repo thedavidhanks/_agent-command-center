@@ -24,7 +24,7 @@ describe('HTTP API', () => {
   });
   afterEach(async () => {
     await app.close();
-    ctx.close();
+    await ctx.close();
     f.cleanup();
   });
 
@@ -102,7 +102,7 @@ describe('server on a socket', () => {
 
   afterEach(async () => {
     await app.close();
-    ctx.close();
+    await ctx.close();
     f.cleanup();
   });
 
