@@ -14,9 +14,31 @@ Run this line in every shell before `node` or `npm`:
 export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
 ```
 
+## Installing
+
+The project's `.npmrc` sets `ignore-scripts=true`.
+As a result, npm runs no install script of any dependency.
+
+1. better-sqlite3 13 ships prebuilt binaries in its `prebuilds/` folder.
+   It has binaries for Linux x64 and arm64 (glibc and musl), macOS, and Windows.
+   Its loader picks the matching binary at run time.
+2. The package also ships a `binding.gyp` file.
+   During `npm ci`, npm ignores the package's `"gypfile": false` setting, because the lockfile does not record it.
+   npm would therefore run `node-gyp rebuild`.
+3. That rebuild needs a full Python.
+   The dev container's Python lacks the `shlex` module, so the rebuild fails and `npm ci` fails with it.
+4. esbuild and rolldown get their binaries from optional platform packages.
+   They work without their install scripts.
+5. A plain `npm ci` therefore works on x64 and arm64 without Python or a compiler.
+
+A future dependency might truly need its install script.
+In that case, run `npm rebuild <package> --ignore-scripts=false` after `npm ci`, and record the reason here.
+The setting does not affect `npm test`, `npm run`, or a global install such as `npm install -g`.
+
 ## Commands
 
-1. `npm install` installs the pinned dependencies.
+1. `npm ci` installs the pinned dependencies from `package-lock.json`.
+   Use `npm install` only to add or change a dependency.
 2. `npm run dev` starts the server with `tsx watch` and starts Vite on port 5173.
    Open `http://127.0.0.1:5173`. Vite proxies `/api` and `/ws` to the server.
 3. `npm run build` builds the front end into `dist/web` and the server into `dist/node`.
