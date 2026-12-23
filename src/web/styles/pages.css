@@ -386,7 +386,10 @@
 .chat-entry--dave .chat-who {
   color: var(--accent);
 }
-.chat-entry--dave .chat-body {
+.chat-entry--dave .chat-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
   padding: var(--s-2) var(--s-3);
   border-radius: var(--radius);
   background: var(--accent-soft);
@@ -1068,5 +1071,240 @@
     grid-row: 2;
     grid-column: 2;
     padding-top: 0;
+  }
+}
+
+/* ---- Review, hook, and history pages (milestone M15) ---------------------- */
+
+/* Went wrong sits quietly in a third column beside each message and shows on hover or focus. Touch screens always show it. */
+.chat-entry:has(> .chat-actions, > .chat-flag, > .chat-flag-done) {
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+}
+.chat-flag,
+.chat-flag-done {
+  grid-column: 2 / -1;
+}
+.chat-actions {
+  display: flex;
+  align-items: flex-start;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+.chat-entry:hover .chat-actions,
+.chat-entry:focus-within .chat-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chat-actions {
+    opacity: 1;
+  }
+}
+.chat-actions .btn {
+  min-height: 1.4rem;
+  padding: 0 0.45rem;
+  font-size: var(--fs-xs);
+}
+.chat-flag {
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.chat-flag-done {
+  font-size: var(--fs-xs);
+}
+/* A message that a Review link names. A full accent border marks it. */
+.chat-entry.is-target > .chat-body,
+.chat-entry.is-target > .chat-meta {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+.composer-aside {
+  margin-left: auto;
+}
+.handoff {
+  max-width: 60rem;
+}
+.handoff-link,
+.handoff-commands {
+  display: grid;
+  gap: var(--s-2);
+}
+
+/* The Review page splits 7 to 5 between findings and results. */
+.review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(22rem, 5fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.review-main,
+.review-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.review-meters {
+  grid-template-columns: minmax(14rem, 2fr) repeat(4, minmax(7.5rem, 1fr));
+  background: var(--panel);
+}
+/* The main number of spec section 6.20, item 1. */
+.meter--main dd {
+  font-size: var(--fs-xl);
+  line-height: var(--lh-tight);
+}
+.meter--main dt {
+  font-weight: 650;
+  color: var(--ink);
+}
+.finding-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.finding-group + .finding-group {
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.group-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.rack-title {
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  color: var(--ink-2);
+  margin-top: var(--s-1);
+}
+.evidence-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem var(--s-3);
+  font-size: var(--fs-sm);
+}
+.proposal {
+  display: grid;
+  gap: var(--s-2);
+  max-width: 75ch;
+}
+.proposal-text {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.before-after {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--s-3);
+}
+.manual-change,
+.manual-text {
+  display: grid;
+  gap: var(--s-2);
+}
+.preview-anchor:focus {
+  outline: none;
+}
+.preview-anchor:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.sign-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem var(--s-2);
+}
+.table .cell-name {
+  text-align: left;
+  font-weight: 550;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0.5rem;
+}
+.table--compact .cell-name {
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+}
+.applied-row .tag {
+  flex: none;
+}
+
+/* Host conversations: the host holder stays a quiet grey, and the container holder takes the violet of container choices. */
+.strip--history {
+  --h-bg: var(--h-neutral-bg);
+  --h-ink: var(--h-neutral-ink);
+}
+.continue-form {
+  display: grid;
+  gap: var(--s-3);
+  max-width: 60rem;
+}
+.loose-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+/* The conversations page splits 1 to 1 between handoffs and host conversations. */
+.conversations-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.conversations-host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .review-grid,
+  .conversations-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-meters {
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  }
+  .meter--main {
+    grid-column: 1 / -1;
+  }
+}
+.agent-form {
+  display: grid;
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+/* A strip in a narrow side column opens without the holder stripe, so its body keeps the width. */
+.project-side .strip-body,
+.conversations-grid .strip-body {
+  padding-left: var(--s-3);
+  background: none;
+}
+.subsection > .segmented {
+  align-self: flex-start;
+}
+@media (max-width: 720px) {
+  .chat-entry:has(> .chat-actions, > .chat-flag, > .chat-flag-done) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chat-flag,
+  .chat-flag-done {
+    grid-column: auto;
+  }
+  .chat-actions {
+    justify-content: flex-end;
   }
 }

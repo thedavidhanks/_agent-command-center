@@ -29,7 +29,8 @@ body {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   margin: 0;
   line-height: var(--lh-tight);
   text-wrap: balance;
@@ -44,6 +45,9 @@ h2 {
 }
 h3 {
   font-size: var(--fs-base);
+}
+h4 {
+  font-size: var(--fs-sm);
 }
 p {
   margin: 0;
@@ -337,6 +341,9 @@ main:focus {
     height: auto;
     padding: var(--s-2) var(--s-3);
     gap: var(--s-2) var(--s-3);
+  }
+  .rail-nav ul {
+    flex-wrap: wrap;
   }
   .rail-search {
     order: 10;

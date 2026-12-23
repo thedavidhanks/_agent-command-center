@@ -3,7 +3,9 @@ import { AlertsProvider } from './alerts-store';
 import { HomePage } from './pages/HomePage';
 import { CatalogPage } from './pages/CatalogPage';
 import { NewProjectPage } from './pages/NewProjectPage';
-import { NotFoundPage, ReviewPage } from './pages/PlaceholderPage';
+import { ConversationsPage } from './pages/ConversationsPage';
+import { NotFoundPage } from './pages/PlaceholderPage';
+import { ReviewPage } from './pages/ReviewPage';
 import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -22,6 +24,7 @@ function Page({ pathname }: { pathname: string }) {
   if (task) return <TaskPage key={task[1]} id={Number(task[1])} />;
   if (pathname.startsWith('/catalog')) return <CatalogPage />;
   if (pathname.startsWith('/review')) return <ReviewPage />;
+  if (pathname.startsWith('/conversations')) return <ConversationsPage />;
   if (pathname.startsWith('/settings')) return <SettingsPage />;
   return <NotFoundPage />;
 }

@@ -45,7 +45,7 @@ function textOf(message) {
 class FakeQuery {
   out = new Channel();
   controller = new AbortController();
-  sessionId = `e2e-${uuid()}`;
+  sessionId;
   started = false;
   /** Running totals for the session, as Claude Code reports them in each result. */
   usage = {};
@@ -53,6 +53,8 @@ class FakeQuery {
 
   constructor(params, scripts) {
     this.options = params.options;
+    // A resumed session keeps its ID, like Claude Code without forkSession.
+    this.sessionId = params.options?.resume ?? `e2e-${uuid()}`;
     this.scripts = scripts;
     void this.run(params.prompt[Symbol.asyncIterator]());
   }
@@ -77,7 +79,11 @@ class FakeQuery {
   async run(input) {
     for (;;) {
       const r = await input.next();
-      if (r.done || this.out.ended) return;
+      // Claude Code exits once its input ends, which ends the output stream.
+      if (r.done || this.out.ended) {
+        this.out.end();
+        return;
+      }
       if (!this.started) {
         this.started = true;
         this.emit({ type: 'system', subtype: 'init', model: this.options.model ?? 'claude-opus-5-5', cwd: this.options.cwd, tools: [] });

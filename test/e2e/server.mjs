@@ -18,13 +18,21 @@
 //   6. auth.start(), runtime.start(), and indexer.start() are never called.
 //   7. The catalog scans a fixture Claude config folder under ACC_E2E_ROOT,
 //      never Dave's own folder.
+//   8. Milestone M15 points every other Claude folder into ACC_E2E_ROOT too.
+//      The hook install writes a fixture claude-code-config folder. The host
+//      check reads a fixture host settings.json. The history lister reads
+//      fixture host records and a fixture volume, never the real
+//      CLAUDE_CONFIG_DIR. The runtime storage runs its scripts on this
+//      machine in a temp Claude folder, so no container starts. The review
+//      module gets a fake classifier, a fake judge, and fixture global files,
+//      so no test calls Vertex or reads Dave's CLAUDE.md.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
 // under /__e2e/ that seed alerts, prompts, and conversations by sending
 // scripted messages to the fake agent.
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +46,11 @@ rmSync(root, { recursive: true, force: true });
 const workspace = path.join(root, 'workspace');
 const dataDir = path.join(root, 'data');
 const records = path.join(root, 'claude-projects');
-for (const d of [workspace, dataDir, records]) mkdirSync(d, { recursive: true });
+// Milestone M15 fixture folders. Each one stands in for a folder of Dave's.
+const volume = path.join(root, 'claude-volume'); // the claude-code-config volume
+const runtimeClaude = path.join(root, 'runtime-claude'); // a runtime's ~/.claude
+const hostClaude = path.join(root, 'host-claude'); // the host's ~/.claude, read-only in real life
+for (const d of [workspace, dataDir, records, path.join(volume, 'projects'), path.join(runtimeClaude, 'projects'), hostClaude]) mkdirSync(d, { recursive: true });
 
 // A private git config, so Dave's own settings never apply.
 const gitConfig = path.join(root, '.gitconfig');
@@ -86,6 +98,64 @@ const DESCRIPTIONS = {
   'claude-convos/travel-assistant': ['Plans trips, books trains, and prints itineraries.', ['travel', 'itinerary', 'trains', 'chicago']],
   'claude-convos/meal-planner': ['Weekly meal plans and shopping lists for the family.', ['food', 'recipes', 'groceries']],
 };
+
+// ---- Fixture Claude records and settings (milestone M15) -------------------------
+const HOST_WORKSPACE = '/home/dave/workspace';
+const encodeFolder = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
+
+/** Builds the lines of a synthetic Claude Code record. Nothing here comes from a real conversation. */
+function recordLines({ sessionId, cwd, turns, entrypoint = 'claude-vscode', title = null, startedAt = new Date(Date.now() - 86_400_000) }) {
+  const base = { sessionId, cwd, version: '2.1.357', gitBranch: '', entrypoint, userType: 'external', isSidechain: false };
+  let t = startedAt.getTime();
+  const ts = () => new Date((t += 1000)).toISOString();
+  let parent = null;
+  let n = 0;
+  const uuid = () => `${sessionId.slice(0, 8)}-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const lines = [{ type: 'queue-operation', operation: 'enqueue', sessionId, timestamp: ts() }];
+  for (const turn of turns) {
+    const u = uuid();
+    lines.push({ ...base, type: 'user', message: { role: 'user', content: turn.user }, uuid: u, parentUuid: parent, timestamp: ts() });
+    const a = uuid();
+    lines.push({
+      ...base,
+      type: 'assistant',
+      message: { id: `msg_${a}`, role: 'assistant', type: 'message', model: 'claude-sonnet-5', content: [{ type: 'text', text: turn.assistant }], usage: { input_tokens: 10, output_tokens: 3 } },
+      uuid: a,
+      parentUuid: u,
+      timestamp: ts(),
+    });
+    parent = a;
+  }
+  if (title) lines.push({ type: 'ai-title', aiTitle: title, sessionId });
+  return lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+}
+
+function writeRecordFile(dir, folder, rec, mtime) {
+  mkdirSync(path.join(dir, folder), { recursive: true });
+  const file = path.join(dir, folder, `${rec.sessionId}.jsonl`);
+  writeFileSync(file, recordLines(rec));
+  utimesSync(file, mtime, mtime);
+  return file;
+}
+
+// Host records for climbing-log. One is old, one changed just now (so it counts as live), and one is for the screenshots.
+const climbingHost = `${HOST_WORKSPACE}/climbing-log`;
+const HOST_RECORDS = [
+  { sessionId: '7a1c0e52-0000-4000-8000-00000000a001', title: 'Sort routes by setter', turns: [{ user: 'Sort the route list by setter name.', assistant: 'I sorted the list by setter and kept grade as the tie-breaker.' }], age: 3 * 86_400_000 },
+  { sessionId: '7a1c0e52-0000-4000-8000-00000000a002', title: 'Draft the gym newsletter', turns: [{ user: 'Draft a short newsletter about the new slab wall.', assistant: 'Here is a three-paragraph draft about the slab wall.' }], age: 0 },
+  { sessionId: '7a1c0e52-0000-4000-8000-00000000a003', title: 'Fix the grade parser', turns: [{ user: 'The grade parser rejects V10. Fix it.', assistant: 'The regex allowed one digit only. I widened it.' }], age: 5 * 3_600_000, entrypoint: 'cli' },
+];
+for (const r of HOST_RECORDS) {
+  writeRecordFile(records, encodeFolder(climbingHost), { ...r, cwd: climbingHost, entrypoint: r.entrypoint ?? 'claude-vscode', startedAt: new Date(Date.now() - r.age - 600_000) }, new Date(Date.now() - r.age));
+}
+
+// The claude-code-config volume already holds one hook of Dave's, so the install diff shows the merge.
+writeFileSync(path.join(volume, 'settings.json'), JSON.stringify({ theme: 'dark', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] } }, null, 2) + '\n');
+// The host's settings.json, as ACC would read it through a read-only mount.
+writeFileSync(path.join(hostClaude, 'settings.json'), JSON.stringify({ model: 'opus' }, null, 2) + '\n');
+// Fixture global files for the judge and the manual change check.
+writeFileSync(path.join(hostClaude, 'CLAUDE.md'), '# Communication style\n\n1. Write one idea per sentence.\n');
+writeFileSync(path.join(hostClaude, 'style-examples.md'), '# Examples\n');
 
 // ---- A fixture Claude config folder for the catalog (milestone M13) ------------
 const claudeDir = path.join(root, 'claude');
@@ -209,6 +279,7 @@ const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
 const { buildApp } = await import(path.join(repo, 'dist/node/server/app.js'));
 const { StaticRuntimeProvider } = await import(path.join(repo, 'dist/node/server/sessions/runtime-port.js'));
+const { RuntimeClaudeStorage } = await import(path.join(repo, 'dist/node/server/history/runtime-storage.js'));
 const { createFakeSdk } = await import('./fake-sdk.mjs');
 
 const config = loadConfig({
@@ -220,14 +291,44 @@ const config = loadConfig({
   ACC_WORKSPACE_DIR: workspace,
   ACC_REPO_DIR: path.join(workspace, '_agent-command-center'),
   ACC_HOST_CLAUDE_PROJECTS: records,
+  // The volume's projects folder. Without this line the lister would read the real CLAUDE_CONFIG_DIR.
+  ACC_CLAUDE_CONFIG_PROJECTS: path.join(volume, 'projects'),
+  HOST_USERPROFILE: 'C:\\Users\\example',
   ACC_WEB_DIST_DIR: path.join(repo, 'dist/web'),
-  HOST_WORKSPACE_DIR: '/home/dave/workspace',
+  HOST_WORKSPACE_DIR: HOST_WORKSPACE,
 });
 
 const sdk = createFakeSdk();
 const refuse = async () => {
   throw new Error('Docker is off in the browser tests');
 };
+/** A RuntimeShell that runs the storage scripts on this machine in the fixture runtime folder. No container starts. */
+function localShell(claudeConfigDir) {
+  return (argv, opts = {}) =>
+    new Promise((resolve) => {
+      const child = execFile(
+        argv[0],
+        argv.slice(1),
+        { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: path.dirname(claudeConfigDir), CLAUDE_CONFIG_DIR: claudeConfigDir }, maxBuffer: 64 * 1024 * 1024 },
+        (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) }),
+      );
+      child.stdin?.end(opts.input ?? undefined);
+    });
+}
+
+/** The fake judge returns what a test sets with /__e2e/judge-next. */
+let judgeNext = () => [];
+const fakeJudge = {
+  judge: async (input) => ({ findings: judgeNext(input), model: 'claude-opus-5-5', inputTokens: 12_000, outputTokens: 900, cacheReadTokens: 0, cacheCreationTokens: 0 }),
+};
+/** The fake classifier calls a message a correction when it starts with "No". */
+const fakeClassifier = {
+  classify: async (input) => {
+    const isCorrection = /^no\b/i.test(input.daveText.trim());
+    return { isCorrection, reason: isCorrection ? 'Dave says no.' : 'A new request.', model: 'claude-haiku-4-5', inputTokens: 40, outputTokens: 8 };
+  },
+};
+
 const ctx = createContext(config, {
   log: () => {},
   claudeConfigDir: claudeDir,
@@ -238,6 +339,13 @@ const ctx = createContext(config, {
   asanaFetch,
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
+  hook: { configDir: volume, hostSettingsPath: path.join(hostClaude, 'settings.json') },
+  history: { storageFor: () => new RuntimeClaudeStorage(localShell(runtimeClaude)), claudeBinaryPath: '/tmp/acc/claude-e2e' },
+  review: {
+    classifier: fakeClassifier,
+    judge: fakeJudge,
+    globalFiles: { claudeMd: path.join(hostClaude, 'CLAUDE.md'), styleExamples: path.join(hostClaude, 'style-examples.md'), hostHome: 'C:\\Users\\example' },
+  },
   sessions: {
     runtime: new StaticRuntimeProvider((projectId) => ({
       container: `acc-e2e-${projectId}`,
@@ -356,6 +464,36 @@ app.post('/__e2e/conversation', async (req) => {
   await done;
   return { conversation: ctx.sessions.get(c.id) };
 });
+
+// ---- Test-only routes for milestone M15 ---------------------------------------------
+
+/**
+ * Sets the fake judge's next answer. Each finding may name `messageIndexes`
+ * into the judge's message list instead of message IDs.
+ */
+app.post('/__e2e/judge-next', async (req) => {
+  const list = req.body?.findings ?? [];
+  judgeNext = (input) =>
+    list.map((f) => ({
+      whatWentWrong: f.whatWentWrong,
+      messageIds: (f.messageIndexes ?? [0]).map((i) => input.messageIds[Math.min(i, input.messageIds.length - 1)]).filter(Boolean),
+      cause: f.cause ?? 'missing_instruction',
+      signKind: f.signKind ?? null,
+      flagIds: f.useFlags ? input.flags.map((x) => x.id) : [],
+      proposal: f.proposal ?? null,
+    }));
+  return { ok: true };
+});
+
+/** Writes a record into the fixture runtime, as VS Code would after a handoff. */
+app.post('/__e2e/runtime-record', async (req) => {
+  const { sessionId, cwd, turns } = req.body;
+  const file = writeRecordFile(path.join(runtimeClaude, 'projects'), encodeFolder(cwd), { sessionId, cwd, turns, entrypoint: 'claude-vscode', startedAt: new Date() }, new Date());
+  return { file };
+});
+
+/** The fixture folders, so a test can change a file and force a stale plan. */
+app.get('/__e2e/paths', async () => ({ root, volume, hostClaude, runtimeClaude, records }));
 
 // ---- Start --------------------------------------------------------------------
 await ctx.indexer.run('startup');

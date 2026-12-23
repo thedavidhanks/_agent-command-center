@@ -3,12 +3,19 @@
 // messages with origin "dave", and ACC's own notes with origin "acc".
 import type { ConversationMessage } from '../../shared/sessions.js';
 
+/**
+ * One chat entry. `messageId` is the stored message that the entry shows, so
+ * the Went wrong button and a Review link can name it (milestone M15). A tool
+ * entry also shows the message that holds its result.
+ */
 export type ChatEntry =
-  | { kind: 'dave'; key: string; text: string; at: string }
-  | { kind: 'text'; key: string; text: string; at: string; helper: boolean }
+  | { kind: 'dave'; key: string; messageId: number; text: string; at: string }
+  | { kind: 'text'; key: string; messageId: number; text: string; at: string; helper: boolean }
   | {
       kind: 'tool';
       key: string;
+      messageId: number;
+      resultMessageId: number | null;
       toolUseId: string;
       name: string;
       summary: string;
@@ -18,9 +25,9 @@ export type ChatEntry =
       helper: boolean;
       at: string;
     }
-  | { kind: 'result'; key: string; ok: boolean; text: string; at: string }
-  | { kind: 'system'; key: string; text: string; at: string }
-  | { kind: 'note'; key: string; text: string; tone: 'info' | 'warn'; at: string };
+  | { kind: 'result'; key: string; messageId: number; ok: boolean; text: string; at: string }
+  | { kind: 'system'; key: string; messageId: number; text: string; at: string }
+  | { kind: 'note'; key: string; messageId: number; text: string; tone: 'info' | 'warn'; at: string };
 
 interface ContentBlock {
   type?: string;
@@ -87,7 +94,7 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
         .filter((b) => b.type === 'text')
         .map((b) => b.text ?? '')
         .join('\n');
-      entries.push({ kind: 'dave', key: `m${m.id}`, text, at });
+      entries.push({ kind: 'dave', key: `m${m.id}`, messageId: m.id, text, at });
       continue;
     }
 
@@ -96,12 +103,13 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
         entries.push({
           kind: 'note',
           key: `m${m.id}`,
+          messageId: m.id,
           tone: 'warn',
           text: `ACC blocked a command: ${String(c.command ?? '')}. ${String(c.reason ?? '')}`.trim(),
           at,
         });
       } else {
-        entries.push({ kind: 'note', key: `m${m.id}`, tone: 'info', text: String(c.text ?? ''), at });
+        entries.push({ kind: 'note', key: `m${m.id}`, messageId: m.id, tone: 'info', text: String(c.text ?? ''), at });
       }
       continue;
     }
@@ -110,12 +118,14 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
       const msg = c.message as { content?: unknown } | undefined;
       blocksOf(msg?.content).forEach((b, i) => {
         if (b.type === 'text' && b.text?.trim()) {
-          entries.push({ kind: 'text', key: `m${m.id}-${i}`, text: b.text, at, helper });
+          entries.push({ kind: 'text', key: `m${m.id}-${i}`, messageId: m.id, text: b.text, at, helper });
         } else if (b.type === 'tool_use' && b.id) {
           const name = b.name ?? 'tool';
           const entry: Extract<ChatEntry, { kind: 'tool' }> = {
             kind: 'tool',
             key: `m${m.id}-${i}`,
+            messageId: m.id,
+            resultMessageId: null,
             toolUseId: b.id,
             name,
             summary: toolSummary(name, b.input),
@@ -139,6 +149,7 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
           const tool = tools.get(b.tool_use_id);
           if (tool) {
             tool.result = resultText(b.content);
+            tool.resultMessageId = m.id;
             tool.isError = b.is_error === true;
           }
         }
@@ -154,7 +165,7 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
       const cost = money(c.total_cost_usd);
       if (cost) parts.push(cost);
       const head = ok ? 'The reply finished' : `The reply ended with an error (${m.subtype ?? 'unknown'})`;
-      entries.push({ kind: 'result', key: `m${m.id}`, ok, text: parts.length ? `${head}: ${parts.join(', ')}.` : `${head}.`, at });
+      entries.push({ kind: 'result', key: `m${m.id}`, messageId: m.id, ok, text: parts.length ? `${head}: ${parts.join(', ')}.` : `${head}.`, at });
       continue;
     }
 
@@ -162,7 +173,7 @@ export function toEntries(messages: ConversationMessage[]): ChatEntry[] {
       const model = typeof c.model === 'string' ? c.model : null;
       const cwd = typeof c.cwd === 'string' ? c.cwd : null;
       const bits = [model && `model ${model}`, cwd && `in ${cwd}`].filter(Boolean).join(', ');
-      entries.push({ kind: 'system', key: `m${m.id}`, text: bits ? `The session started with ${bits}.` : 'The session started.', at });
+      entries.push({ kind: 'system', key: `m${m.id}`, messageId: m.id, text: bits ? `The session started with ${bits}.` : 'The session started.', at });
     }
   }
   return entries;
@@ -188,4 +199,23 @@ export function mergeMessages(list: ConversationMessage[], more: ConversationMes
   const byId = new Map(list.map((m) => [m.id, m]));
   for (const m of more) byId.set(m.id, m);
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The key of the entry that shows a message, for a Review link such as
+ * `?message=14` (spec section 6.19, item 22). A message that the chat does not
+ * show itself, such as a tool result, maps to the nearest earlier entry.
+ */
+export function entryKeyForMessage(messages: ConversationMessage[], entries: ChatEntry[], messageId: number): string | null {
+  const direct = entries.find((e) => e.messageId === messageId || (e.kind === 'tool' && e.resultMessageId === messageId));
+  if (direct) return direct.key;
+  const target = messages.find((m) => m.id === messageId);
+  if (!target) return null;
+  const seqOf = new Map(messages.map((m) => [m.id, m.seq]));
+  let best: ChatEntry | null = null;
+  for (const e of entries) {
+    const seq = seqOf.get(e.messageId);
+    if (seq !== undefined && seq <= target.seq) best = e;
+  }
+  return best?.key ?? null;
 }

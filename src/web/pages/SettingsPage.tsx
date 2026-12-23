@@ -1,10 +1,13 @@
 // The settings page (spec section 6.16, item 7): the sign-in status and
 // reminder hours (section 6.8), the login checks of each running runtime, the
 // GitHub login checks, the NAS details and key (section 6.11, item 5), the
-// Asana tokens (section 6.10, items 8 to 10), and a place for the judge limit.
+// Asana tokens (section 6.10, items 8 to 10), the outside-session hook
+// installs (section 6.7, items 6 to 15), and the judge's daily limit (section
+// 6.19, item 12).
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
+import { HookSection, JudgeLimitSection } from './HookSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
@@ -188,18 +191,6 @@ function SigninSection() {
   );
 }
 
-function Placeholder({ title, children }: { title: string; children: string }) {
-  return (
-    <section className="panel panel--placeholder" aria-label={title}>
-      <div className="panel-head">
-        <h2>{title}</h2>
-        <span className="tag">later milestone</span>
-      </div>
-      <p className="hint">{children}</p>
-    </section>
-  );
-}
-
 export function SettingsPage() {
   return (
     <div className="page page-settings">
@@ -211,14 +202,13 @@ export function SettingsPage() {
       <div className="settings-grid">
         <div className="settings-main">
           <SigninSection />
+          <HookSection />
           <GitHubSection />
         </div>
         <div className="settings-side">
           <NasSection />
           <AsanaSection />
-          <Placeholder title="Judge runs per day">
-            This section will hold the daily limit on judge runs for flagged conversations (spec section 6.19).
-          </Placeholder>
+          <JudgeLimitSection />
         </div>
       </div>
     </div>
