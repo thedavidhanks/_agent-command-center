@@ -5,25 +5,87 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project status
 
 Agent Command Center (ACC) is a local web app for operating Claude Code agents
-across every project in `~/workspace`. Dave is its only user.
+across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
+ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
+by pointing ACC at its folder or its git origin.
 
-The repo contains no code yet. Its only content is the design spec in
-[docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md).
-The spec is the source of truth. Read the relevant section before building
-anything, and cite its section numbers in plans and commits.
+The app is built through Phase 6. The server lives in `src/server/`. The
+front end lives in `src/web/`. The tests live in `test/`. The design spec
+in
+[docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
+is the source of truth. Read the relevant section before building anything,
+and cite its section numbers in plans and commits.
 
 Work proceeds in phases (spec section 8):
 
 1. Phase 0 is approval of the design.
 2. Phase 1 builds this app's dev container. Section 7 lists its files, mounts,
-   environment, and "done when" checks.
-3. Phase 2 builds the core app. It must start with the path translation spike
-   in section 6.5.
-4. Phases 3 to 7 cover creation and catalog, files and branches, catching and
-   improving agents, agent trials, and phone alerts.
+   environment, and "done when" checks. The dev container predates the app
+   build.
+3. Phase 2 builds the core app. It started with the path translation spike
+   in section 6.5. Phase 2 is built.
+4. Phases 3 to 6 cover creation and catalog, files and branches, catching and
+   improving agents, and agent trials. Phases 3 to 6 are built.
+5. Phase 7 covers phone alerts. It starts as a GitHub issue, and nobody has
+   filed that issue yet.
 
-Update this file with real build, lint, and test commands once a
-`package.json` exists. Do not guess at commands before then.
+## Commands
+
+Run every command from the repo root.
+[docs/build/DEVELOPING.md](docs/build/DEVELOPING.md) explains each command,
+the environment variables, and the code layout.
+[docs/build/DAILY.md](docs/build/DAILY.md) explains how to run the daily
+instance.
+
+The build needs Node 22. The dev container's default `node` is v26. Run this
+line in every shell before `node` or `npm`:
+
+```sh
+export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
+```
+
+1. `npm ci` installs the pinned dependencies from `package-lock.json`.
+2. `npm run dev` starts the server with `tsx watch` and starts Vite on port
+   5173.
+3. `npm run build` builds the front end into `dist/web` and the server into
+   `dist/node`.
+4. `npm start` runs the built server.
+5. `npm test` runs the Vitest suite once.
+6. `npm run typecheck` checks the server, the tests, and the front end with
+   `tsc`. The repo has no lint script.
+7. `npm run test:e2e` builds the app and runs the Playwright browser tests.
+   Install Chromium once per container with
+   `npx playwright install --with-deps chromium`.
+
+The project's `.npmrc` sets `ignore-scripts=true`. Without it, `npm ci` runs
+`node-gyp rebuild` for `better-sqlite3`. That rebuild needs a full Python. The
+dev container's Python lacks the `shlex` module, so the rebuild and `npm ci`
+would fail. `better-sqlite3` does not need the rebuild, because it ships
+prebuilt binaries for x64 and arm64.
+
+The browser tests always use ports 4398 and 4399. Two e2e runs from different
+worktrees therefore collide. Run them one at a time, and pass
+`--output=<folder>` to `playwright test` to keep each run's results apart.
+
+Some tests reach real services, so they run only when a variable is set.
+
+1. `ACC_LIVE=1` turns on the tests that call Claude on Vertex. Examples are
+   `test/live-index.test.ts` and `test/live-review.test.ts`.
+2. `ACC_DOCKER_TESTS=1` turns on the tests that use the real Docker daemon.
+   Examples are `test/runtime-docker.test.ts` and
+   `test/gh-volume-docker.test.ts`.
+3. The live history, session, and trial tests need both `ACC_DOCKER_TESTS=1`
+   and `ACC_LIVE=1`.
+4. `ACC_HOOK_E2E=1` turns on `test/hook-e2e.test.ts`, which runs a real Claude
+   Code CLI against the outside-session hook.
+5. `ACC_DOCKER_PLAYWRIGHT=1` adds the Playwright add-on build to the Docker
+   runtime tests.
+6. `ACC_LIVE_MODEL` picks another model for the live tests.
+   `ACC_M18_IMAGE` picks another image for the GitHub volume test.
+   `ACC_SCREENS_DIR` picks the screenshot folder for the browser tests.
+
+`node deploy/smoke-test.mjs` tests the daily instance's image and compose
+file without touching the real daily instance.
 
 ## Planned stack (spec section 9)
 
