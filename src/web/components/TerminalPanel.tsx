@@ -144,7 +144,7 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
 
   // Once the command ends, the terminal stops taking input (see the message
   // handler below), so focus left inside it would otherwise go stale for the
-  // 5 seconds before the panel vanishes. Moving focus to "Keep it open" puts a
+  // AUTOCLOSE_SECONDS before the panel vanishes. Moving focus to "Keep it open" puts a
   // keyboard or screen reader user straight onto the one control that matters
   // right now, without making them hunt for it under a short clock. This runs
   // once the button has actually mounted, on the render that follows the one above.
