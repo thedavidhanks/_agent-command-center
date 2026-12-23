@@ -1,0 +1,23 @@
+name: Notify on main update
+on:
+  push:
+    branches: [main]
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOPIC: ${{ secrets.NTFY_TOPIC }}
+          ACTOR: ${{ github.actor }}
+          COMPARE: ${{ github.event.compare }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [ -z "$TOPIC" ]; then
+            echo "NTFY_TOPIC secret is not set; skipping notification."
+            exit 0
+          fi
+          curl -s \
+            -H "Title: main updated by $ACTOR" \
+            -H "Click: $COMPARE" \
+            -d "$MESSAGE" \
+            "https://ntfy.sh/$TOPIC"
