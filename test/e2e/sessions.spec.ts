@@ -1,5 +1,6 @@
-// Browser tests for the prompt, chat, and usage panels against the launcher's
-// in-memory fake of the session manager's API (spec sections 6.6 and 6.7).
+// Browser tests for the prompt, chat, and usage panels (spec sections 6.6 and
+// 6.7). They run against the real session manager and prompt broker. The
+// launcher's scripted fake agent stands in for Claude (see fake-sdk.mjs).
 import { expect, test } from '@playwright/test';
 import { clearAlerts, expectAccessible, projectId, seedPrompt, startTask } from './helpers.js';
 
@@ -134,12 +135,14 @@ test('The task page shows the chat, the pending prompts, and the usage', async (
   const prompts = page.getByTestId('prompts-panel');
   await expect(prompts.locator('pre.code-block')).toHaveText('npm run lint');
 
+  // The answer reaches the waiting agent through the broker, and the agent carries on.
+  await prompts.getByRole('button', { name: /Allow once/ }).click();
+  await expect(prompts).toContainText('No agent in this task waits on you.');
+  await expect(chat).toContainText('Thanks. I will go ahead.');
+
   await chat.getByLabel('Message to the lead agent').fill('Also add a reset button.');
   await chat.getByLabel('Message to the lead agent').press('Enter');
   await expect(chat).toContainText('Fake agent received: Also add a reset button.');
-
-  await prompts.getByRole('button', { name: /Allow once/ }).click();
-  await expect(prompts).toContainText('No agent in this task waits on you.');
   await expectAccessible(page, 'Task page with sessions');
 });
 

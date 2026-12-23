@@ -9,6 +9,7 @@ import { api, subscribeEvents } from '../api';
 import { RefreshIcon } from '../components/icons';
 import { localTime, plural } from '../lib/format';
 import { Link, navigate } from '../router';
+import { saveFirstMessage } from '../sessions/first-message';
 import { ApiError, tasksApi, type StartForm } from '../tasks-api';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'Active', waiting: 'Waiting on Dave', done: 'Done' };
@@ -98,7 +99,9 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
     setBusy(true);
     setError(null);
     try {
-      onStarted(await tasksApi.create(project.id, form, preview.planKey));
+      const task = await tasksApi.create(project.id, form, preview.planKey);
+      saveFirstMessage(task.id, preview.firstMessageSeed);
+      onStarted(task);
     } catch (err) {
       if (err instanceof ApiError && err.body?.details?.preview) setPreview(err.body.details.preview);
       setError((err as Error).message);
@@ -257,6 +260,13 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
                 <li key={a}>{a}</li>
               ))}
             </ol>
+            {preview.firstMessageSeed && (
+              <details className="preview-seed" data-testid="first-message-seed">
+                <summary>The first message to the agent</summary>
+                <p className="hint">The chat on the task page starts with this text. You can edit it before you send it.</p>
+                <pre className="code-block">{preview.firstMessageSeed}</pre>
+              </details>
+            )}
             {preview.changesGitConfig && (
               <p className="notice">The repo's git config will change, because the worktree uses relative paths.</p>
             )}

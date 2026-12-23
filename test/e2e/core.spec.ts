@@ -127,6 +127,22 @@ test('The project page renders the task preview that the start button names', as
   await expectAccessible(page, 'Project page');
 });
 
+test('The start button carries the first message from the preview into the chat', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await page.goto(`/projects/${pid}`);
+  await page.getByLabel('Name').fill('Show weekly sessions');
+  await page.getByLabel('What does done look like?').fill('A bar chart shows the last 12 weeks.');
+  const seed = page.getByTestId('first-message-seed');
+  await expect(seed).toBeVisible();
+  await seed.getByText('The first message to the agent').click();
+  await expect(seed.locator('pre')).toHaveText('Show weekly sessions\n\nWhat done looks like:\nA bar chart shows the last 12 weeks.');
+  const start = page.getByTestId('start-task');
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  await expect(page.getByLabel('Message to the lead agent')).toHaveValue('Show weekly sessions\n\nWhat done looks like:\nA bar chart shows the last 12 weeks.');
+});
+
 test("The task page renders the branch's changed files", async ({ page, request, baseURL }) => {
   const pid = await projectId(request, 'climbing-log');
   const task = await startTask(request, pid, 'Change routes');
@@ -140,8 +156,9 @@ test("The task page renders the branch's changed files", async ({ page, request,
   await expect(files).toContainText('src/routes.ts');
   await expect(files).toContainText('src/grades.ts');
   await expect(page.locator('pre.diff')).toContainText("'Slab'");
-  // Without the session manager, the session panels say so honestly.
-  await expect(page.getByTestId('sessions-unavailable').first()).toContainText('Sessions are not available yet.');
+  // The task has no conversation yet, so the chat offers to start one.
+  await expect(page.getByTestId('chat-panel')).toContainText('Send the first message to start the lead agent');
+  await expect(page.getByTestId('usage-panel')).toContainText('Usage appears once a conversation starts.');
   await page.getByRole('tab', { name: 'File tree' }).click();
   await expect(page.getByTestId('file-tree')).toContainText('src/');
   await expectAccessible(page, 'Task page');

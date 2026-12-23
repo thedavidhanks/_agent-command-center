@@ -1,6 +1,6 @@
 // Captures every page in light and dark mode into /tmp/acc-screens for design
-// review (milestone M7). It runs against the server with the fake session
-// manager, so the prompt and chat panels show real content.
+// review (milestone M7). The fake agent fills the prompt and chat panels with
+// real content through the session manager.
 import { test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { clearAlerts, portOf, projectId, seedAlert, seedPrompt, startTask, writeFixture } from './helpers.js';
@@ -61,9 +61,10 @@ test('capture every page', async ({ page, request, baseURL }) => {
       ],
     },
   });
+  // A second conversation in the task asks this one, because one agent asks one thing at a time.
   await seedPrompt(request, {
     projectId: climbing,
-    conversationId: conversation.id,
+    taskId: task.id,
     kind: 'permission',
     toolName: 'Bash',
     input: { command: 'npm run lint -- --fix', description: 'Fix lint errors' },

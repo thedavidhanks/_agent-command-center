@@ -5,10 +5,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerEvent } from '../../shared/events';
 import { subscribeEvents } from '../api';
 import { mergeMessages } from '../lib/chat-logic';
-import { asSessionEvent, sessionsApi, SessionsUnavailableError } from './api';
-import type { Conversation, ConversationMessage, HelperUsage, Prompt } from './types';
+import type { Conversation, ConversationMessage, HelperUsage, Prompt } from '../../shared/sessions';
+import { sessionsApi } from './api';
 
-export type SessionsState = 'loading' | 'ready' | 'unavailable' | 'error';
+export type SessionsState = 'loading' | 'ready' | 'error';
 
 export interface TaskSessions {
   state: SessionsState;
@@ -42,11 +42,8 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
   const convIds = useRef<Set<number>>(new Set());
 
   const fail = useCallback((e: unknown) => {
-    if (e instanceof SessionsUnavailableError) setState('unavailable');
-    else {
-      setError((e as Error).message);
-      setState('error');
-    }
+    setError(`ACC could not load the conversations: ${(e as Error).message}`);
+    setState('error');
   }, []);
 
   const loadConversations = useCallback(
@@ -70,18 +67,16 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
 
   useEffect(() => {
     let live = true;
-    sessionsApi.available().then((ok) => {
-      if (!live) return;
-      if (!ok) {
-        setState('unavailable');
-        return;
-      }
-      loadConversations().then(() => {
+    loadConversations().then(
+      () => {
         if (!live) return;
         setState('ready');
         reloadPrompts();
-      }, fail);
-    });
+      },
+      (e: unknown) => {
+        if (live) fail(e);
+      },
+    );
     return () => {
       live = false;
     };
@@ -114,8 +109,7 @@ export function useTaskSessions(projectId: number, taskId: number): TaskSessions
   selectedRef.current = selectedId;
   useEffect(() => {
     if (state !== 'ready') return;
-    return subscribeEvents((raw: ServerEvent) => {
-      const e = asSessionEvent(raw);
+    return subscribeEvents((e: ServerEvent) => {
       switch (e.type) {
         case 'hello':
           void loadConversations().then(reloadPrompts, () => {});

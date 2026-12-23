@@ -14,7 +14,7 @@ import {
   suggestedRule,
   toggleOption,
 } from '../src/web/lib/prompt-logic.js';
-import type { ConversationMessage } from '../src/web/sessions/types.js';
+import type { ConversationMessage } from '../src/shared/sessions.js';
 
 const INPUT = {
   questions: [

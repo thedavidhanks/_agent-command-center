@@ -1,9 +1,12 @@
 // Playwright runs the browser tests against the built server (milestone M7).
 // `npm run test:e2e` builds first. Each project starts its own server on its
 // own port and fixture folder under the system temp folder.
-//   1. "core" runs the server as main ships it, without the session manager.
-//   2. "sessions" adds the in-memory fake of the session manager's API, so the
-//      prompt, chat, and usage panels can be tested before M3 merges.
+//   1. "core" covers Home, the queue, the project page, the task page, and
+//      Settings.
+//   2. "sessions" covers the prompt, chat, and usage panels and takes the
+//      screenshots. Its server state stays apart from the core tests.
+// Both servers run the real session manager with the scripted fake agent in
+// test/e2e/fake-sdk.mjs (see server.mjs).
 import { defineConfig, devices } from '@playwright/test';
 
 const CORE = 4398;
@@ -47,7 +50,7 @@ export default defineConfig({
     {
       command: 'node test/e2e/server.mjs',
       url: `http://127.0.0.1:${SESSIONS}/api/health`,
-      env: { ACC_E2E_PORT: String(SESSIONS), ACC_E2E_FAKE_SESSIONS: '1' },
+      env: { ACC_E2E_PORT: String(SESSIONS) },
       reuseExistingServer: false,
       timeout: 60_000,
     },

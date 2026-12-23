@@ -10,7 +10,7 @@ import { useAlerts } from '../alerts-store';
 import { waited } from '../lib/format';
 import { SHORTCUTS, isTextEntry, optionKey, queueKey, step } from '../lib/keyboard';
 import { Link } from '../router';
-import type { Prompt } from '../sessions/types';
+import type { Prompt } from '../../shared/sessions';
 import { CopyIcon, KeyboardIcon } from './icons';
 import { PromptById, type PromptHandle } from './PromptAnswer';
 

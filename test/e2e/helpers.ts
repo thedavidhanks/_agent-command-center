@@ -45,7 +45,21 @@ export async function seedAlert(
 
 export async function seedPrompt(
   request: APIRequestContext,
-  body: { projectId: number; kind: 'permission' | 'question'; toolName?: string; input: unknown; suggestions?: unknown[]; summary?: string; taskId?: number; conversationId?: number; helpersActive?: boolean; source?: 'acc' | 'outside' },
+  body: {
+    projectId: number;
+    kind: 'permission' | 'question';
+    toolName?: string;
+    input: unknown;
+    suggestions?: unknown[];
+    /** Ignored. The broker writes the alert's summary itself. Kept so the seeds read clearly. */
+    summary?: string;
+    taskId?: number;
+    conversationId?: number;
+    /** The fake agent starts a helper before it asks. */
+    helpersActive?: boolean;
+    /** The message that Dave appears to send. It triggers the fake agent's question. */
+    message?: string;
+  },
 ): Promise<{ promptId: number; conversationId: number }> {
   const r = await request.post('/__e2e/prompt', { data: body });
   expect(r.ok()).toBeTruthy();

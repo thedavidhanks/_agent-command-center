@@ -810,16 +810,3 @@ pre.code-inline {
   background: var(--accent-soft);
   color: var(--accent);
 }
-
-/* ---- Unavailable state ------------------------------------------------- */
-.unavailable {
-  display: grid;
-  gap: var(--s-1);
-  padding: var(--s-3);
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-}
-.unavailable-title {
-  font-weight: 600;
-}

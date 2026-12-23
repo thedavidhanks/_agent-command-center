@@ -1,6 +1,6 @@
 // Pure helpers for the prompt answering UI (spec section 6.7, items 3 and 4).
 // The task page and the "needs you" list share them.
-import type { Prompt, PromptAnswer } from '../sessions/types.js';
+import type { Prompt, PromptAnswer } from '../../shared/sessions.js';
 
 export interface QuestionOption {
   /** The exact label. The answer must send this text. */

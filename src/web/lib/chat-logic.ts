@@ -1,7 +1,7 @@
 // Turns stored conversation messages into chat entries (spec section 6.6,
 // items 7 and 8). M3 stores each SDK message as Claude Code sent it, Dave's
 // messages with origin "dave", and ACC's own notes with origin "acc".
-import type { ConversationMessage } from '../sessions/types.js';
+import type { ConversationMessage } from '../../shared/sessions.js';
 
 export type ChatEntry =
   | { kind: 'dave'; key: string; text: string; at: string }

@@ -325,17 +325,20 @@ They were designed with the impeccable skill.
 
 ### The session manager's API
 
-The chat, prompt, and usage panels need milestone M3, which is not on main yet.
+The chat, prompt, and usage panels use the routes in the section "Conversation and prompt API" above.
 
-1. `sessions/api.ts` is the only module that calls M3's routes.
-   It follows the API in M3's `DEVELOPING.md`, section "Conversation and prompt API".
-2. `sessions/types.ts` copies M3's `src/shared/sessions.ts`.
-   When M3 merges, replace that file's body with `export * from '../../shared/sessions';`.
-3. A 404 from a route that does not exist raises `SessionsUnavailableError`.
-   The panels then say "Sessions are not available yet" instead of failing.
-   A 404 that names a missing conversation or prompt stays an ordinary error.
-4. `sessions/useTaskSessions.ts` loads a task's conversations, messages, helpers, and prompts.
+1. `sessions/api.ts` is the only module that calls those routes.
+   A failed call raises `SessionsApiError`, which carries the HTTP status and the server's error text.
+2. The browser imports its types from `src/shared/sessions.ts`.
+   That file also adds the session events to `ServerEventMap`, so `/ws` events are typed without casts.
+3. A failed load shows the server's error in the panel. The other panels keep working.
+4. An answer that gets HTTP 409 means the prompt closed meanwhile, for example because its session ended.
+   The prompt then reloads and shows its closed status, and its alert offers Done.
+5. `sessions/useTaskSessions.ts` loads a task's conversations, messages, helpers, and prompts.
    It listens for `conversation.created`, `conversation.message`, `conversation.state`, `conversation.helpers`, `conversation.usage`, `usage.helper`, and the three prompt events.
+6. `sessions/first-message.ts` carries the preview's `firstMessageSeed` from the start form to the task page (spec section 6.13, item 1.2).
+   The project page stores it in `sessionStorage` when the task starts.
+   The chat composer starts with that text until the task's first conversation starts.
 
 ### Keyboard
 
@@ -359,16 +362,23 @@ Radio buttons and checkboxes do not count as text fields, so the keys keep worki
 1. Install Chromium once per container with `npx playwright install --with-deps chromium`.
 2. `npm run test:e2e` builds the app and runs `playwright test`.
 3. `playwright.config.ts` starts two servers with `test/e2e/server.mjs`.
-   1. The "core" project uses port 4398 and the server as main ships it.
-   2. The "sessions" project uses port 4399 and adds an in-memory fake of M3's API.
+   1. The "core" project uses port 4398.
+   2. The "sessions" project uses port 4399. It covers the prompt, chat, and usage panels and takes the screenshots.
+   3. Both servers run the real session manager and prompt broker.
+      A scripted fake of the SDK's `query()` in `test/e2e/fake-sdk.mjs` stands in for Claude.
 4. `test/e2e/server.mjs` follows these safety rules.
    1. It builds a fixture workspace in `/tmp/acc-e2e-<port>` and deletes it first at every start.
    2. It sets a private git config and `HOME` inside that folder.
    3. It sets `VITEST=1`, so `createContext` refuses every Docker command and starts no container.
    4. It removes `ANTHROPIC_VERTEX_PROJECT_ID`, so indexing never calls Claude.
    5. It reports a fixed runtime git version, so a task preview never tries to start a container.
+   6. The session manager gets a fixed runtime handle, a Docker client that refuses every command, and no GitHub token.
+   7. `VITEST=1` also makes the Asana, SSH, GitHub, and push clients refuse every call.
 5. The launcher adds test-only routes under `/__e2e/` to seed alerts, prompts, and a demo conversation.
-   These routes exist only in the launcher. The real server has none of them.
+   1. `/__e2e/prompt` sends a message that makes the fake agent call `canUseTool`. The broker then opens a real prompt and raises its alert.
+   2. `/__e2e/conversation` makes the fake agent run a demo exchange with a helper call and usage.
+   3. A message without a script gets the reply "Fake agent received: <text>".
+   4. These routes exist only in the launcher. The real server has none of them.
 6. Every page runs an axe check for WCAG 2.2 AA in light and dark mode. A serious or critical finding fails the test.
 7. `test/e2e/screenshots.spec.ts` saves every page in light and dark mode to `/tmp/acc-screens`.
    Set `ACC_SCREENS_DIR` to change the folder. The test skips itself when `CI` is set.

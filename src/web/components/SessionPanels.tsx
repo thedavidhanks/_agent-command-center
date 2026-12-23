@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { formatCost, formatDuration, formatTokens, localTime } from '../lib/format';
 import { splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
 import type { TaskSessions } from '../sessions/useTaskSessions';
-import type { Conversation } from '../sessions/types';
+import type { Conversation } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
 import { PromptAnswer } from './PromptAnswer';
 
@@ -18,17 +18,6 @@ const STATE_LABEL: Record<Conversation['state'], string> = {
   interrupted: 'Interrupted',
   in_vscode: 'In VS Code',
 };
-
-function Unavailable({ what }: { what: string }) {
-  return (
-    <div className="unavailable" data-testid="sessions-unavailable">
-      <p className="unavailable-title">Sessions are not available yet.</p>
-      <p className="hint">
-        This ACC build has no session manager, so {what} stays empty. It connects once milestone M3 is part of the app.
-      </p>
-    </div>
-  );
-}
 
 function Prose({ text }: { text: string }) {
   return (
@@ -109,8 +98,18 @@ function Entry({ entry }: { entry: ChatEntry }) {
   }
 }
 
-export function ChatPanel({ s }: { s: TaskSessions }) {
+export function ChatPanel({
+  s,
+  firstMessage = null,
+  onFirstSent,
+}: {
+  s: TaskSessions;
+  /** Pre-fills the composer while the task has no conversation yet (spec section 6.13, item 1.2). */
+  firstMessage?: string | null;
+  onFirstSent?: () => void;
+}) {
   const [text, setText] = useState('');
+  const seeded = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const log = useRef<HTMLOListElement>(null);
@@ -132,8 +131,23 @@ export function ChatPanel({ s }: { s: TaskSessions }) {
   };
 
   const c = s.selected;
+  const empty = s.state === 'ready' && s.conversations.length === 0;
+  // The seed fills the composer once, and only before the first conversation.
+  useEffect(() => {
+    if (seeded.current || !empty || !firstMessage) return;
+    seeded.current = true;
+    setText((cur) => cur || firstMessage);
+  }, [empty, firstMessage]);
+
   const send = () => {
-    if (text.trim()) run(s.send(text.trim()), true);
+    if (!text.trim()) return;
+    const first = !c;
+    run(
+      s.send(text.trim()).then(() => {
+        if (first) onFirstSent?.();
+      }),
+      true,
+    );
   };
 
   return (
@@ -166,7 +180,6 @@ export function ChatPanel({ s }: { s: TaskSessions }) {
       </div>
 
       {s.state === 'loading' && <p className="muted">Loading conversations…</p>}
-      {s.state === 'unavailable' && <Unavailable what="the chat" />}
       {s.state === 'error' && <p className="error">{s.error}</p>}
       {s.state === 'ready' && (
         <>
@@ -249,7 +262,7 @@ export function PromptsPanel({ s }: { s: TaskSessions }) {
         <h2 id="prompts-title">Pending prompts</h2>
         {s.state === 'ready' && <span className="panel-sub">{s.prompts.length}</span>}
       </div>
-      {s.state === 'unavailable' && <Unavailable what="this list" />}
+      {s.state === 'error' && <p className="error">{s.error}</p>}
       {s.state === 'loading' && <p className="muted">Loading prompts…</p>}
       {s.state === 'ready' &&
         (s.prompts.length === 0 ? (
@@ -268,7 +281,7 @@ export function PromptsPanel({ s }: { s: TaskSessions }) {
                 </div>
                 <span className="strip-time">{localTime(p.createdAt)}</span>
                 <div className="strip-body">
-                  <PromptAnswer prompt={p} onAnswered={s.reloadPrompts} />
+                  <PromptAnswer prompt={p} onAnswered={s.reloadPrompts} onStale={s.reloadPrompts} />
                 </div>
               </li>
             ))}
@@ -286,7 +299,7 @@ export function UsagePanel({ s }: { s: TaskSessions }) {
       <div className="panel-head">
         <h2 id="usage-title">Helpers and usage</h2>
       </div>
-      {s.state === 'unavailable' && <Unavailable what="this panel" />}
+      {s.state === 'error' && <p className="error">{s.error}</p>}
       {s.state === 'ready' && !c && <p className="hint">Usage appears once a conversation starts.</p>}
       {s.state === 'ready' && c && t && (
         <>

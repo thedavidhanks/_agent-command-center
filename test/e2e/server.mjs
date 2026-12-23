@@ -6,14 +6,18 @@
 //      ACC_E2E_ROOT in the system temp folder. The launcher deletes and
 //      rebuilds that folder at every start.
 //   2. VITEST=1 makes createContext use a Docker runner that refuses every
-//      command, so no container ever starts.
+//      command, so no container ever starts. The session manager gets a fixed
+//      runtime handle and a Docker client that refuses every command.
 //   3. ANTHROPIC_VERTEX_PROJECT_ID is removed, so indexing never calls Claude.
-//   4. auth.start(), runtime.start(), and indexer.start() are never called.
+//   4. The session manager runs the scripted fake query in fake-sdk.mjs, so no
+//      Claude process starts and no model is called.
+//   5. VITEST=1 also makes Asana, SSH, GitHub, and push calls refuse.
+//   6. auth.start(), runtime.start(), and indexer.start() are never called.
 //
-// The launcher adds test-only routes under /__e2e/ to seed alerts, prompts,
-// and conversations. With ACC_E2E_FAKE_SESSIONS=1 it also serves a small
-// in-memory copy of the session manager's API (milestone M3), so the prompt
-// and chat panels can be tested before M3 merges.
+// Conversations, messages, prompts, and answers go through the real session
+// manager and prompt broker (milestone M3). The launcher adds test-only routes
+// under /__e2e/ that seed alerts, prompts, and conversations by sending
+// scripted messages to the fake agent.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -23,7 +27,6 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const port = Number(process.env.ACC_E2E_PORT ?? 4398);
 const root = process.env.ACC_E2E_ROOT ?? path.join(os.tmpdir(), `acc-e2e-${port}`);
-const fakeSessions = process.env.ACC_E2E_FAKE_SESSIONS === '1';
 
 if (!root.startsWith(os.tmpdir())) throw new Error(`ACC_E2E_ROOT must sit in ${os.tmpdir()}`);
 rmSync(root, { recursive: true, force: true });
@@ -83,6 +86,8 @@ const DESCRIPTIONS = {
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
 const { buildApp } = await import(path.join(repo, 'dist/node/server/app.js'));
+const { StaticRuntimeProvider } = await import(path.join(repo, 'dist/node/server/sessions/runtime-port.js'));
+const { createFakeSdk } = await import('./fake-sdk.mjs');
 
 const config = loadConfig({
   ...process.env,
@@ -96,255 +101,125 @@ const config = loadConfig({
   ACC_WEB_DIST_DIR: path.join(repo, 'dist/web'),
   HOST_WORKSPACE_DIR: '/home/dave/workspace',
 });
+
+const sdk = createFakeSdk();
+const refuse = async () => {
+  throw new Error('Docker is off in the browser tests');
+};
 const ctx = createContext(config, {
   log: () => {},
   // A fixed runtime git version, so a task preview never tries to start a container.
   runtimeGit: { gitVersion: async () => 'git version 2.56.1' },
+  sessions: {
+    runtime: new StaticRuntimeProvider((projectId) => ({
+      container: `acc-e2e-${projectId}`,
+      remoteUser: 'vscode',
+      workdir: `/workspaces/project-${projectId}`,
+      arch: 'x64',
+      libc: 'glibc',
+    })),
+    query: sdk.queryFn,
+    docker: { exec: refuse, cp: refuse },
+    binaries: { ensure: async () => '/tmp/acc-e2e-claude' },
+    repoState: async () => ({ currentBranch: 'main', upstream: null, defaultBranch: 'main', salesforceDefaultTarget: null }),
+    ghToken: async () => ({ token: null, problem: 'GitHub is off in the browser tests' }),
+    worktreeRepair: async () => {},
+    beforeConversation: async () => {},
+  },
 });
 const app = await buildApp({ ...ctx, logger: false });
 
 // ---- Test-only seeding routes ---------------------------------------------------
-const now = () => new Date().toISOString();
-const prompts = new Map();
-const conversations = new Map();
-const messages = new Map();
-const helpers = new Map();
-let messageSeq = 0;
-
-function insertConversation(projectId, taskId) {
-  const t = now();
-  const info = ctx.db
-    .prepare('INSERT INTO conversations (project_id, task_id, created_at, updated_at) VALUES (?, ?, ?, ?)')
-    .run(projectId, taskId ?? null, t, t);
-  return Number(info.lastInsertRowid);
+/** Waits for the first bus event that matches, or fails after `ms`. */
+function nextEvent(match, ms = 5000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stop();
+      reject(new Error('The expected event did not arrive'));
+    }, ms);
+    const stop = ctx.bus.subscribe((e) => {
+      if (!match(e)) return;
+      clearTimeout(timer);
+      stop();
+      resolve(e);
+    });
+  });
 }
 
-function addConversation(projectId, taskId, title, state = 'idle') {
-  const id = insertConversation(projectId, taskId);
-  const c = {
-    id,
-    projectId,
-    taskId: taskId ?? null,
-    origin: 'acc',
-    sdkSessionId: `fake-${id}`,
-    runtimeContainer: 'acc-dev-fixture',
-    cwd: '/workspaces/fixture',
-    state,
-    model: 'claude-opus-5-5',
-    title,
-    firstPrompt: null,
-    totals: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, numTurns: 0, durationMs: 0 },
-    modelUsage: {},
-    activeHelpers: 0,
-    lastError: null,
-    live: false,
-    canResume: true,
-    createdAt: now(),
-    updatedAt: now(),
-    lastActivityAt: now(),
-  };
-  conversations.set(id, c);
-  messages.set(id, []);
-  helpers.set(id, []);
-  return c;
-}
-
-function addMessage(conversationId, origin, type, content, extra = {}) {
-  const list = messages.get(conversationId);
-  const m = {
-    id: ++messageSeq,
-    conversationId,
-    seq: list.length + 1,
-    origin,
-    type,
-    subtype: extra.subtype ?? null,
-    parentToolUseId: extra.parentToolUseId ?? null,
-    content,
-    createdAt: now(),
-  };
-  list.push(m);
-  ctx.bus.publish('conversation.message', { conversationId, message: m });
-  return m;
-}
+const resultFor = (id) => (e) => e.type === 'conversation.message' && e.data.conversationId === id && e.data.message.type === 'result';
 
 app.post('/__e2e/alerts', async (req) => ({ alert: ctx.alerts.raise(req.body) }));
 
+let promptSeq = 0;
+
+/**
+ * Makes the fake agent ask a prompt through the real broker. Without a
+ * conversationId the route starts a new conversation, in the task when the
+ * body names one. It answers once the prompt is open.
+ */
 app.post('/__e2e/prompt', async (req) => {
   const b = req.body;
-  const conversationId = b.conversationId ?? insertConversation(b.projectId, b.taskId ?? null);
-  const info = ctx.db
-    .prepare(`INSERT INTO prompts (source, kind, project_id, conversation_id, created_at) VALUES (?, ?, ?, ?, ?)`)
-    .run(b.source ?? 'acc', b.kind, b.projectId, conversationId, now());
-  const promptId = Number(info.lastInsertRowid);
-  prompts.set(promptId, {
-    id: promptId,
-    source: b.source ?? 'acc',
-    kind: b.kind,
-    projectId: b.projectId,
-    conversationId,
-    toolName: b.toolName ?? (b.kind === 'question' ? 'AskUserQuestion' : 'Bash'),
-    toolUseId: `toolu_${promptId}`,
-    agentId: null,
-    input: b.input ?? {},
-    suggestions: b.suggestions ?? [],
-    decisionReason: null,
-    helpersActive: b.helpersActive ?? false,
-    status: 'open',
-    answer: null,
-    createdAt: now(),
-    answeredAt: null,
+  const id = b.conversationId ?? ctx.sessions.create({ projectId: b.projectId, taskId: b.taskId ?? null }).id;
+  const toolName = b.toolName ?? (b.kind === 'question' ? 'AskUserQuestion' : 'Bash');
+  const n = ++promptSeq;
+  const text = b.message ?? `Check with me before you use ${toolName}. (${n})`;
+  sdk.script(text, async (c) => {
+    if (b.helpersActive) {
+      c.assistant([{ type: 'tool_use', id: `toolu_helper_${n}`, name: 'Task', input: { description: 'Read the lint config', subagent_type: 'Explore' } }]);
+    }
+    c.say(toolName === 'AskUserQuestion' ? 'I have a question first.' : `I need your go-ahead to use ${toolName}.`);
+    const r = await c.ask(toolName, b.input ?? {}, b.suggestions ?? []);
+    c.say(r.behavior === 'allow' ? 'Thanks. I will go ahead.' : `Understood. I will not do that: ${r.message}`);
+    c.result();
   });
-  ctx.bus.publish('prompt.created', {
-    promptId,
-    conversationId,
-    projectId: b.projectId,
-    kind: b.kind,
-    helpersActive: b.helpersActive ?? false,
-    source: b.source ?? 'acc',
-    summary: b.summary,
-    toolName: b.toolName,
-  });
-  return { promptId, conversationId };
+  const opened = nextEvent((e) => e.type === 'prompt.created' && e.data.conversationId === id);
+  ctx.sessions.send(id, text);
+  const e = await opened;
+  return { promptId: e.data.promptId, conversationId: id };
 });
 
-/** Seeds a conversation with a realistic exchange, for screenshots and chat tests. */
+const GRADE_FILTER = 'Add a filter by grade to the route list. Keep the existing sort.';
+
+/** Runs a realistic exchange in a new conversation, for screenshots and chat tests. */
 app.post('/__e2e/conversation', async (req) => {
   const { projectId, taskId } = req.body;
-  const c = addConversation(projectId, taskId, 'Add grade filters to the route list');
-  const id = c.id;
-  addMessage(id, 'sdk', 'system', { type: 'system', subtype: 'init', model: 'claude-opus-5-5', cwd: '/workspaces/climbing-log/.claude/worktrees/grade-filters' }, { subtype: 'init' });
-  addMessage(id, 'dave', 'user', { type: 'user', message: { role: 'user', content: 'Add a filter by grade to the route list. Keep the existing sort.' }, parent_tool_use_id: null });
-  addMessage(id, 'sdk', 'assistant', {
-    type: 'assistant',
-    message: {
-      content: [
-        { type: 'text', text: 'I will read the route list first, then add a grade filter that keeps the current sort order.' },
-        { type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: 'src/routes.ts' } },
-      ],
-    },
+  const c = ctx.sessions.create({ projectId, taskId: taskId ?? null, title: 'Add grade filters to the route list' });
+  sdk.script(GRADE_FILTER, async (a) => {
+    a.assistant([
+      { type: 'text', text: 'I will read the route list first, then add a grade filter that keeps the current sort order.' },
+      { type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: 'src/routes.ts' } },
+    ]);
+    a.toolResult('toolu_read', "export const routes = ['Arete', 'Crimp line'];");
+    a.assistant([{ type: 'tool_use', id: 'toolu_task', name: 'Task', input: { description: 'Find every caller of routes', subagent_type: 'Explore' } }]);
+    a.say('Two files import routes: src/list.ts and src/app.ts.', 'toolu_task');
+    a.toolResult('toolu_task', 'src/list.ts, src/app.ts', {
+      status: 'completed',
+      agentType: 'Explore',
+      resolvedModel: 'claude-sonnet-5-6',
+      usage: { input_tokens: 3220, output_tokens: 310, cache_read_input_tokens: 6000, cache_creation_input_tokens: 0 },
+      totalTokens: 9530,
+      totalToolUseCount: 4,
+      totalDurationMs: 9100,
+    });
+    a.assistant([
+      { type: 'text', text: 'Here is the filter I added:\n\n```ts\nexport const byGrade = (g: string) => routes.filter((r) => r.grade === g);\n```\n\nNext I will run the tests.' },
+      { type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: { command: 'npm test -- routes' } },
+    ]);
+    a.toolResult('toolu_bash', '3 tests passed');
+    a.result({
+      durationMs: 48200,
+      numTurns: 6,
+      models: {
+        'claude-opus-5-5': { inputTokens: 15200, outputTokens: 2900, cacheReadInputTokens: 90000, cacheCreationInputTokens: 4100, costUSD: 0.38 },
+        'claude-sonnet-5-6': { inputTokens: 3220, outputTokens: 310, cacheReadInputTokens: 6000, cacheCreationInputTokens: 0, costUSD: 0.0323 },
+      },
+    });
   });
-  addMessage(id, 'sdk', 'user', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: "export const routes = ['Arete', 'Crimp line'];" }] } });
-  addMessage(id, 'sdk', 'assistant', {
-    type: 'assistant',
-    message: { content: [{ type: 'tool_use', id: 'toolu_task', name: 'Task', input: { description: 'Find every caller of routes', subagent_type: 'Explore' } }] },
-  });
-  addMessage(
-    id,
-    'sdk',
-    'assistant',
-    { type: 'assistant', message: { content: [{ type: 'text', text: 'Two files import routes: src/list.ts and src/app.ts.' }] } },
-    { parentToolUseId: 'toolu_task' },
-  );
-  addMessage(id, 'sdk', 'user', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_task', content: 'src/list.ts, src/app.ts' }] } });
-  addMessage(id, 'sdk', 'assistant', {
-    type: 'assistant',
-    message: {
-      content: [
-        { type: 'text', text: 'Here is the filter I added:\n\n```ts\nexport const byGrade = (g: string) => routes.filter((r) => r.grade === g);\n```\n\nNext I will run the tests.' },
-        { type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: { command: 'npm test -- routes' } },
-      ],
-    },
-  });
-  addMessage(id, 'sdk', 'user', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: '3 tests passed' }] } });
-  addMessage(id, 'sdk', 'result', { type: 'result', subtype: 'success', duration_ms: 48200, num_turns: 6, total_cost_usd: 0.4123 }, { subtype: 'success' });
-  c.totals = { inputTokens: 18420, outputTokens: 3210, cacheReadTokens: 96000, cacheCreationTokens: 4100, costUsd: 0.4123, numTurns: 6, durationMs: 48200 };
-  c.modelUsage = {
-    'claude-opus-5-5': { inputTokens: 15200, outputTokens: 2900, cacheReadTokens: 90000, cacheCreationTokens: 4100, costUsd: 0.38 },
-    'claude-sonnet-5-6': { inputTokens: 3220, outputTokens: 310, cacheReadTokens: 6000, cacheCreationTokens: 0, costUsd: 0.0323 },
-  };
-  c.activeHelpers = 1;
-  c.state = 'running';
-  helpers.get(id).push({
-    id: 1,
-    conversationId: id,
-    toolUseId: 'toolu_task',
-    agentType: 'Explore',
-    model: 'claude-sonnet-5-6',
-    description: 'Find every caller of routes',
-    status: 'completed',
-    inputTokens: 3220,
-    outputTokens: 310,
-    cacheReadTokens: 6000,
-    cacheCreationTokens: 0,
-    totalTokens: 9530,
-    toolUses: 4,
-    durationMs: 9100,
-    costUsd: 0.0323,
-  });
-  return { conversation: c };
+  const done = nextEvent(resultFor(c.id));
+  ctx.sessions.send(c.id, GRADE_FILTER);
+  await done;
+  return { conversation: ctx.sessions.get(c.id) };
 });
-
-// ---- A fake of the session manager's API (milestone M3) ---------------------------
-if (fakeSessions) {
-  const notFound = (reply, what) => reply.code(404).send({ error: `${what} not found` });
-
-  app.get('/api/prompts', async (req) => {
-    const status = req.query.status ?? 'open';
-    let list = [...prompts.values()];
-    if (status !== 'all') list = list.filter((p) => p.status === status);
-    if (req.query.projectId) list = list.filter((p) => p.projectId === Number(req.query.projectId));
-    if (req.query.conversationId) list = list.filter((p) => p.conversationId === Number(req.query.conversationId));
-    return { prompts: list };
-  });
-  app.get('/api/prompts/:id', async (req, reply) => {
-    const p = prompts.get(Number(req.params.id));
-    return p ? { prompt: p } : notFound(reply, 'Prompt');
-  });
-  app.post('/api/prompts/:id/answer', async (req, reply) => {
-    const p = prompts.get(Number(req.params.id));
-    if (!p) return notFound(reply, 'Prompt');
-    if (p.status !== 'open') return reply.code(409).send({ error: 'The prompt is already answered' });
-    const a = req.body;
-    if (a.decision === 'deny' && !a.message) return reply.code(400).send({ error: 'A denial needs a reason' });
-    p.status = a.decision === 'deny' ? 'denied' : a.decision === 'answer' ? 'answered' : 'allowed';
-    p.answer = a;
-    p.answeredAt = now();
-    ctx.bus.publish('prompt.answered', { promptId: p.id, outcome: p.status });
-    return { prompt: p };
-  });
-
-  app.get('/api/conversations', async (req) => {
-    let list = [...conversations.values()];
-    if (req.query.taskId) list = list.filter((c) => c.taskId === Number(req.query.taskId));
-    if (req.query.projectId) list = list.filter((c) => c.projectId === Number(req.query.projectId));
-    return { conversations: list };
-  });
-  app.get('/api/conversations/:id', async (req, reply) => {
-    const c = conversations.get(Number(req.params.id));
-    return c ? { conversation: c, helpers: helpers.get(c.id) } : notFound(reply, 'Conversation');
-  });
-  app.get('/api/conversations/:id/messages', async (req, reply) => {
-    const id = Number(req.params.id);
-    if (!conversations.has(id)) return notFound(reply, 'Conversation');
-    const after = Number(req.query.after ?? 0);
-    return { messages: messages.get(id).filter((m) => m.seq > after) };
-  });
-  const reply = (id, text) =>
-    setTimeout(() => {
-      addMessage(id, 'sdk', 'assistant', { type: 'assistant', message: { content: [{ type: 'text', text }] } });
-      addMessage(id, 'sdk', 'result', { type: 'result', subtype: 'success', duration_ms: 1200, num_turns: 1, total_cost_usd: 0.01 }, { subtype: 'success' });
-    }, 200);
-  app.post('/api/conversations/:id/messages', async (req, r) => {
-    const id = Number(req.params.id);
-    if (!conversations.has(id)) return notFound(r, 'Conversation');
-    const m = addMessage(id, 'dave', 'user', { type: 'user', message: { role: 'user', content: req.body.text }, parent_tool_use_id: null });
-    reply(id, `Fake agent received: ${req.body.text}`);
-    return r.code(202).send({ message: m });
-  });
-  app.post('/api/projects/:id/conversations', async (req, r) => {
-    const b = req.body ?? {};
-    const c = addConversation(Number(req.params.id), b.taskId ?? null, b.title ?? (b.message ? b.message.slice(0, 60) : null));
-    ctx.bus.publish('conversation.created', { conversation: c });
-    let m = null;
-    if (b.message) {
-      m = addMessage(c.id, 'dave', 'user', { type: 'user', message: { role: 'user', content: b.message }, parent_tool_use_id: null });
-      reply(c.id, `Fake agent received: ${b.message}`);
-    }
-    return r.code(201).send({ conversation: c, message: m });
-  });
-  app.post('/api/conversations/:id/stop', async (req) => ({ conversation: conversations.get(Number(req.params.id)) }));
-  app.post('/api/conversations/:id/resume', async (req, r) => r.code(202).send({ message: null }));
-}
 
 // ---- Start --------------------------------------------------------------------
 await ctx.indexer.run('startup');
@@ -354,11 +229,11 @@ for (const p of ctx.store.list()) {
   await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}`, headers: { host: `127.0.0.1:${port}` }, payload: { description: d[0], keywords: d[1] } });
 }
 await app.listen({ host: '127.0.0.1', port });
-console.log(`ACC e2e server on http://127.0.0.1:${port} (fixture ${root}, fake sessions ${fakeSessions ? 'on' : 'off'})`);
+console.log(`ACC e2e server on http://127.0.0.1:${port} (fixture ${root})`);
 
 const shutdown = async () => {
   await app.close();
-  ctx.close();
+  await ctx.close();
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

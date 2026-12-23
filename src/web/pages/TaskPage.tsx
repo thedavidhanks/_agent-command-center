@@ -9,6 +9,7 @@ import { ChatPanel, PromptsPanel, UsagePanel } from '../components/SessionPanels
 import { FileIcon, FolderIcon, RefreshIcon } from '../components/icons';
 import { plural } from '../lib/format';
 import { Link } from '../router';
+import { clearFirstMessage, peekFirstMessage } from '../sessions/first-message';
 import { useTaskSessions } from '../sessions/useTaskSessions';
 import { tasksApi, type WorkingFolder } from '../tasks-api';
 
@@ -399,9 +400,10 @@ function FilesSection({ task, refreshKey, onRefresh }: { task: Task; refreshKey:
 
 function SessionArea({ task }: { task: Task }) {
   const s = useTaskSessions(task.projectId, task.id);
+  const [firstMessage] = useState(() => peekFirstMessage(task.id));
   return (
     <div className="task-grid">
-      <ChatPanel s={s} />
+      <ChatPanel s={s} firstMessage={firstMessage} onFirstSent={() => clearFirstMessage(task.id)} />
       <div className="task-side">
         <PromptsPanel s={s} />
         <UsagePanel s={s} />
@@ -534,7 +536,7 @@ export function TaskPage({ id }: { id: number }) {
         />
       </header>
 
-      <SessionArea task={task} />
+      <SessionArea key={task.id} task={task} />
 
       {hasGit ? (
         <FilesSection task={task} refreshKey={refreshKey} onRefresh={() => setRefreshKey((k) => k + 1)} />

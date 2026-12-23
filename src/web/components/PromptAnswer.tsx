@@ -17,8 +17,8 @@ import {
   type ParsedQuestion,
   type QuestionDraft,
 } from '../lib/prompt-logic';
-import { SessionsUnavailableError, sessionsApi } from '../sessions/api';
-import type { Prompt, PromptAnswer as Answer } from '../sessions/types';
+import { SessionsApiError, sessionsApi } from '../sessions/api';
+import type { Prompt, PromptAnswer as Answer } from '../../shared/sessions';
 
 /** Lets the keyboard shortcuts drive an open prompt. */
 export interface PromptHandle {
@@ -32,9 +32,11 @@ interface Props {
   prompt: Prompt;
   onAnswered: (p: Prompt) => void;
   handle?: Ref<PromptHandle | null>;
+  /** Called with the server's reason when the prompt can no longer take an answer (HTTP 409). */
+  onStale?: (reason: string) => void;
 }
 
-function useSubmit(prompt: Prompt, onAnswered: (p: Prompt) => void) {
+function useSubmit(prompt: Prompt, onAnswered: (p: Prompt) => void, onStale?: (reason: string) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = (answer: Answer) => {
@@ -48,20 +50,22 @@ function useSubmit(prompt: Prompt, onAnswered: (p: Prompt) => void) {
       },
       (e: Error) => {
         setBusy(false);
-        setError(e instanceof SessionsUnavailableError ? 'Sessions are not available yet, so ACC cannot send the answer.' : e.message);
+        // The prompt closed meanwhile, for example because its session ended.
+        if (e instanceof SessionsApiError && e.status === 409 && onStale) onStale(e.message);
+        else setError(`ACC could not send the answer: ${e.message}`);
       },
     );
   };
   return { busy, error, submit };
 }
 
-export function PermissionAnswer({ prompt, onAnswered, handle }: Props) {
+export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props) {
   const view = permissionView(prompt);
   const suggestion = suggestedRule(prompt);
   const [mode, setMode] = useState<'choose' | 'deny' | 'always'>('choose');
   const [reason, setReason] = useState('');
   const [rule, setRule] = useState(suggestion ?? '');
-  const { busy, error, submit } = useSubmit(prompt, onAnswered);
+  const { busy, error, submit } = useSubmit(prompt, onAnswered, onStale);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const ruleRef = useRef<HTMLInputElement>(null);
   const ids = useId();
@@ -276,14 +280,14 @@ function QuestionBlock(props: {
   );
 }
 
-export function QuestionAnswer({ prompt, onAnswered, handle }: Props) {
+export function QuestionAnswer({ prompt, onAnswered, handle, onStale }: Props) {
   const questions = parseQuestions(prompt.input);
   const [drafts, setDrafts] = useState<QuestionDraft[]>(() => questions.map(emptyDraft));
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState('');
   // Number keys act on the active question. Its options show the key hints.
   const [active, setActive] = useState(0);
-  const { busy, error, submit } = useSubmit(prompt, onAnswered);
+  const { busy, error, submit } = useSubmit(prompt, onAnswered, onStale);
   const { answer, missing } = buildAnswer(questions, drafts);
 
   const setDraft = (i: number, d: QuestionDraft) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)));
@@ -380,7 +384,7 @@ export function PromptAnswer(props: Props) {
   return isQuestion(props.prompt) ? <QuestionAnswer {...props} /> : <PermissionAnswer {...props} />;
 }
 
-/** Loads a prompt by ID and shows the right answer form, or an honest state when sessions are missing. */
+/** Loads a prompt by ID and shows the right answer form, or an honest error. */
 export function PromptById({
   promptId,
   onAnswered,
@@ -394,12 +398,14 @@ export function PromptById({
   onAnswerable?: (ok: boolean) => void;
 }) {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
     let live = true;
-    setState('loading');
+    if (reloads === 0) setState('loading');
     sessionsApi.prompt(promptId).then(
       (p) => {
         if (!live) return;
@@ -408,17 +414,14 @@ export function PromptById({
       },
       (e: Error) => {
         if (!live) return;
-        if (e instanceof SessionsUnavailableError) setState('unavailable');
-        else {
-          setError(e.message);
-          setState('error');
-        }
+        setError(e.message);
+        setState('error');
       },
     );
     return () => {
       live = false;
     };
-  }, [promptId]);
+  }, [promptId, reloads]);
 
   const answerable = state === 'loading' || (state === 'ready' && prompt?.status === 'open');
   const report = useRef(onAnswerable);
@@ -428,13 +431,29 @@ export function PromptById({
   }, [answerable]);
 
   if (state === 'loading') return <p className="muted">Loading the prompt…</p>;
-  if (state === 'unavailable') {
+  if (state === 'error' || !prompt) {
     return (
-      <p className="notice">
-        Sessions are not available yet, so ACC cannot show or answer this prompt here. Answer it where the agent runs.
+      <p className="error">
+        ACC could not load this prompt: {error ?? 'unknown error'}. Answer it where the agent runs, or mark the alert done.
       </p>
     );
   }
-  if (state === 'error' || !prompt) return <p className="error">{error ?? 'ACC could not load the prompt.'}</p>;
-  return <PromptAnswer prompt={prompt} onAnswered={onAnswered} handle={handle} />;
+  return (
+    <>
+      {stale && (
+        <p role="alert" className="notice">
+          ACC could not send the answer. {stale}
+        </p>
+      )}
+      <PromptAnswer
+        prompt={prompt}
+        onAnswered={onAnswered}
+        handle={handle}
+        onStale={(reason) => {
+          setStale(reason);
+          setReloads((n) => n + 1);
+        }}
+      />
+    </>
+  );
 }
