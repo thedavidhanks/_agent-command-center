@@ -653,6 +653,23 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
     "needs you" list. The control center added this repeat after a single
     evening window went unanswered.
 
+#### The browser terminal
+
+11. Dave opens the terminal from a sign-in alert, a sign-in reminder, or the
+    Google sign-in section on the settings page. The terminal runs the fixing
+    command over a real TTY inside the right container. Dave approved
+    `xterm.js` for this terminal on 2026-12-23, together with the dependency.
+    Dave also approved the terminal's screens on 2026-12-23, through his own
+    UI review of early screenshots of the panel.
+12. The terminal starts a closing countdown only after its command exits with
+    code 0. Dave first set that countdown to 5 seconds. He raised it to 20
+    seconds at 20:10 UTC on 2026-12-23. The longer time meets WCAG 2.2.1
+    (Timing Adjustable) better. It gives Dave more time to find and use a
+    "Keep it open" button from the keyboard before the panel closes. A "Keep
+    it open" button cancels the countdown. The panel then stays open. A
+    non-zero exit, an error, or a disconnect never starts the countdown. A
+    failed sign-in therefore stays on screen. Dave can then read it.
+
 ### 6.9 Alerts in the browser
 
 1. The page header shows a count of items that need Dave.
@@ -660,7 +677,8 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
 3. The app shows alerts only inside its own page and in the tab title. It
    sends no desktop notification and plays no sound. Dave decided this on
    2026-12-22.
-4. Phase 7 adds phone push. That work starts as a GitHub issue.
+4. Phase 7 adds phone push through ntfy. Phase 7 started as a GitHub issue.
+   Phase 7 is now built (section 8).
 
 #### Order of the "needs you" list
 
@@ -692,6 +710,41 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
     the same conversation is a new alert, and it is not postponed.
 12. Postponing a scheduled sign-in reminder stops its hourly repeat until the
     next morning or evening hour.
+
+#### Phone push
+
+Dave chose ntfy as the push service on 2026-12-23 at 18:31 UTC. He already
+reads ntfy on his phone through its Android app. The default server is the
+hosted `https://ntfy.sh`. The settings page lets Dave point it at a
+self-hosted server instead.
+
+13. ACC pushes a notification to Dave's phone only for a "needs you" alert
+    that is still open once a delay has passed. The push does not happen at
+    the moment the alert is raised. The delay defaults to 2 minutes. The
+    settings page's "Push after" field lets Dave change it, including to 0
+    for an immediate push.
+14. A push for a project's alert needs both the global phone-alerts switch on
+    the settings page and that project's own phone-alerts switch to be on.
+    Dave made this decision at 18:47 UTC on 2026-12-23. An alert with no
+    project, such as a Google sign-in reminder, follows only the global
+    switch. ACC checks both switches again when the delay ends, not only when
+    the alert was first raised. Turning a project's switch off during the
+    delay therefore still stops that push.
+15. Every project's phone-alerts switch starts off. This includes a project
+    that existed before this feature. Dave made this decision at 19:43 UTC on
+    2026-12-23. Dave turns the switch on, project by project, before that
+    project's alerts reach his phone.
+16. A push message names only the alert's kind and, unless Dave turns off
+    "no project names" on the settings page, the project's display name. A
+    push message never carries a URL, a path, a token, file contents, code, a
+    prompt, or tool input.
+17. ACC keeps the ntfy server URL, the topic, and the access token in a file
+    outside SQLite, the same way it keeps the Asana tokens and the Bitbucket
+    settings. A route can report only whether a topic and a token are
+    configured. No route ever returns their values.
+18. ACC batches several alerts that become push-worthy within a short window
+    into one message. ACC also waits at least a minute between two pushes. A
+    burst of alerts therefore does not become a burst of pushes.
 
 ### 6.10 GitHub accounts
 
@@ -763,14 +816,23 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
    code.
    - For the NAS, the app creates a bare repository over SSH and adds it as
      `origin`. Dave enters the NAS host, SSH user, and base path on the
-     settings page. The page offers the values of the existing `meal-planner`
-     remote as defaults: host `192.168.1.85`, user `dphanks`, and base path
-     `/volume1/Backup/git-workspace`. The app's SSH key lives in the
-     `acc-ssh` volume, so it survives a rebuild. The settings page can
+     settings page. The page offers placeholder defaults instead of Dave's
+     real values: host `your-nas-host`, user `your-nas-user`, port 22, and
+     base path `/volume1/git-workspace`. A private defaults file outside the
+     repo, or a value Dave already saved on the settings page, supplies
+     Dave's real values instead (section 10, item 7). The app's SSH key lives
+     in the `acc-ssh` volume, so it survives a rebuild. The settings page can
      generate the key, show the public key for Dave to add to the NAS, and
      test the connection. If the
      test fails, the page shows the steps to enable SSH and the Git Server
      package on the Synology.
+   - ACC never accepts a NAS host key on its own. Dave decided on 2026-12-23
+     that he checks the NAS's current host key once on the settings page. He
+     trusts it there. After that, every SSH command ACC makes to the NAS,
+     including the connection test, the bare-repository create above, the
+     first push, and a volume clone (section 6.2), refuses to run unless the
+     NAS still offers that exact key. A changed key needs a fresh check and a
+     fresh trust from Dave before ACC will use the NAS again.
    - For GitHub, the app creates a private repository with
      `gh repo create` under the chosen account and adds it as `origin`. The
      app shows what it will create and waits for Dave to confirm.
@@ -857,6 +919,13 @@ its branch.
    environment that runs the operation.
 9. A topic project without git has no worktree. Its tasks work in the
    project folder.
+9a. Dave decided on 2026-12-23 that a volume (cloned) project's tasks get a
+   branch and a worktree too, the same as a workspace project's. ACC's own
+   container can't mount a project's volume. Every git and file operation for
+   such a task's worktree therefore runs through the project's own running
+   container instead of through ACC's container. A task refuses to start
+   when that container can't be reached or started. ACC can't promise a
+   branch and a worktree that it never confirmed it can create.
 10. Dave can choose "work in the main checkout" for a quick task that needs
     no branch.
 11. When Dave marks a task done, ACC offers to remove the worktree. ACC
@@ -1194,6 +1263,9 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
     Haiku. ACC passes them as `ANTHROPIC_DEFAULT_OPUS_MODEL`,
     `ANTHROPIC_DEFAULT_SONNET_MODEL`, and `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
 11. Dave can pin a model on any task or project. A pin overrides the rules.
+    Dave decided on 2026-12-23 how the two pins relate. A task's own pin
+    always wins over its project's pin. A project's pin applies to every task
+    in that project which has no pin of its own.
 
 #### Usage records
 
@@ -1555,8 +1627,16 @@ An agent built and tested the dev container on the Windows desktop.
    - A trial run that tries `git push` is denied.
    - An adopted agent shows its live time to completion and cost next to its
      trial numbers.
-8. **Phase 7: phone alerts.** This phase starts as a GitHub issue filed with
-   the `github-workflow` plugin's `create-github-issue` skill.
+8. **Phase 7: phone alerts.** This phase started as a GitHub issue. The
+   `github-workflow` plugin's `create-github-issue` skill filed that issue.
+   Dave approved it as issue #1 before the build began. Phase 7 is built.
+   - A "needs you" alert reaches Dave's phone through ntfy once its delay has
+     passed. This only happens when phone alerts are on both globally and
+     for that alert's project.
+   - The push message names only the alert's kind and, unless Dave turns off
+     "no project names," the project's name.
+   - Every project's phone-alerts switch starts off. Dave turns it on,
+     project by project, before that project's alerts reach his phone.
 
 ## 9. Stack
 
@@ -1590,6 +1670,17 @@ An agent built and tested the dev container on the Windows desktop.
    container that mounts `claude-code-config` can read that secret. The app
    accepts this risk because Dave is the only user and every such container
    is his.
+7. The repo ships no personal detail. The repo is public. Code uses
+   placeholders instead, such as a login of `your-personal-login`, a name of
+   `Your Name`, an email of `you@example.com`, a NAS user of
+   `your-nas-user`, and a Vertex project of `your-gcp-project`. Dave decided
+   on 2026-12-23 that his real values live in a private defaults file
+   outside the repository, instead of in the shipped code. ACC reads that
+   file at startup. A value Dave already saved on a settings page always
+   wins over it. A test fixture once named its Asana workspace "Rice
+   University." It now uses a synthetic name instead. Dave also decided on
+   2026-12-23 that ACC does not rewrite the git history that carries his
+   earlier, real personal data. He chose to leave that history as it is.
 
 ## 11. Left to the builder
 
@@ -1659,75 +1750,73 @@ These are proposals. Dave can overturn any of them.
 10. ACC containers share the `acc-runner` base image but each project gets
     its own container.
 11. ACC containers hide nested project folders behind empty volumes.
-12. The NAS settings default to the values of the existing `meal-planner`
-    remote.
-13. The daily instance runs as a Docker Compose service, separate from the
+12. The daily instance runs as a Docker Compose service, separate from the
     development instance (section 6.17). The compose file is built in
     Phase 2.
-14. Outside sessions can be answered but can't receive new messages from the
+13. Outside sessions can be answered but can't receive new messages from the
     app (section 3).
-15. The outside-session hook is part of Phase 2.
-16. The order of the "needs you" list in section 6.9, with sign-ins first.
-17. Postponed alerts leave the count and stay postponed until Dave opens
+14. The outside-session hook is part of Phase 2.
+15. The order of the "needs you" list in section 6.9, with sign-ins first.
+16. Postponed alerts leave the count and stay postponed until Dave opens
     them.
-18. The sign-in lifetime is 16 hours, the evening hour is 17:00, and the
+17. The sign-in lifetime is 16 hours, the evening hour is 17:00, and the
     morning hour is 08:00. The lifetime comes from the control center at
     Rice. Dave's own Google policy may differ.
-19. A conversation counts as live when its record changed in the last 10
+18. A conversation counts as live when its record changed in the last 10
     minutes (section 6.15).
-20. The ACC container templates are Node, Python, and Salesforce, plus a
+19. The ACC container templates are Node, Python, and Salesforce, plus a
     Playwright browser add-on.
-21. Salesforce logins live in a shared `sf-config` volume.
-22. A converted PDF would be saved next to its Markdown source.
-23. ACC builds its own containers with `docker build` and `docker run`, not
+20. Salesforce logins live in a shared `sf-config` volume.
+21. A converted PDF would be saved next to its Markdown source.
+22. ACC builds its own containers with `docker build` and `docker run`, not
     with the devcontainer CLI.
-24. The five items of the capability check in section 6.4.
-25. Task worktrees live at `.claude/worktrees/<branch>`, and branch names
+23. The five items of the capability check in section 6.4.
+24. Task worktrees live at `.claude/worktrees/<branch>`, and branch names
     follow `issue-<number>-<short-title>`.
-26. ACC offers to remove a done task's worktree, but it never deletes the
+25. ACC offers to remove a done task's worktree, but it never deletes the
     branch.
-27. A task can choose "work in the main checkout."
-28. The VS Code handoff ends ACC's process before VS Code resumes the
+26. A task can choose "work in the main checkout."
+27. The VS Code handoff ends ACC's process before VS Code resumes the
     session, and ACC resumes the same session ID when the conversation
     comes back.
-29. Bitbucket repos use the work identity and the container's own
+28. Bitbucket repos use the work identity and the container's own
     credentials. ACC offers no Bitbucket issue picker.
-30. ACC reads Asana with personal access tokens and never writes to Asana.
+29. ACC reads Asana with personal access tokens and never writes to Asana.
     The Asana task picker is part of Phase 3.
-31. The eight warning signs and their thresholds in section 6.19.
-32. A small model classifies Dave's messages as corrections.
-33. The judge runs 30 minutes after a flagged conversation goes idle, with a
+30. The eight warning signs and their thresholds in section 6.19.
+31. A small model classifies Dave's messages as corrections.
+32. The judge runs 30 minutes after a flagged conversation goes idle, with a
     default limit of 20 runs a day.
-34. ACC fills the split GitHub volumes from its own `gh-config` volume.
-35. Findings stay out of the "needs you" list.
-36. "Catch and improve" is Phase 5, ahead of phone alerts.
-37. An interaction is a message Dave sends or a prompt he answers.
-38. ACC proposes an "always allow" rule after five identical approvals in
+33. ACC fills the split GitHub volumes from its own `gh-config` volume.
+34. Findings stay out of the "needs you" list.
+35. "Catch and improve" is Phase 5, ahead of phone alerts.
+36. An interaction is a message Dave sends or a prompt he answers.
+37. ACC proposes an "always allow" rule after five identical approvals in
     one project.
-39. ACC starts a task's container when the task is created.
-40. The model guidance in section 6.20 that tells the lead which model fits
+38. ACC starts a task's container when the task is created.
+39. The model guidance in section 6.20 that tells the lead which model fits
     which helper job.
-41. The indexer and the correction classifier use Haiku, and the judge uses
+40. The indexer and the correction classifier use Haiku, and the judge uses
     Opus.
-42. The advisor runs weekly, and a trial uses up to five past cases.
-43. The "trial-safe" permission bundle and its deny list.
-44. ACC recommends the cheapest model that matches the best pass rate.
-45. The model rules are part of Phase 2. Suggestions and trials are Phase 6.
-46. The capability check applies to every repo dev container. A failure
+41. The advisor runs weekly, and a trial uses up to five past cases.
+42. The "trial-safe" permission bundle and its deny list.
+43. ACC recommends the cheapest model that matches the best pass rate.
+44. The model rules are part of Phase 2. Suggestions and trials are Phase 6.
+45. The capability check applies to every repo dev container. A failure
     leads to an offer of an ACC container, never to an edit of the repo.
-47. `acc-runner` is built on `devcontainers/base:bookworm` for its newer git.
-48. ACC containers bind-mount the host's global `CLAUDE.md` and
+46. `acc-runner` is built on `devcontainers/base:bookworm` for its newer git.
+47. ACC containers bind-mount the host's global `CLAUDE.md` and
     `style-examples.md` read-only.
-49. Created projects run in ACC containers and get no `.devcontainer/`.
-50. Relative worktree paths are used only with git 2.48 or later. Older git
+48. Created projects run in ACC containers and get no `.devcontainer/`.
+49. Relative worktree paths are used only with git 2.48 or later. Older git
     gets absolute paths and `git worktree repair`.
-51. ACC containers reach Bitbucket through a `bitbucket-config` volume that
+50. ACC containers reach Bitbucket through a `bitbucket-config` volume that
     holds an API token.
-52. Trials run in disposable containers that hold no write credentials, and
+51. Trials run in disposable containers that hold no write credentials, and
     only git projects can run trials.
-53. The development instance uses `acc-dev-<slug>` container names and its
+52. The development instance uses `acc-dev-<slug>` container names and its
     own hook secret.
-54. Each machine runs its own copy of ACC, and the copies don't sync.
+53. Each machine runs its own copy of ACC, and the copies don't sync.
 
 ### Calls from the autonomous build, 2026-12-23
 
@@ -1742,76 +1831,70 @@ Each item waits for Dave's review. The items come from three sources.
 
 #### Spike results
 
-55. ACC builds a missing repo dev container itself. It substitutes host
+54. ACC builds a missing repo dev container itself. It substitutes host
     values into a copy of `devcontainer.json` and passes it with
     `--override-config`. It also passes `--mount-workspace-git-root false`
     and both VS Code labels through `--id-label`. A config that uses Docker
     Compose or an `initializeCommand` gets the hint "open it once in VS Code"
     instead. The host helper is not needed on Windows, and nobody has tested
     macOS (section 6.5, item 3).
-56. The dev container label match ignores case and slash direction in Windows
+55. The dev container label match ignores case and slash direction in Windows
     paths. VS Code writes a lowercase drive letter (section 6.4).
-57. The spawn function passes only an allow-list of variables, each as
+56. The spawn function passes only an allow-list of variables, each as
     `-e NAME` without a value. A forced stop also kills the process inside
     the container. Killing `docker exec` alone does not stop that process
     (section 6.6, item 2).
-58. The daily image carries all four Linux Claude binaries, which it fetches
+57. The daily image carries all four Linux Claude binaries, which it fetches
     with `npm pack` at the SDK's locked version. ACC checks each copy against
     the SDK's `manifest.json` checksum. It copies a binary only when the file
     is missing (section 6.6, item 3).
-59. ACC rewrites the destination of Claude Code's suggested "allow always"
+58. ACC rewrites the destination of Claude Code's suggested "allow always"
     rule to `session`. Claude Code's own suggestion would write
     `.claude/settings.local.json` (section 6.7, item 3).
-60. An `AskUserQuestion` answer maps each exact question text to the chosen
+59. An `AskUserQuestion` answer maps each exact question text to the chosen
     label. A multi-select answer joins its labels with `", "` (section 6.7,
     item 4).
-61. The development instance needs a shared Docker network named
+60. The development instance needs a shared Docker network named
     `acc-dev-net` or a port published on the host's `127.0.0.1:4318`.
     Containers can't reach a port that VS Code only forwards. Nobody has
     tested either option (section 6.7, item 15).
-62. The default model IDs are `claude-opus-5-5`, `claude-sonnet-5-6`, and
+61. The default model IDs are `claude-opus-5-5`, `claude-sonnet-5-6`, and
     `claude-haiku-4-5`. No Haiku 5 model exists in `rice-tti-pocs` (section
     6.20, item 10).
-63. Eleven of Dave's repo dev containers use the `node` user. They will fail
+62. Eleven of Dave's repo dev containers use the `node` user. They will fail
     item 2 of the capability check (section 6.4).
-64. The spikes settle section 11 items 4, 5, 7, 9, 14, 15, 16, and 19. They
+63. The spikes settle section 11 items 4, 5, 7, 9, 14, 15, 16, and 19. They
     settle item 8 for the daily instance only. Item 13 still needs one test
     on Dave's desktop.
-65. The outside-session hook is one dependency-free Node file. Every one of
+64. The outside-session hook is one dependency-free Node file. Every one of
     Dave's 26 dev container images has `node`. The spikes also proposed that
     the settings page check for Node on the Mac (section 11, item 7).
-66. The hook registers `"timeout": 259200` and ends itself one minute
+65. The hook registers `"timeout": 259200` and ends itself one minute
     earlier. Ending first lets the hook tell ACC that the prompt now waits in
     VS Code (section 11, item 9).
 
 #### Security and the public repo
 
-67. The daily instance binds `0.0.0.0` inside its own container.
+66. The daily instance binds `0.0.0.0` inside its own container.
     `src/server/listen-host.ts` refuses to start unless Docker publishes the
     port only on the host's `127.0.0.1`. This differs from section 2, item
     3, and section 10, item 1. Docker forwards a published port to the
     container's own interface, so the server can't bind `127.0.0.1` there.
-68. The hook routes accept the Host header `host.docker.internal`, and only
+67. The hook routes accept the Host header `host.docker.internal`, and only
     with a valid secret. Every other route rejects a Host or Origin header
     that is not local (`src/server/security.ts`).
-69. Git ignores the per-project definitions under `containers/<slug>/`. The
+68. Git ignores the per-project definitions under `containers/<slug>/`. The
     folder names carry real project names, and the repo is public
     (`containers/.gitignore`).
-70. Server defaults in `src/server/settings.ts` and
-    `src/server/runtime/constants.ts` hold Dave's name, email addresses,
-    GitHub logins, NAS user, and employer. The repo is public. Dave should
-    decide whether to replace them with placeholders.
-71. Test fixtures use "Rice University" as an Asana workspace name. Dave
-    should decide whether that name may stay in the public repo.
-72. `.npmrc` sets `ignore-scripts=true`, so npm runs no dependency's install
+69. `.npmrc` sets `ignore-scripts=true`, so npm runs no dependency's install
     script. `better-sqlite3` ships prebuilt binaries, and its `node-gyp`
     rebuild would fail without a full Python.
 
 #### Daily instance
 
-73. The compose file marks every volume as external. Compose therefore never
+70. The compose file marks every volume as external. Compose therefore never
     creates or removes one of Dave's volumes.
-74. `deploy/Dockerfile` repeats the dev container's setup with plain steps
+71. `deploy/Dockerfile` repeats the dev container's setup with plain steps
     instead of using the dev container's image. Docker Compose cannot apply
     dev container features. This differs from section 6.17, item 2. A change
     to the dev container's packages must be repeated in `deploy/Dockerfile`.
@@ -1819,177 +1902,203 @@ Each item waits for Dave's review. The items come from three sources.
 
 #### Sessions and prompts
 
-75. `task.done` fires when the agent finishes a reply and no conversation of
+72. `task.done` fires when the agent finishes a reply and no conversation of
     the task still runs or waits. The dedupe key keeps that to one open
     "Finished" alert per task. Marking a task done by hand raises no alert.
-76. A failed sign-in check does not block a conversation. The check raises
+73. A failed sign-in check does not block a conversation. The check raises
     its alert, and the conversation still starts.
-77. `main` and `master` are protected base branches in every repo. ACC reads
+74. `main` and `master` are protected base branches in every repo. ACC reads
     the default branch from a ref that an agent could change.
-78. The baseline always denies a shell command whose name comes from a
+75. The baseline always denies a shell command whose name comes from a
     variable, a substitution, or a brace pattern. ACC can't tell what such a
     command runs.
-79. The baseline accepts known gaps and false positives. It does not follow a
+76. The baseline accepts known gaps and false positives. It does not follow a
     git alias from a config file, an existing gh alias, a script file written
     earlier, or a program such as `make`. It denies harmless commands such as
     `echo git push origin main`. The section "Baseline limits" in
     `docs/build/DEVELOPING.md` lists them all.
-80. Corrupt production-target JSON fails open. ACC then treats the project as
+77. Corrupt production-target JSON fails open. ACC then treats the project as
     having no production targets (`src/server/project-settings/targets.ts`).
-81. An idle Claude process ends after 30 minutes
+78. An idle Claude process ends after 30 minutes
     (`sessions.idleCloseMinutes`). The next message starts a new process
     that resumes the same session.
-82. At startup, running and waiting conversations become interrupted. Open
+79. At startup, running and waiting conversations become interrupted. Open
     ACC prompts from the earlier run become cancelled. Their Claude processes
     ended with the server.
 
 #### Git and tasks
 
-83. A new task branch gets `--no-track`. A plain `git push` therefore can't
+80. A new task branch gets `--no-track`. A plain `git push` therefore can't
     send it to the base branch.
-84. ACC's git calls replace every filter driver with `cat`. Agents can write
+81. ACC's git calls replace every filter driver with `cat`. Agents can write
     a project's git config, and a filter would run their code in ACC's
     container. A task worktree therefore holds Git LFS pointer files, and an
     agent runs `git lfs pull` in its own container when it needs the content.
 
 #### Outside sessions and history
 
-85. The hook gives up when the app stays unreachable for 60 seconds. ACC
+82. The hook gives up when the app stays unreachable for 60 seconds. ACC
     labels an open outside prompt "answer in VS Code" when its hook has not
     called for 2 minutes.
-86. "Allow always" on an outside prompt applies to that VS Code session only.
+83. "Allow always" on an outside prompt applies to that VS Code session only.
     ACC stores no project rule for it.
-87. The `vscode://` handoff links are untested on Dave's machines. Each link
+84. The `vscode://` handoff links are untested on Dave's machines. Each link
     carries an "unverified" note until Dave tests both formats.
-88. A conversation also counts as live when an open outside prompt names its
+85. A conversation also counts as live when an open outside prompt names its
     session ID. This extends section 6.15, item 4.
-89. The history lists leave out records whose entrypoint starts with `sdk`.
+86. The history lists leave out records whose entrypoint starts with `sdk`.
     The other ACC instance writes those records. A list reads at most the
     300 newest record files of a project.
-90. Two projects whose containers use the same folder path both show that
+87. Two projects whose containers use the same folder path both show that
     path's records, marked `sharedPath`. The shared Claude volume can't tell
     them apart.
 
 #### Alerts and sign-in
 
-91. A passing Google check takes the modification time of
+88. A passing Google check takes the modification time of
     `application_default_credentials.json` as the sign-in time.
     `gcloud auth login --update-adc` rewrites that file. The time therefore
     catches a sign-in that Dave makes while the old one still works.
-92. ACC raises no sign-in reminder while it does not know the sign-in time.
-93. The browser terminal for sign-in is not built.
-    `POST /api/settings/signin/signed-in` records a sign-in until the
-    terminal exists (section 11, item 6).
+89. ACC raises no sign-in reminder while it does not know the sign-in time.
 
 #### Creation and catalog
 
-94. A created project gets one commit on `main`. A failed remote or push
+90. A created project gets one commit on `main`. A failed remote or push
     leaves a `partial` project that keeps its files and its first commit.
-95. A GitHub remote needs Dave to type the exact `owner/name` from the
+91. A GitHub remote needs Dave to type the exact `owner/name` from the
     preview. Creation runs only when that text matches.
-96. ACC generates the NAS key with Node's crypto in OpenSSH's format. ACC's
+92. ACC generates the NAS key with Node's crypto in OpenSSH's format. ACC's
     container therefore needs no `ssh-keygen`.
-97. The creation form offers whole plugins and user-level MCP servers. It
+93. The creation form offers whole plugins and user-level MCP servers. It
     does not offer single skills or agents. Claude Code turns on whole
     plugins, not single parts of them.
-98. The catalog stores only the names of an MCP server's variables and
+94. The catalog stores only the names of an MCP server's variables and
     headers, never their values. A created project's `.mcp.json` gets
     `${NAME}` placeholders.
 
 #### Catch and improve
 
-99. The judge and the advisor call Opus with an automatic tool choice and no
+95. The judge and the advisor call Opus with an automatic tool choice and no
     `strict` flag. They check the tool input in code. The `rice-tti-pocs`
     organization policy blocks structured outputs on `claude-opus-5-5`, and
     Opus 5.5 rejects a forced tool choice.
-100. ACC estimates the cost of its own calls and of helpers from the list
-     prices in `src/server/review/pricing.ts`. Vertex returns token counts
-     but no cost.
-101. The judge's day starts at local midnight in the container's time zone.
-     A week of interactions starts on Monday in UTC.
-102. "Always allow" groups Bash approvals by the program and one subcommand
-     word. Programs such as `gh`, `git`, and `npm` keep two words. ACC
-     therefore never proposes a rule as broad as `Bash(gh pr:*)`.
-103. The judge reads the global files from the conversation's runtime when
-     that runtime still runs. Otherwise it reads the host copies that ACC's
-     container mounts.
-104. The Review page has no "Run the judge now" button and no "Check signs"
+96. ACC estimates the cost of its own calls and of helpers from the list
+    prices in `src/server/review/pricing.ts`. Vertex returns token counts
+    but no cost.
+97. The judge's day starts at local midnight in the container's time zone.
+    A week of interactions starts on Monday in UTC.
+98. "Always allow" groups Bash approvals by the program and one subcommand
+    word. Programs such as `gh`, `git`, and `npm` keep two words. ACC
+    therefore never proposes a rule as broad as `Bash(gh pr:*)`.
+99. The judge reads the global files from the conversation's runtime when
+    that runtime still runs. Otherwise it reads the host copies that ACC's
+    container mounts.
+100. The Review page has no "Run the judge now" button and no "Check signs"
      button. The routes exist, but the spec does not ask for the buttons.
-105. Dave can't answer an outside prompt with the status `answer_in_vscode`
+101. Dave can't answer an outside prompt with the status `answer_in_vscode`
      from ACC. He marks its alert done after he answers in VS Code.
 
 #### Agent trials
 
-106. Trial containers use an empty tmpfs for Claude's state, and they do not
+102. Trial containers use an empty tmpfs for Claude's state, and they do not
      mount `claude-code-config`. The shared volume holds the hook secret,
      Dave's settings, and every project's transcripts. This differs from
      section 6.20, item 23a.
-107. The trial guard allows only plain `git status`, `diff`, `log`, `show`,
+103. The trial guard allows only plain `git status`, `diff`, `log`, `show`,
      `add`, and `commit` with listed options. It denies all shell syntax.
      ACC does not rely on Claude Code's rule scoping. The guard in
      `src/server/trials/guard.ts` is the real control.
-108. ACC makes a scratch checkout with `git archive` and `git init`, not
+104. ACC makes a scratch checkout with `git archive` and `git init`, not
      with `git worktree add`. A worktree's `.git` file would point into the
      project's `.git` folder, which the trial container must not see. ACC
      also deletes every symlink that points outside the checkout.
-109. Migration `010_trials.sql` scopes the "trial-safe" bundle's `Glob` and
+105. Migration `010_trials.sql` scopes the "trial-safe" bundle's `Glob` and
      `Grep` rules to `./**`. It keeps Dave's other edits to the bundle.
-110. ACC runs one trial at a time. The daily trial spend limit defaults to
+106. ACC runs one trial at a time. The daily trial spend limit defaults to
      $10. Each run gets the rest of the day's limit as its budget.
-111. ACC decides each helper call's outcome with a heuristic. A correction
+107. ACC decides each helper call's outcome with a heuristic. A correction
      from Dave makes it `corrected`. A repeat call of the same agent type
      makes it `rerun`. Otherwise the outcome is `used`. Two prompts repeat
      when they share at least half of their words.
-112. The weekly advisor runs only when ACC holds at least ten helper records
+108. The weekly advisor runs only when ACC holds at least ten helper records
      from the last 90 days. A definition that Dave writes himself becomes a
      suggestion, so Apply works the same way for it.
-113. A trial passes when the recommended model reaches a 60% pass rate and
+109. A trial passes when the recommended model reaches a 60% pass rate and
      today's way did not pass more often. Costs tie when they agree to a
      hundredth of a cent, and the faster model wins a tie.
-114. ACC raises a finding when an adopted agent's live pass rate falls more
+110. ACC raises a finding when an adopted agent's live pass rate falls more
      than ten points below its trial. The check waits for at least five live
      calls with a known outcome.
-115. Helper calls that ACC recorded before milestone M14 carry no commit.
+111. Helper calls that ACC recorded before milestone M14 carry no commit.
      They can never be trial cases.
 
 #### Settings and accounts
 
-116. The GitHub volume fill contacts GitHub. `gh auth login --with-token`
+112. The GitHub volume fill contacts GitHub. `gh auth login --with-token`
      validates the token before it saves it.
-117. The fill refuses a volume that holds another login or both logins. A
+113. The fill refuses a volume that holds another login or both logins. A
      volume therefore never ends up with both accounts.
-118. Project skills reach sessions through a temporary local plugin under
+114. Project skills reach sessions through a temporary local plugin under
      `/tmp/acc/skills/` in the runtime container. This answers section 11,
      item 17.
-119. A task model pin stores an alias such as `sonnet`. The pin then follows
+115. A task model pin stores an alias such as `sonnet`. The pin then follows
      a change to the model IDs in Settings.
-120. A project-level model pin is not built. It waits on Dave's decision about
-     how a project pin relates to the project's provider setting.
-121. The model ID settings refuse a family alias such as `opus`. The session
+116. The model ID settings refuse a family alias such as `opus`. The session
      environment needs the full Vertex ID. A change to a model ID applies to
      new sessions.
-122. The effective setup view sends only names and counts to the browser. It
+117. The effective setup view sends only names and counts to the browser. It
      never starts a runtime.
 
 #### Runtimes
 
-123. The capability check has seven items, not the five in item 24. The two
+118. The capability check has seven items, not the five in item 23. The two
      added items compare the global `CLAUDE.md` and warn about exposed
      project folders.
-124. The idle timer never stops a container in which VS Code server
+119. The idle timer never stops a container in which VS Code server
      processes run. A container counts as started by ACC only while its
      `State.StartedAt` still matches the value that ACC recorded.
-125. A container definition can add only the `sf-config` and
+120. A container definition can add only the `sf-config` and
      `bitbucket-config` volumes. The core mounts always come from code.
-126. The project page offers an ACC container when the repo's dev container
+121. The project page offers an ACC container when the repo's dev container
      fails a capability check item. Discovery clears a pending container
      choice when the project no longer has a dev container.
-127. Confirming a container definition needs the preview's plan key. A stale
+122. Confirming a container definition needs the preview's plan key. A stale
      key gets the new preview, and ACC writes nothing.
 
 #### Gaps in the pages
 
-128. The new trial page saves a draft with the default models. Dave changes
+123. The new trial page saves a draft with the default models. Dave changes
      the models on the draft afterward.
-129. A suggestion's evidence does not link to the cited calls. No route
+124. A suggestion's evidence does not link to the cited calls. No route
      returns those records by ID in one call.
+
+#### Found while building M23 to M26
+
+125. The Bitbucket volume fill removes whatever already sits at the
+     credentials path, a file or a symlink, before it writes a fresh one.
+     The builder added this hardening on 2026-12-23. A planted symlink could
+     otherwise make the fill write the Bitbucket token through the symlink
+     to a path outside the volume (section 6.10, item 6).
+126. Every consumer of `accounts.identities` that would hand a placeholder
+     login or a placeholder commit name and email to a real action refuses
+     instead of running with the fake value. The refusing consumers are a
+     running task's or session's `gh` command, creation's `gh repo create`
+     and its `git config user.name` and `user.email`, cloning a project by
+     its GitHub origin, and filling a split GitHub login volume. A session or
+     an ACC container simply gets no `GIT_AUTHOR_NAME` or `GIT_AUTHOR_EMAIL`
+     while an account's identity is still the placeholder. Git's own commit
+     refusal therefore covers that case instead of a separate check (section
+     6.10, item 2).
+127. ACC reads the phone-push delay once, at the moment it schedules an
+     alert's timer. ACC never reads that delay again for the same alert.
+     Changing the delay on the settings page therefore changes the wait only
+     for an alert that is raised after the change (section 6.9).
+128. A pending phone push lives only in the server's memory. A restart drops
+     every push that was still waiting out its delay when the server
+     stopped. ACC sends no catch-up push for it when the server comes back.
+     The builder accepted this gap for a single-user local tool (section
+     6.9).
+129. Every small interactive control, such as a checkbox, a radio button, or
+     the sign-in terminal's "Keep it open" button, is 24 by 24 pixels. Two
+     such controls in a row also keep at least 24 pixels between them. Both
+     measurements meet WCAG 2.2's minimum target size (section 6.8).

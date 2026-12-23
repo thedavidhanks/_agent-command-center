@@ -9,7 +9,7 @@ across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
 ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
 by pointing ACC at its folder or its git origin.
 
-The app is built through Phase 6. The server lives in `src/server/`. The
+The app is built through Phase 7. The server lives in `src/server/`. The
 front end lives in `src/web/`. The tests live in `test/`. The design spec
 in
 [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
@@ -26,8 +26,8 @@ Work proceeds in phases (spec section 8):
    in section 6.5. Phase 2 is built.
 4. Phases 3 to 6 cover creation and catalog, files and branches, catching and
    improving agents, and agent trials. Phases 3 to 6 are built.
-5. Phase 7 covers phone alerts. It starts as a GitHub issue, and nobody has
-   filed that issue yet.
+5. Phase 7 covers phone alerts. It started as a GitHub issue. Dave approved
+   that issue as issue #1 before the build began. Phase 7 is built.
 
 ## Commands
 
@@ -83,6 +83,10 @@ Some tests reach real services, so they run only when a variable is set.
 6. `ACC_LIVE_MODEL` picks another model for the live tests.
    `ACC_M18_IMAGE` picks another image for the GitHub volume test.
    `ACC_SCREENS_DIR` picks the screenshot folder for the browser tests.
+   `ACC_PRIVATE_DEFAULTS` names the private defaults file, which supplies
+   Dave's real account, NAS, and Vertex project values outside the repo.
+7. `ACC_LIVE_PUSH=1` turns on the live ntfy test, `test/live-push.test.ts`,
+   together with `ACC_PUSH_TEST_TOPIC`, which names the topic it pushes to.
 
 `node deploy/smoke-test.mjs` tests the daily instance's image and compose
 file without touching the real daily instance.
