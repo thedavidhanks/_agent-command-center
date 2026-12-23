@@ -2,12 +2,27 @@
 //
 // It splits a command line into simple commands and each simple command into
 // words. It understands single quotes, double quotes, backslash escapes,
-// command separators, pipes, subshells, and command substitution. It does not
-// expand variables or globs. The baseline check uses it to find `git push`,
-// `gh pr merge`, and Salesforce deploys inside a longer command.
+// command separators, pipes, subshells, and command substitution. It also
+// knows the shell's reserved words, such as `if`, `then`, `do`, and `for`, so
+// the command after a keyword is found. It does not expand variables, braces,
+// or globs. The baseline check uses it to find `git push`, `gh pr merge`, and
+// Salesforce deploys inside a longer command.
 
 /** One simple command, such as `git push origin main`, as a list of words. */
 export type SimpleCommand = string[];
+
+/**
+ * Reserved words that come before a command, or that end a compound command.
+ * Bash knows them only as the first word of a command and only unquoted. The
+ * tokenizer drops them, so `if true; then git push; fi` yields `git push`.
+ */
+const KEYWORDS_BEFORE_COMMAND = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac', '!', 'coproc', '{', '}']);
+
+/**
+ * Reserved words whose header is not a command, such as `for b in main` or
+ * `case $x in`. The tokenizer drops the header up to the next separator.
+ */
+const HEADER_KEYWORDS = new Set(['for', 'select', 'case', 'function']);
 
 /**
  * Splits a command line into simple commands.
@@ -20,17 +35,31 @@ export function splitCommands(line: string): SimpleCommand[] {
   let words: string[] = [];
   let word = '';
   let inWord = false;
+  /** The word used quotes, an escape, or a substitution, so it can't be a keyword. */
+  let quoted = false;
+  /** The rest of the command is a `for` or `case` header. */
+  let header = false;
   const nested: string[] = [];
 
   const endWord = () => {
-    if (inWord) words.push(word);
+    if (inWord && !header) {
+      if (words.length === 0 && !quoted && KEYWORDS_BEFORE_COMMAND.has(word)) {
+        // The next word is the command.
+      } else if (words.length === 0 && !quoted && HEADER_KEYWORDS.has(word)) {
+        header = true;
+      } else {
+        words.push(word);
+      }
+    }
     word = '';
     inWord = false;
+    quoted = false;
   };
   const endCommand = () => {
     endWord();
     if (words.length > 0) out.push(words);
     words = [];
+    header = false;
   };
 
   let i = 0;
@@ -47,6 +76,7 @@ export function splitCommands(line: string): SimpleCommand[] {
       if (i + 1 < n) {
         word += line[i + 1];
         inWord = true;
+        quoted = true;
       }
       i += 2;
       continue;
@@ -57,12 +87,14 @@ export function splitCommands(line: string): SimpleCommand[] {
       const end = close === -1 ? n : close;
       word += line.slice(i + 1, end);
       inWord = true;
+      quoted = true;
       i = end + 1;
       continue;
     }
 
     if (c === '"') {
       i++;
+      quoted = true;
       while (i < n && line[i] !== '"') {
         if (line[i] === '\\' && i + 1 < n && '"\\$`\n'.includes(line[i + 1]!)) {
           if (line[i + 1] !== '\n') word += line[i + 1];
@@ -97,6 +129,7 @@ export function splitCommands(line: string): SimpleCommand[] {
       nested.push(line.slice(i + 2, end));
       word += line.slice(i, end + 1);
       inWord = true;
+      quoted = true;
       i = end + 1;
       continue;
     }
@@ -107,6 +140,7 @@ export function splitCommands(line: string): SimpleCommand[] {
       nested.push(line.slice(i + 1, end));
       word += line.slice(i, end + 1);
       inWord = true;
+      quoted = true;
       i = end + 1;
       continue;
     }

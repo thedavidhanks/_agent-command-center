@@ -231,21 +231,61 @@ Dave's next message in the task makes it active again.
 Marking the task done by hand does not publish `task.done`, because Dave already knows.
 The alert repeats after each finished reply, but the alerts module keeps one open alert per task.
 
+### How the baseline check works
+
+`checkBaseline()` in `src/server/prompts/baseline.ts` runs in two layers.
+
+1. Raw text checks run on the whole command string. They also run on the string without quotes and backslashes, and on the string with `%XX` escapes decoded.
+   1. Any text with the words `gh`, `pr`, and `merge` in that order is denied.
+   2. Any text with a GitHub merge path is denied. The paths are `/pulls/<n>/merge`, `/merges`, and `/merge-upstream`.
+      The GraphQL mutations `mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch`, and `createCommitOnBranch` are denied too.
+      So is the REST path of a protected branch's ref, such as `/git/refs/heads/main`.
+   3. Text with the word `push` and a protected branch name as a ref-like token is denied.
+      The protected names are the base branch, the default branch, `main`, and `master`.
+      The parser can clear this check. It does so only when it found a `git push`, resolved every part of the command, and found that each push goes to another branch.
+2. The parser splits the command with `src/server/prompts/shell-words.ts` and judges each simple command.
+   1. The tokenizer knows the shell's reserved words, such as `if`, `then`, `do`, `for`, and `case`, so it finds the command after a keyword.
+   2. A brace pattern in a push refspec is expanded, so `git push origin {main,x}` is judged as two refspecs.
+      A brace pattern in a command name or a git or gh subcommand counts as unresolved.
+   3. A command whose name comes from a variable, a substitution, or a brace pattern is always denied.
+   4. Runners such as `xargs`, `timeout`, `setsid`, and `strace` are opened to find the command they run.
+   5. HTTP clients are judged by method, URL, and body. The clients are `curl`, `wget`, `http`, `xh`, `curlie`, `aria2c`, and `lwp-request`.
+      A read is always allowed.
+      A write to a GitHub path that merges or moves a branch is denied. Examples are `/contents/`, `/git/refs`, and `/branches/<b>/protection`.
+      A write whose URL or GraphQL body ACC can't see is denied when the command names GitHub or a GitHub token.
+   6. `gh api` writes get the same judgement. `gh repo sync` is always denied.
+   7. `gh alias set` is denied when the text mentions a push, a merge, or a deploy. `gh alias import` is always denied, because ACC can't read the file.
+   8. `git config` and `git -c` are denied when they set an alias that mentions a push, a merge, or a deploy.
+      They are also denied when they set a remote's push refspec, or when they set `push.default` to anything other than `current`, `simple`, or `nothing`.
+   9. Inline interpreter code is denied when it mentions a push, a merge, or a deploy, even when split by quotes and `+`.
+      It is also denied when it makes an HTTP request and names GitHub, a token, or the environment.
+      It is also denied when it runs another program and names git, gh, sf, a shell, curl, or wget.
+   10. Decoded text, such as the output of `base64 -d` or `rev`, is denied when it goes to a shell or an interpreter.
+
 ### Baseline limits
 
-The PreToolUse hook denies a command when it can't resolve it and the text mentions a push, a merge, or a deploy.
-That covers substitutions, variables, `xargs` and similar runners, shells that read a script or input, and inline interpreter code.
 These limits remain.
 
 1. A git alias set in a config file, such as `git p` for `git push`, is not resolved.
-   An alias set on the command line with `git -c alias.p=push` is denied.
-2. `git -C <folder> push` is judged with the branch state of the command's working folder, not of `<folder>`.
+   An alias set by the agent with `git config`, `git -c`, or `gh alias set` is denied when it mentions a push or a merge.
+2. A gh alias that already exists in the runtime's gh config is not resolved.
+   For example, an existing alias `m` for `pr merge` would let `gh m 1` through.
+   ACC containers start with an empty gh config, so this applies to repo dev containers that share a gh login.
+3. `git -C <folder> push` is judged with the branch state of the command's working folder, not of `<folder>`.
    A push to a protected branch name is still denied, because the branch names are checked in the command.
    A plain `git push` in another repo uses the wrong upstream.
-3. A script file that an earlier command wrote is not read.
-   Running it with `bash file` is denied only when the command text mentions a push, a merge, or a deploy.
-4. A deny may hit a harmless command, such as `$EDITOR notes && git push origin feature`.
-   The agent then splits the command.
+4. A script file that an earlier command wrote is not read.
+   The command that writes the script is checked like any other, so a script that names a push and `main` in plain text is stopped at the write.
+   A script written in an obfuscated form and run later is not stopped.
+5. Programs that run code from their own config are not followed. Examples are `make`, `npm run`, and git hooks.
+6. An HTTP write with a hidden URL is allowed when the command names neither GitHub nor a token.
+   The program could still read `GH_TOKEN` from its environment.
+7. The raw text check for push and a protected branch has false positives. ACC accepts them, and the agent can reword the command or split it. Examples follow.
+   1. `echo git push origin main` is denied.
+   2. `git commit -m "do not git push origin main"` is denied.
+   3. A pull request command whose title mentions a push and whose base is `main` is denied unless it follows a resolved push in the same command.
+   4. `git log --grep=push main` is denied.
+8. Other denies may hit harmless commands, such as `$EDITOR notes && git push origin feature` or `gh alias import aliases.yml`.
 
 ## Database migrations
 
