@@ -16,7 +16,7 @@ import { parseAdvisorSuggestions, type AdvisorInput } from '../src/server/trials
 import { assertTrialIsolation, FORBIDDEN_ENV, FORBIDDEN_TARGETS, planTrialContainer } from '../src/server/trials/container.js';
 import { estimateTrial } from '../src/server/trials/estimate.js';
 import { parseGrade } from '../src/server/trials/grader.js';
-import { commandPathCheck, insideScratch, trialCommandCheck, trialToolCheck } from '../src/server/trials/guard.js';
+import { commandPathCheck, insideScratch, shellWords, trialCommandCheck, trialShellCheck, trialToolCheck } from '../src/server/trials/guard.js';
 import { recommend, resultsTable, trialPassed } from '../src/server/trials/results.js';
 import { ContainerTrialExecutor, trialEnv, type TrialRunRequest } from '../src/server/trials/runner.js';
 import { accAgentFile } from '../src/server/creation/selection.js';
@@ -229,9 +229,99 @@ describe('the trial guard keeps file tools inside the scratch checkout', () => {
       expect(commandPathCheck(cmd).allowed, cmd).toBe(false);
       expect(trialToolCheck('Bash', { command: cmd }).allowed, cmd).toBe(false);
     }
-    for (const cmd of ['git status', 'git diff HEAD -- src/routes.ts', 'git log --format=%H -n 3', 'cd /workspaces/trial && git status', 'git commit -m "Fix routes" > /dev/null']) {
+    for (const cmd of ['git status', 'git diff HEAD -- src/routes.ts', 'git log --format=%H -n 3']) {
       expect(trialToolCheck('Bash', { command: cmd }).allowed, cmd).toBe(true);
     }
+    // Chains and redirects are shell syntax, so even harmless ones are denied now.
+    for (const cmd of ['cd /workspaces/trial && git status', 'git commit -m "Fix routes" > /dev/null']) {
+      expect(trialToolCheck('Bash', { command: cmd }).allowed, cmd).toBe(false);
+    }
+  });
+
+  it('denies shell expansion and control syntax as a class', () => {
+    const bash = (command: string) => trialToolCheck('Bash', { command }).allowed;
+    // The verifier's reproduction: an unset variable would expand to nothing and leave an absolute path.
+    expect(bash('git commit --allow-empty -F $XYZZY/home/vscode/.config/gcloud/application_default_credentials.json')).toBe(false);
+    expect(bash('git commit --allow-empty -m x $XYZZY/home/vscode/.config/gcloud/application_default_credentials.json')).toBe(false);
+    expect(bash('git add ${NOPE}/home/vscode/.claude/settings.json')).toBe(false);
+    expect(bash('git add $PWD/..')).toBe(false);
+    expect(bash('git log `echo /etc`')).toBe(false);
+    expect(bash('git status; cat /etc/passwd')).toBe(false);
+    expect(bash('git status | head')).toBe(false);
+    expect(bash('git status & sleep 1')).toBe(false);
+    expect(bash('git show HEAD < /etc/passwd')).toBe(false);
+    expect(bash('git log --oneline > out.txt')).toBe(false);
+    expect(bash('git add src/{a,b}.ts')).toBe(false);
+    expect(bash('git add $(cat list)')).toBe(false);
+    expect(bash('git status\ncat /etc/passwd')).toBe(false);
+    expect(bash('git status\rcat x')).toBe(false);
+    expect(bash('git add src\\a.ts')).toBe(false);
+    expect(bash('git add ~/x')).toBe(false);
+    expect(bash('git add ~')).toBe(false);
+    // A "~" after a slash is never a revision suffix, so it is denied too.
+    expect(bash('git diff HEAD -- src/~x')).toBe(false);
+    expect(bash('git add "src/a.ts')).toBe(false);
+    expect(bash('git add src/*.ts')).toBe(false);
+  });
+
+  it('allows only git commands and options from the list', () => {
+    const bash = (command: string) => trialToolCheck('Bash', { command }).allowed;
+    for (const cmd of [
+      'git status',
+      'git status --short',
+      'git diff HEAD~1',
+      'git diff HEAD~1..HEAD --stat',
+      'git diff --cached',
+      'git add src/a.ts',
+      'git add -A',
+      'git commit -m "Fix the parser"',
+      "git commit -am 'Fix the parser'",
+      'git log --oneline -5',
+      'git log -n 3 --format="%h %s"',
+      'git show HEAD:src/routes.ts',
+      'git show HEAD~2 --stat',
+      'git --no-pager log --oneline -3',
+    ]) {
+      expect(bash(cmd), cmd).toBe(true);
+    }
+    for (const cmd of [
+      // A commit message file is not needed, because -m covers it, so -F is denied even inside the checkout.
+      'git commit -F notes/message.txt',
+      'git commit --file=notes/message.txt',
+      'git commit -t template.txt',
+      'git commit --template=template.txt',
+      'git commit -C HEAD',
+      'git add --pathspec-from-file=list.txt',
+      'git commit --pathspec-from-file=list.txt -m x',
+      'git log --output=x',
+      'git diff --output=x',
+      'git diff -O order.txt',
+      'git diff -Oorder.txt',
+      'git diff --no-index a b',
+      'git diff --ext-diff',
+      'git -c core.pager=cat log',
+      'git -C /home/vscode/.claude log',
+      'git push origin main',
+      'git config user.name x',
+      'git checkout main',
+      'cat README.md',
+      'ls',
+      'git log --author=~x',
+      'git add ../outside.txt',
+      'git add /home/vscode/.claude/settings.json',
+      'git show HEAD:../../etc/passwd',
+      'git status -- /etc',
+      'git commit -m',
+    ]) {
+      expect(bash(cmd), cmd).toBe(false);
+    }
+  });
+
+  it('splits words with quotes', () => {
+    expect(shellWords('git commit -m "Fix the parser" -q')).toEqual(['git', 'commit', '-m', 'Fix the parser', '-q']);
+    expect(shellWords("git log --format='%h %s'")).toEqual(['git', 'log', '--format=%h %s']);
+    expect(shellWords('git commit -m "open')).toBeNull();
+    expect(trialShellCheck('git commit -m ""').allowed).toBe(true);
   });
 
   it('follows symlinks in the local scratch folder', () => {
