@@ -10,7 +10,7 @@ import type { DockerClient, ExecOptions, ExecResult } from '../src/server/sessio
 import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type SessionEnvInput } from '../src/server/sessions/environment.js';
 import { AsyncQueue } from '../src/server/sessions/message-queue.js';
 import { parseRepoState } from '../src/server/sessions/repo-state.js';
-import type { RuntimeHandle } from '../src/server/sessions/runtime-port.js';
+import { adaptRuntimeHandle, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
 import { createDockerSpawner, SDK_ADDED_ENV } from '../src/server/sessions/spawn.js';
 import { runtimeCwd } from '../src/server/sessions/manager.js';
 import { buildSystemPromptAppend } from '../src/server/sessions/system-prompt.js';
@@ -220,6 +220,22 @@ describe('BinaryDelivery', () => {
 });
 
 describe('small helpers', () => {
+  it('adapts an M2 runtime handle', () => {
+    const h = adaptRuntimeHandle({
+      kind: 'devcontainer',
+      containerId: 'abc123',
+      containerName: 'vsc-demo',
+      remoteUser: 'node',
+      workspaceFolder: '/workspaces/repo',
+      projectFolder: '/workspaces/repo/sub',
+      arch: 'arm64',
+      libc: 'glibc',
+    });
+    expect(h).toEqual({ container: 'vsc-demo', remoteUser: 'node', workdir: '/workspaces/repo/sub', arch: 'arm64', libc: 'glibc', kind: 'devcontainer' });
+    expect(adaptRuntimeHandle({ containerId: 'id1', remoteUser: 'vscode', workspaceFolder: '/w', arch: 'x64', libc: 'musl' }).container).toBe('id1');
+    expect(() => adaptRuntimeHandle({ remoteUser: 'u', arch: 'x64', libc: 'glibc' })).toThrow();
+  });
+
   it('parses repo state', () => {
     expect(parseRepoState('branch=feat\nupstream=origin/feat\ndefault=origin/main\nsf=dev\n')).toEqual({
       currentBranch: 'feat',

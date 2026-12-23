@@ -208,7 +208,7 @@ export class SessionManager {
       .then(async () => {
         const l = await this.ensureLive(id);
         l.queue.push(userMessage);
-        this.o.runtime.markActivity(l.projectId);
+        this.o.runtime.markActivity?.(l.projectId);
       })
       .catch((err: unknown) => {
         const msg = errorText(err);
@@ -263,6 +263,11 @@ export class SessionManager {
   async close(id: number): Promise<void> {
     const live = this.live.get(id);
     if (!live) return;
+    // Ending stdin mid-reply would lose output: the docker proxy cuts the
+    // stream about 0.5 seconds after stdin closes. Stop the reply first.
+    const row = this.store.row(id);
+    if (row && (row.state === 'running' || row.state === 'waiting')) await this.stop(id);
+    if (this.live.get(id) !== live) return;
     live.closing = true;
     this.clearIdleTimer(live);
     live.queue.end();
@@ -469,7 +474,7 @@ export class SessionManager {
       content: msg,
     });
     this.o.bus.publish('conversation.message', { conversationId: id, message: stored });
-    this.o.runtime.markActivity(live.projectId);
+    this.o.runtime.markActivity?.(live.projectId);
 
     const row = this.store.row(id);
     if (!row) return;
@@ -669,6 +674,10 @@ export class SessionManager {
     const previous = this.store.setState(id, state, error);
     if (previous === null) return;
     const row = this.store.row(id)!;
+    // M2's idle timer must not stop a runtime while a conversation works in it.
+    const busy = (s: ConversationState) => s === 'running' || s === 'waiting';
+    if (busy(state) && !busy(previous)) this.o.runtime.conversationActive?.(row.project_id, id);
+    if (!busy(state) && busy(previous)) this.o.runtime.conversationIdle?.(row.project_id, id);
     if (previous !== state || error !== undefined) {
       this.o.bus.publish('conversation.state', { conversationId: id, projectId: row.project_id, state, previous, error: row.last_error });
     }

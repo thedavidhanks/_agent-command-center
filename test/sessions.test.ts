@@ -164,6 +164,7 @@ describe('session manager', () => {
     expect(messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
     expect(ofType('conversation.message')).toHaveLength(4);
     expect(ofType('conversation.state').map((e) => (e.data as { state: string }).state)).toEqual(['running', 'idle']);
+    expect(runtime.conversationEvents).toEqual([`active:${alphaId}:${id}`, `idle:${alphaId}:${id}`]);
     expect(ofType('conversation.usage').length).toBeGreaterThan(0);
 
     // A second turn in the same process: the result's counts start at the

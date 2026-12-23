@@ -33,7 +33,57 @@ export interface RuntimeProvider {
   /** Starts the project's runtime when needed and returns it. */
   ensureRunning(projectId: number): Promise<RuntimeHandle>;
   /** Tells the runtime manager that the project's runtime is in use, so it does not stop it. */
-  markActivity(projectId: number): void;
+  markActivity?(projectId: number): void;
+  /** A conversation started working in the runtime. M2's idle timer waits while any conversation is active. */
+  conversationActive?(projectId: number, conversationId: number): void;
+  /** A conversation went idle or ended. */
+  conversationIdle?(projectId: number, conversationId: number): void;
+}
+
+/**
+ * The fields of M2's RuntimeHandle (branch acc/m2-runtime, src/server/runtime/)
+ * that sessions use. M2's handle names the folder and container differently.
+ */
+export interface M2RuntimeHandleLike {
+  kind?: 'devcontainer' | 'acc' | string;
+  containerId?: string;
+  containerName?: string;
+  remoteUser: string;
+  /** The project's folder inside the container. */
+  projectFolder?: string;
+  /** The workspace folder inside the container. */
+  workspaceFolder?: string;
+  arch: 'x64' | 'arm64';
+  libc: 'glibc' | 'musl';
+}
+
+/** Converts M2's handle to the session manager's handle. */
+export function adaptRuntimeHandle(h: M2RuntimeHandleLike, inheritedEnv?: Record<string, string>): RuntimeHandle {
+  const container = h.containerName || h.containerId;
+  const workdir = h.projectFolder || h.workspaceFolder;
+  if (!container || !workdir) throw new Error('The runtime handle names no container or no folder');
+  return {
+    container,
+    remoteUser: h.remoteUser,
+    workdir,
+    arch: h.arch,
+    libc: h.libc,
+    kind: h.kind === 'devcontainer' ? 'devcontainer' : 'acc',
+    ...(inheritedEnv ? { inheritedEnv } : {}),
+  };
+}
+
+/** Wraps an M2-style runtime manager as a RuntimeProvider. */
+export function adaptRuntimeManager(m: {
+  ensureRunning(projectId: number): Promise<M2RuntimeHandleLike>;
+  conversationActive?(projectId: number, conversationId: number): void;
+  conversationIdle?(projectId: number, conversationId: number): void;
+}): RuntimeProvider {
+  return {
+    ensureRunning: async (projectId) => adaptRuntimeHandle(await m.ensureRunning(projectId)),
+    conversationActive: (p, c) => m.conversationActive?.(p, c),
+    conversationIdle: (p, c) => m.conversationIdle?.(p, c),
+  };
 }
 
 /** The provider to use until the runtime manager is merged. It refuses every request. */
@@ -47,11 +97,19 @@ export class UnavailableRuntimeProvider implements RuntimeProvider {
 /** A provider that always returns the same container. Tests and manual trials use it. */
 export class StaticRuntimeProvider implements RuntimeProvider {
   readonly activity: number[] = [];
+  /** `active:<project>:<conversation>` and `idle:<project>:<conversation>` entries, in order. */
+  readonly conversationEvents: string[] = [];
   constructor(private readonly handle: RuntimeHandle | ((projectId: number) => RuntimeHandle)) {}
   async ensureRunning(projectId: number): Promise<RuntimeHandle> {
     return typeof this.handle === 'function' ? this.handle(projectId) : this.handle;
   }
   markActivity(projectId: number): void {
     this.activity.push(projectId);
+  }
+  conversationActive(projectId: number, conversationId: number): void {
+    this.conversationEvents.push(`active:${projectId}:${conversationId}`);
+  }
+  conversationIdle(projectId: number, conversationId: number): void {
+    this.conversationEvents.push(`idle:${projectId}:${conversationId}`);
   }
 }
