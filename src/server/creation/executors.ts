@@ -103,7 +103,21 @@ export function run(
   });
 }
 
-/** SSH options that never prompt and that keep ACC's known hosts next to its key. */
+/** The name ACC gives its own known-hosts file, kept next to the NAS key (milestone M23). */
+export const NAS_KNOWN_HOSTS_NAME = 'acc_known_hosts';
+
+/** The known-hosts file ACC keeps next to a given key file. */
+export function knownHostsPathFor(keyPath: string): string {
+  return path.join(path.dirname(keyPath), NAS_KNOWN_HOSTS_NAME);
+}
+
+/**
+ * SSH options that never prompt and that trust only the host key Dave pinned
+ * in Settings (milestone M23, spec section 12, item 73). `StrictHostKeyChecking=yes`
+ * refuses any host key that is not already in that file, including the first
+ * one ever seen, so a changed or unpinned key fails instead of being
+ * accepted silently.
+ */
 export function sshOptions(keyPath: string): string[] {
   return [
     '-i',
@@ -113,9 +127,9 @@ export function sshOptions(keyPath: string): string[] {
     '-o',
     'IdentitiesOnly=yes',
     '-o',
-    'StrictHostKeyChecking=accept-new',
+    'StrictHostKeyChecking=yes',
     '-o',
-    `UserKnownHostsFile=${path.join(path.dirname(keyPath), 'acc_known_hosts')}`,
+    `UserKnownHostsFile=${knownHostsPathFor(keyPath)}`,
     '-o',
     'ConnectTimeout=10',
   ];

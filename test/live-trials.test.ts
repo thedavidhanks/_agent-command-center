@@ -74,7 +74,7 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
       sweep: () => real.sweep(),
       removeForTrial: (id) => real.removeForTrial(id),
     };
-    const caller = new StructuredCaller({ projectId: process.env.ANTHROPIC_VERTEX_PROJECT_ID || 'rice-tti-pocs', region: process.env.CLOUD_ML_REGION || 'global' });
+    const caller = new StructuredCaller({ projectId: process.env.ANTHROPIC_VERTEX_PROJECT_ID || 'your-gcp-project', region: process.env.CLOUD_ML_REGION || 'global' });
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
       gitRunner: g.runner,

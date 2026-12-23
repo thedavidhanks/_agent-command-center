@@ -36,8 +36,8 @@ import { mergeBundles, normalizeRules, validateRule, validateRules } from '../ca
 import type { Db } from '../db/index.js';
 import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
 import type { ProjectsStore } from '../projects-store.js';
-import { GITHUB_LOGINS } from '../runtime/index.js';
 import { resolveSelection } from '../creation/selection.js';
+import type { Settings } from '../settings.js';
 import { unifiedDiff } from './diff.js';
 
 export interface ProjectSettingsDeps {
@@ -45,6 +45,7 @@ export interface ProjectSettingsDeps {
   bus: EventBus;
   store: ProjectsStore;
   catalog: CatalogService;
+  settings: Settings;
 }
 
 const SETTINGS = '.claude/settings.json';
@@ -178,13 +179,14 @@ export class ProjectSettingsService {
       },
       provider: parseProvider(row.provider_json),
       account: project.account,
-      githubLogin: project.account === 'none' ? null : GITHUB_LOGINS[project.account],
+      githubLogin: project.account === 'none' ? null : this.deps.settings.get('accounts.identities')[project.account].login,
       remote: project.gitRemote,
       runtime: { choice: project.runtime, template: row.runtime_template, addons: safeList(row.runtime_addons_json) },
       rules: this.rules(projectId),
       permissionRules: this.permissionRules(projectId),
       productionTargets: parseTargets(row.production_targets_json),
       creation: this.creation(projectId),
+      leadModel: row.model_pin,
     };
   }
 
@@ -193,9 +195,10 @@ export class ProjectSettingsService {
     production_targets_json: string;
     runtime_template: string | null;
     runtime_addons_json: string;
+    model_pin: string | null;
   } {
     return this.deps.db
-      .prepare('SELECT provider_json, production_targets_json, runtime_template, runtime_addons_json FROM projects WHERE id = ?')
+      .prepare('SELECT provider_json, production_targets_json, runtime_template, runtime_addons_json, model_pin FROM projects WHERE id = ?')
       .get(projectId) as never;
   }
 
@@ -546,6 +549,22 @@ export class ProjectSettingsService {
     const after = parseProvider(raw);
     this.changed(projectId, ['provider']);
     return { provider: after, changes: JSON.stringify(before) === JSON.stringify(after) ? [] : [{ field: 'provider', before, after }] };
+  }
+
+  /**
+   * Sets the project's lead model, or null to use the default (milestone M23).
+   * A task's own model pin still wins over this when both are set
+   * (`sessions/manager.ts`: `row.model ?? task?.modelPin ?? project.modelPin ?? ...`).
+   */
+  setLeadModel(projectId: number, model: string | null): { leadModel: string | null; changes: FieldChange[] } {
+    this.project(projectId);
+    const before = this.row(projectId).model_pin;
+    const trimmed = typeof model === 'string' ? model.trim() : null;
+    if (trimmed && !MODEL.test(trimmed)) throw new InvalidInputError('The lead model has a character that is not allowed.');
+    const after = trimmed || null;
+    this.deps.db.prepare('UPDATE projects SET model_pin = ?, updated_at = ? WHERE id = ?').run(after, new Date().toISOString(), projectId);
+    this.changed(projectId, ['leadModel']);
+    return { leadModel: after, changes: before === after ? [] : [{ field: 'leadModel', before, after }] };
   }
 
   private changed(projectId: number, fields: string[]): void {

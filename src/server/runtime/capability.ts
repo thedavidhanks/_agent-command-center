@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { CapabilityItem, CapabilityResult, CheckStatus } from '../../shared/runtime.js';
 import type { Account } from '../../shared/types.js';
-import { GITHUB_LOGINS, VSCODE_HOME, type VolumeNames } from './constants.js';
+import { VSCODE_HOME, type VolumeNames } from './constants.js';
 import type { Definition } from './definitions.js';
 import { hostRelative } from './devcontainer.js';
 import type { MountInfo } from './docker.js';
@@ -21,6 +21,8 @@ export interface CapabilityFacts {
   env: Record<string, string>;
   account: Account;
   volumes: VolumeNames;
+  /** The GitHub login of each account, from Settings (milestone M23). */
+  githubLogins: Record<'personal' | 'work', string>;
   /** The project's ACC definition, when it has one or Dave picked a template. */
   accDefinition: Pick<Definition, 'template' | 'addons' | 'mounts'> | null;
   /** The global CLAUDE.md inside the container, or null when it has none. */
@@ -128,9 +130,9 @@ export function evaluateCapability(f: CapabilityFacts): CapabilityResult {
           : item('github', title, 'pass', 'The project uses no GitHub account.'),
       );
     } else {
-      const login = GITHUB_LOGINS[f.account];
+      const login = f.githubLogins[f.account];
       const otherAccount = f.account === 'work' ? 'personal' : 'work';
-      const otherLogin = GITHUB_LOGINS[otherAccount];
+      const otherLogin = f.githubLogins[otherAccount];
       if (!f.probe.tools.gh) {
         items.push(item('github', title, 'fail', `The container has no GitHub CLI, so ACC can't fetch the token for ${login}.`));
       } else if (!m) {

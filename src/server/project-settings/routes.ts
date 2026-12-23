@@ -106,6 +106,16 @@ export const projectSettingsRoutes: FastifyPluginAsync<ProjectSettingsRoutesOpti
     async (req) => svc.setProvider(idOf(req.params.id), req.body.provider),
   );
 
+  app.put<P & { Body: { leadModel: string | null } }>(
+    `${base}/lead-model`,
+    {
+      schema: {
+        body: { type: 'object', additionalProperties: false, required: ['leadModel'], properties: { leadModel: { type: ['string', 'null'], maxLength: 100 } } },
+      },
+    },
+    async (req) => svc.setLeadModel(idOf(req.params.id), req.body.leadModel),
+  );
+
   app.put<P & { Body: { targets: ProductionTarget[] } }>(
     `${base}/production-targets`,
     {

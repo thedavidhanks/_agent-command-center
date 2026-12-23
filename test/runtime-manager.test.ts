@@ -73,7 +73,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
         { Type: 'volume', Source: '/v', Name: 'gcloud-config', Destination: '/home/vscode/.config/gcloud', RW: true },
         { Type: 'volume', Source: '/v', Name: 'gh-config', Destination: '/home/vscode/.config/gh', RW: true },
       ],
-      probe: { logins: { thedavidhanks: true, 'rice-dh55': true } },
+      probe: { logins: { 'your-personal-login': true, 'your-work-login': true } },
       claudeMd: '# global rules\n',
       gitDubious: true,
     });
@@ -116,7 +116,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
 
     it('recommends an ACC container when an item fails', async () => {
       addRepoContainer({ user: 'node' });
-      fake.find('vsc-alpha')!.probe = { home: '/home/node', logins: { thedavidhanks: true } };
+      fake.find('vsc-alpha')!.probe = { home: '/home/node', logins: { 'your-personal-login': true } };
       const result = await ctx.runtime.checkCapability(id('alpha'));
       expect(result.overall).toBe('fail');
       expect((await ctx.runtime.status(id('alpha'))).recommended).toBe('acc');

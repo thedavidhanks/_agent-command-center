@@ -7,10 +7,9 @@
 //      the tool. Newer models, such as Claude Opus 5.5, reject a forced tool
 //      choice with a 400, so the judge uses "auto".
 //   3. ACC never sets `strict: true` on the tool. Vertex counts strict tools
-//      as structured outputs, and the organization policy of project
-//      rice-tti-pocs rejects structured outputs for claude-opus-5-5 with a
-//      400 (found by the live test on 2026-12-23). ACC checks the tool input
-//      itself instead.
+//      as structured outputs, and the Vertex project's organization policy
+//      rejects structured outputs for claude-opus-5-5 with a 400 (found by
+//      the live test on 2026-12-23). ACC checks the tool input itself instead.
 import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 
 export interface StructuredTool {

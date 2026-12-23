@@ -12,7 +12,7 @@ web
 
 ## Users
 
-1. Dave Hanks is the only user (spec section 2).
+1. Dave is the only user (spec section 2).
 2. He runs Claude Code agents across about 60 folders in `~/workspace`.
 3. He keeps ACC open in a browser tab all day, beside VS Code and his other work tools (inferred).
 4. He uses a Windows 11 desktop and a MacBook Air M2.

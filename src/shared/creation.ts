@@ -123,6 +123,27 @@ export interface NasTestResult {
   basePathExists: boolean | null;
 }
 
+// ---- NAS host key pinning (milestone M23, spec section 12, item 73) ----
+
+/** One SSH host key, as a ready-to-write known_hosts line. */
+export interface ScannedHostKey {
+  keyType: string;
+  /** The OpenSSH "SHA256:..." fingerprint. */
+  fingerprint: string;
+  line: string;
+}
+
+export type HostKeyCheckStatus = 'no-key' | 'match' | 'changed' | 'scan-failed';
+
+export interface HostKeyCheckResult {
+  status: HostKeyCheckStatus;
+  /** True only when the NAS's current key matches the one Dave trusted. */
+  ok: boolean;
+  message: string;
+  pinned: ScannedHostKey | null;
+  scanned: ScannedHostKey | null;
+}
+
 // ---- Project settings (spec section 6.12, items 4 and 5) ----
 
 export interface ProductionTarget {
@@ -204,6 +225,11 @@ export interface ProjectSettingsView {
   productionTargets: ProductionTarget[];
   /** The creation record for a project that ACC created. */
   creation: { remoteKind: 'nas' | 'github' | 'bitbucket'; remoteUrl: string | null; status: string; createdAt: string } | null;
+  /**
+   * The project's lead model, or null to use the default (milestone M23). A
+   * task's own model pin still wins over this one when both are set.
+   */
+  leadModel: string | null;
 }
 
 /** A change to a project's files. Every field is optional. */

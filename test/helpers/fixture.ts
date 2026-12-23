@@ -83,7 +83,7 @@ export function makeFixture(): Fixture {
 export function buildStandardWorkspace(f: Fixture): void {
   f.write('alpha/CLAUDE.md', '# Alpha\nA tool that tracks climbing routes.');
   f.write('alpha/.devcontainer/devcontainer.json', '{}');
-  f.write('alpha/.git/config', '[remote "origin"]\n\turl = https://user:secret@github.com/thedavidhanks/alpha.git\n');
+  f.write('alpha/.git/config', '[remote "origin"]\n\turl = https://user:secret@github.com/octo-personal/alpha.git\n');
   f.write('alpha/.claude/worktrees/issue-1/CLAUDE.md', '# copy');
   f.write('alpha/node_modules/pkg/CLAUDE.md', '# not a project');
 

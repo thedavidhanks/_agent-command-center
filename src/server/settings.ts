@@ -1,13 +1,25 @@
 // Settings stored as JSON in the settings table, with defaults.
+//
+// The repo is public, so its code ships only placeholder personal details
+// (spec section 12, item 70, and milestone M23). Dave's real values live in a
+// private defaults file outside the repo. loadPrivateDefaults reads that file
+// at startup, and its values become the defaults for any setting Dave has not
+// saved. A value Dave saves on a settings page always wins over both the
+// private file and the placeholder.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Db } from './db/index.js';
 
 /**
- * Default settings. The model IDs were confirmed on 2026-12-23 against Vertex
- * project rice-tti-pocs in region global (spec section 11, item 15):
+ * Default settings. The model IDs were confirmed on 2026-12-23 against a
+ * Vertex project in region global (spec section 11, item 15):
  *   1. claude-haiku-4-5 works. claude-haiku-5-5 and claude-haiku-5 return 404.
  *   2. claude-sonnet-5 works. The Phase 2 spikes also confirmed claude-sonnet-5-6,
  *      which the spikes recommend as the default (spike section 5).
  *   3. claude-opus-5-5 works.
+ *
+ * Every account, login, NAS, and GCP project value below is a placeholder.
+ * loadPrivateDefaults below explains where the real values come from.
  */
 export const DEFAULT_SETTINGS = {
   'models.haiku': 'claude-haiku-4-5',
@@ -26,25 +38,20 @@ export const DEFAULT_SETTINGS = {
    * it (spec section 6.10, item 2, and milestone M19). The add preview
    * suggests that account, and Dave can change the account later.
    */
-  'accounts.ownerMap': {
-    thedavidhanks: 'personal',
-    'rice-dh55': 'work',
-    ricews: 'work',
-  } as Record<string, 'personal' | 'work'>,
+  'accounts.ownerMap': {} as Record<string, 'personal' | 'work'>,
   /**
    * The NAS git remote (spec section 6.11, item 5, and section 12, item 12).
-   * The defaults come from the existing meal-planner remote.
    */
-  'nas.host': '192.168.1.85',
-  'nas.user': 'dphanks',
+  'nas.host': 'your-nas-host',
+  'nas.user': 'your-nas-user',
   'nas.port': 22,
-  'nas.basePath': '/volume1/Backup/git-workspace',
+  'nas.basePath': '/volume1/git-workspace',
   /**
    * The default model provider (spec section 6.14, item 2). A null model means
    * the model rules choose it.
    */
   'sessions.defaultProvider': {
-    env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs', CLOUD_ML_REGION: 'global' },
+    env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global' },
     model: null,
   } as { env: Record<string, string>; model: string | null },
   /** CLAUDE_CODE_SUBAGENT_MODEL. An alias maps to the models.* ID (spec section 6.20, item 7). */
@@ -55,26 +62,182 @@ export const DEFAULT_SETTINGS = {
   'sessions.idleCloseMinutes': 30,
   /** GitHub logins and commit identities for each account (spec section 2, item 5, and 6.10). */
   'accounts.identities': {
-    personal: { login: 'thedavidhanks', name: 'David Hanks', email: 'dphanks@gmail.com' },
-    work: { login: 'rice-dh55', name: 'David Hanks', email: 'dh55@rice.edu' },
+    personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
+    work: { login: 'your-work-login', name: 'Your Name', email: 'you@work.example' },
   } as Record<'personal' | 'work', { login: string; name: string; email: string }>,
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
 export type SettingValue<K extends SettingKey> = (typeof DEFAULT_SETTINGS)[K];
 
+/**
+ * The shape of the private defaults file (milestone M23). Every field is
+ * optional, and an unknown top-level or nested key is ignored, so Dave's file
+ * can grow without a release. See docs/build/DEVELOPING.md for the full shape
+ * and an example with placeholder values.
+ */
+export interface PrivateDefaultsFile {
+  accounts?: {
+    personal?: { login?: string; name?: string; email?: string };
+    work?: { login?: string; name?: string; email?: string };
+  };
+  /** Extra entries for accounts.ownerMap (spec section 6.10, item 2). */
+  ownerMap?: Record<string, 'personal' | 'work'>;
+  nas?: { host?: string; user?: string; port?: number; basePath?: string };
+  /** ANTHROPIC_VERTEX_PROJECT_ID for the default provider (spec section 6.14, item 2). */
+  vertexProjectId?: string;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Reads only `login`, `name`, and `email` off `v` and drops everything else,
+ * so an unknown nested key (such as `accounts.personal.extra`) never reaches
+ * the merged settings. Throws only when a field that is present has the
+ * wrong shape.
+ */
+function cleanIdentityPatch(v: unknown): { login?: string; name?: string; email?: string } {
+  if (!isPlainObject(v)) throw new Error('must be an object with login, name, and email strings');
+  const out: { login?: string; name?: string; email?: string } = {};
+  for (const field of ['login', 'name', 'email'] as const) {
+    const value = v[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw new Error(`"${field}" must be a string`);
+    out[field] = value;
+  }
+  return out;
+}
+
+/** Parses and validates the raw JSON of a private defaults file. Throws on any shape problem. */
+export function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
+  if (!isPlainObject(raw)) throw new Error('the top level must be a JSON object');
+  const out: PrivateDefaultsFile = {};
+
+  if (raw.accounts !== undefined) {
+    if (!isPlainObject(raw.accounts)) throw new Error('"accounts" must be an object');
+    const accounts: NonNullable<PrivateDefaultsFile['accounts']> = {};
+    for (const key of ['personal', 'work'] as const) {
+      const v = raw.accounts[key];
+      if (v === undefined) continue;
+      try {
+        accounts[key] = cleanIdentityPatch(v);
+      } catch (err) {
+        throw new Error(`"accounts.${key}" ${(err as Error).message}`);
+      }
+    }
+    out.accounts = accounts;
+  }
+
+  if (raw.ownerMap !== undefined) {
+    if (!isPlainObject(raw.ownerMap)) throw new Error('"ownerMap" must be an object');
+    const map: Record<string, 'personal' | 'work'> = {};
+    for (const [k, v] of Object.entries(raw.ownerMap)) {
+      if (v === 'personal' || v === 'work') map[k] = v;
+    }
+    out.ownerMap = map;
+  }
+
+  if (raw.nas !== undefined) {
+    if (!isPlainObject(raw.nas)) throw new Error('"nas" must be an object');
+    const n = raw.nas;
+    out.nas = {
+      host: typeof n.host === 'string' ? n.host : undefined,
+      user: typeof n.user === 'string' ? n.user : undefined,
+      port: typeof n.port === 'number' ? n.port : undefined,
+      basePath: typeof n.basePath === 'string' ? n.basePath : undefined,
+    };
+  }
+
+  if (raw.vertexProjectId !== undefined) {
+    if (typeof raw.vertexProjectId !== 'string') throw new Error('"vertexProjectId" must be a string');
+    out.vertexProjectId = raw.vertexProjectId;
+  }
+
+  return out;
+}
+
+/**
+ * Reads ACC's private defaults file, if Dave made one (milestone M23). The
+ * file lives outside the repo, in the data dir's Docker volume, so git never
+ * sees it. A missing file is normal: every setting then keeps its placeholder
+ * default. A file that exists but has the wrong shape logs one warning and is
+ * ignored, so a bad file can never crash ACC.
+ */
+export function loadPrivateDefaults(
+  filePath: string,
+  log: (msg: string, extra?: Record<string, unknown>) => void = () => {},
+): PrivateDefaultsFile | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const raw: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
+    return parsePrivateDefaults(raw);
+  } catch (err) {
+    log(`ACC could not use the private defaults file at ${filePath}, so it falls back to placeholder defaults. ${(err as Error).message}`, { filePath });
+    return null;
+  }
+}
+
+/** Where ACC looks for the private defaults file: ACC_PRIVATE_DEFAULTS, else <dataDir>/private-defaults.json. */
+export function privateDefaultsPath(dataDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  return env.ACC_PRIVATE_DEFAULTS?.trim() || path.join(dataDir, 'private-defaults.json');
+}
+
+/** Overlays a private defaults file onto the placeholder defaults. A missing file changes nothing. */
+function mergeDefaults(file: PrivateDefaultsFile | null): typeof DEFAULT_SETTINGS {
+  if (!file) return DEFAULT_SETTINGS;
+  const out = { ...DEFAULT_SETTINGS };
+
+  if (file.accounts) {
+    const identities = { ...DEFAULT_SETTINGS['accounts.identities'] };
+    for (const key of ['personal', 'work'] as const) {
+      const patch = file.accounts[key];
+      if (patch) identities[key] = { ...identities[key], ...patch };
+    }
+    out['accounts.identities'] = identities;
+  }
+
+  if (file.ownerMap && Object.keys(file.ownerMap).length > 0) {
+    out['accounts.ownerMap'] = { ...DEFAULT_SETTINGS['accounts.ownerMap'], ...file.ownerMap };
+  }
+
+  if (file.nas) {
+    out['nas.host'] = file.nas.host ?? out['nas.host'];
+    out['nas.user'] = file.nas.user ?? out['nas.user'];
+    out['nas.port'] = file.nas.port ?? out['nas.port'];
+    out['nas.basePath'] = file.nas.basePath ?? out['nas.basePath'];
+  }
+
+  if (file.vertexProjectId) {
+    out['sessions.defaultProvider'] = {
+      ...DEFAULT_SETTINGS['sessions.defaultProvider'],
+      env: { ...DEFAULT_SETTINGS['sessions.defaultProvider'].env, ANTHROPIC_VERTEX_PROJECT_ID: file.vertexProjectId },
+    };
+  }
+
+  return out;
+}
+
 export class Settings {
-  constructor(private readonly db: Db) {}
+  private readonly defaults: typeof DEFAULT_SETTINGS;
+
+  constructor(
+    private readonly db: Db,
+    privateDefaults: PrivateDefaultsFile | null = null,
+  ) {
+    this.defaults = mergeDefaults(privateDefaults);
+  }
 
   get<K extends SettingKey>(key: K): SettingValue<K> {
     const row = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').get(key) as
       | { value_json: string }
       | undefined;
-    if (!row) return DEFAULT_SETTINGS[key];
+    if (!row) return this.defaults[key];
     try {
       return JSON.parse(row.value_json) as SettingValue<K>;
     } catch {
-      return DEFAULT_SETTINGS[key];
+      return this.defaults[key];
     }
   }
 
@@ -88,10 +251,44 @@ export class Settings {
   }
 
   all(): { [K in SettingKey]: SettingValue<K> } {
-    const out = { ...DEFAULT_SETTINGS };
-    for (const key of Object.keys(DEFAULT_SETTINGS) as SettingKey[]) {
+    const out = { ...this.defaults };
+    for (const key of Object.keys(this.defaults) as SettingKey[]) {
       (out as Record<string, unknown>)[key] = this.get(key);
     }
     return out;
   }
+
+  /**
+   * Which values that matter for a real daily instance are still the
+   * ship-time placeholder (milestone M23, upgrade safety). An instance that
+   * never saved a value and has no private defaults file shows these as
+   * placeholders, which the Settings page and Home must warn about, because
+   * an upgraded instance that never filled them in would otherwise silently
+   * start using fake GitHub logins, a fake NAS, and a fake Vertex project.
+   */
+  placeholderStatus(): PlaceholderStatus {
+    const identities = this.get('accounts.identities');
+    return {
+      personalIdentity: isPlaceholderLogin(identities.personal.login),
+      workIdentity: isPlaceholderLogin(identities.work.login),
+      nasHost: this.get('nas.host') === DEFAULT_SETTINGS['nas.host'],
+      nasUser: this.get('nas.user') === DEFAULT_SETTINGS['nas.user'],
+      vertexProjectId:
+        this.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ===
+        DEFAULT_SETTINGS['sessions.defaultProvider'].env.ANTHROPIC_VERTEX_PROJECT_ID,
+    };
+  }
+}
+
+export interface PlaceholderStatus {
+  personalIdentity: boolean;
+  workIdentity: boolean;
+  nasHost: boolean;
+  nasUser: boolean;
+  vertexProjectId: boolean;
+}
+
+/** Whether a GitHub login is still one of the two ship-time placeholders. */
+export function isPlaceholderLogin(login: string): boolean {
+  return login === DEFAULT_SETTINGS['accounts.identities'].personal.login || login === DEFAULT_SETTINGS['accounts.identities'].work.login;
 }

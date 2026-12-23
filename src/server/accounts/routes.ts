@@ -3,12 +3,15 @@
 import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { ModelSettings } from '../../shared/accounts.js';
 import { ConflictError, InvalidInputError, NotFoundError, UnavailableError } from '../git/errors.js';
+import type { ProjectsStore } from '../projects-store.js';
 import type { Settings } from '../settings.js';
 import type { GhVolumeService } from './gh-volumes.js';
+import { identitySettingsView, placeholderWarnings, updateIdentity, updateOwnerMap, type IdentityPatch } from './identity-settings.js';
 import { MAX_GUIDANCE, modelSettingsView, updateModelSettings } from './model-settings.js';
 
 export interface AccountRoutesOptions {
   settings: Settings;
+  store: ProjectsStore;
   ghVolumes?: GhVolumeService;
 }
 
@@ -23,7 +26,7 @@ function sendError(err: FastifyError | Error, reply: FastifyReply) {
 
 const modelId = { type: 'string', minLength: 1, maxLength: 100 };
 
-export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (app, { settings, ghVolumes }) => {
+export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (app, { settings, store, ghVolumes }) => {
   app.setErrorHandler((err, _req, reply) => sendError(err as FastifyError, reply));
 
   // Model IDs, the helper model, and the model guidance (spec section 6.20, items 7, 8, and 10).
@@ -48,6 +51,40 @@ export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (ap
     },
     async (req) => updateModelSettings(settings, req.body ?? {}),
   );
+
+  // Identities and the owner map (milestone M23, spec section 12, items 70 and 2).
+  // A value Dave saves here always wins over the private defaults file and the placeholder.
+  app.get('/api/settings/accounts', async () => identitySettingsView(settings));
+  app.put<{ Params: { account: 'personal' | 'work' }; Body: IdentityPatch }>(
+    '/api/settings/accounts/:account',
+    {
+      schema: {
+        params: { type: 'object', properties: { account: { type: 'string', enum: ['personal', 'work'] } } },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            login: { type: 'string', minLength: 1, maxLength: 60 },
+            name: { type: 'string', minLength: 1, maxLength: 100 },
+            email: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (req) => updateIdentity(settings, req.params.account, req.body ?? {}),
+  );
+  app.put<{ Body: Record<string, 'personal' | 'work'> }>(
+    '/api/settings/accounts/owner-map',
+    {
+      schema: {
+        body: { type: 'object', additionalProperties: { type: 'string', enum: ['personal', 'work'] } },
+      },
+    },
+    async (req) => updateOwnerMap(settings, req.body ?? {}),
+  );
+
+  // The upgrade-safety warning for Settings and Home (milestone M23, spec section 12, item 70).
+  app.get('/api/settings/placeholders', async () => placeholderWarnings(settings, store));
 
   if (!ghVolumes) return;
 

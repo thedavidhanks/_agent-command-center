@@ -98,4 +98,13 @@ export const creationRoutes: FastifyPluginAsync<CreationRoutesOptions> = async (
   );
 
   app.post('/api/settings/nas/test', async () => ({ result: await nas.test() }));
+
+  // NAS host key pinning (milestone M23, spec section 12, item 73).
+  app.get('/api/settings/nas/host-key', async () => ({ pinned: nas.pinnedHostKey() }));
+  app.post('/api/settings/nas/host-key/check', async () => ({ result: await nas.checkHostKey() }));
+  app.post('/api/settings/nas/host-key/trust', async () => ({ result: await nas.trustHostKey() }));
+  app.delete('/api/settings/nas/host-key', async () => {
+    nas.removeHostKey();
+    return { pinned: null };
+  });
 };

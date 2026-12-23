@@ -52,7 +52,7 @@ describe('inspectProjectFolder', () => {
     expect(alpha.hasClaudeFiles).toBe(true);
     expect(alpha.hasDevcontainer).toBe(true);
     expect(alpha.hasGit).toBe(true);
-    expect(alpha.gitRemote).toBe('https://github.com/thedavidhanks/alpha.git');
+    expect(alpha.gitRemote).toBe('https://github.com/octo-personal/alpha.git');
     expect(alpha.gitRemote).not.toContain('secret');
     expect(alpha.hostPath).toBe(`${HOST_ROOT}\\alpha`);
   });

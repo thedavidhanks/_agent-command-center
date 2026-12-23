@@ -28,7 +28,6 @@ import type { CommandResult, CommandRunner } from './command.js';
 import {
   DEFAULT_IDLE_MS,
   DEFAULT_VOLUMES,
-  GITHUB_LOGINS,
   LABELS,
   TARGETS,
   VSCODE_USER,
@@ -103,6 +102,8 @@ export interface RuntimeManagerOptions {
   volumes?: VolumeNames;
   /** Provider variables for the default provider (spec section 6.14, item 2). */
   providerDefaults: () => Record<string, string>;
+  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
+  identities: () => Record<'personal' | 'work', { login: string; name: string; email: string }>;
   /** Labels added to every container and image ACC creates, such as acc.test=true. */
   extraLabels?: Record<string, string>;
   network?: string | null;
@@ -642,6 +643,7 @@ export class RuntimeManager {
       env: info.env,
       account: project.account,
       volumes: this.volumes,
+      githubLogins: Object.fromEntries(Object.entries(this.opts.identities()).map(([k, v]) => [k, v.login])) as Record<'personal' | 'work', string>,
       accDefinition,
       containerClaudeMd: await readContainerClaudeMd(this.docker, info.id, remoteUser),
       hostClaudeMd: readTextOrNull(path.join(this.opts.localClaudeDir, 'CLAUDE.md')),
@@ -704,6 +706,7 @@ export class RuntimeManager {
         styleExamples: existsSync(path.join(this.opts.localClaudeDir, 'style-examples.md')),
       },
       volumes: this.volumes,
+      identities: this.opts.identities(),
       definition: def,
       providerEnv: this.providerEnv(project.id),
       image,
@@ -894,8 +897,13 @@ export class RuntimeManager {
   // Helpers
   // ---------------------------------------------------------------------
 
+  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
+  identities(): Record<'personal' | 'work', { login: string; name: string; email: string }> {
+    return this.opts.identities();
+  }
+
   private githubLogins(): string[] {
-    return Object.values(GITHUB_LOGINS);
+    return Object.values(this.opts.identities()).map((i) => i.login);
   }
 
   private handleFrom(rec: RuntimeRecord, info: ContainerInfo): RuntimeHandle {

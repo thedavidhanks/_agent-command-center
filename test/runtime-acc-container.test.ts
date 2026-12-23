@@ -18,8 +18,12 @@ function input(account: Account, extra: Partial<AccContainerInput> = {}): AccCon
     hostUserProfile: 'C:\\Users\\dave_',
     hostFiles: { claudeMd: true, styleExamples: true },
     volumes: DEFAULT_VOLUMES,
+    identities: {
+      personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
+      work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+    },
     definition: renderDefinition({ slug: 'claude-convos', template: null, addons: [], baseImage: 'acc-runner:latest', volumes: DEFAULT_VOLUMES }),
-    providerEnv: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs', CLOUD_ML_REGION: 'global', ANTHROPIC_MODEL: 'claude-opus-5-5' },
+    providerEnv: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global', ANTHROPIC_MODEL: 'claude-opus-5-5' },
     image: 'acc-runner:latest',
     ...extra,
   };
@@ -131,9 +135,9 @@ describe('ACC container mounts (spec 6.4 and 6.10)', () => {
     expect(plan.env).toMatchObject({
       CLAUDE_CONFIG_DIR: '/home/vscode/.claude',
       CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs',
+      ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
       CLOUD_ML_REGION: 'global',
-      GIT_AUTHOR_EMAIL: 'dh55@rice.edu',
+      GIT_AUTHOR_EMAIL: 'jane@work.example',
     });
     expect(plan.runArgs.slice(-3)).toEqual(['acc-runner:latest', 'sleep', 'infinity']);
     expect(plan.runArgs).toContain('--init');

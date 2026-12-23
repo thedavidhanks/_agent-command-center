@@ -87,7 +87,7 @@ describe('project settings view', () => {
     expect(v.files.settingsLocal.json).toEqual({ permissions: { allow: ['Bash(ls:*)'] } });
     expect(v.files.claudeMd.content).toContain('climbing');
     expect(v.provider).toEqual({ kind: 'default', env: {}, model: null });
-    expect(v.githubLogin).toBe('thedavidhanks');
+    expect(v.githubLogin).toBe('your-personal-login');
     expect(v.rules.map((r) => r.text)).toEqual(['Use pnpm.']);
     expect(v.productionTargets).toEqual([]);
   });
@@ -239,7 +239,7 @@ describe('database-only settings', () => {
     const view = (await e.app.inject({ method: 'GET', url: base })).json().settings as ProjectSettingsView;
     expect(view.permissionRules.map((r) => r.rule)).toEqual(['Bash(npm run build:*)']);
     expect(view.productionTargets).toEqual([{ kind: 'salesforce-org', value: 'prod', note: null }]);
-    expect(view.githubLogin).toBe('rice-dh55');
+    expect(view.githubLogin).toBe('your-work-login');
 
     expect(['CLAUDE.md', '.claude/settings.json', '.mcp.json'].map((f) => fileText(e, f))).toEqual(files);
   });

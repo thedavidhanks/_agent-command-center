@@ -27,7 +27,7 @@ export function buildClaudeConfig(root: string): { dir: string; userConfigFile: 
     'plugins/known_marketplaces.json',
     JSON.stringify({
       'github-workflows': {
-        source: { source: 'github', repo: 'thedavidhanks/github-workflows' },
+        source: { source: 'github', repo: 'octo-personal/github-workflows' },
         installLocation: path.join(dir, mk, 'github-workflows'),
       },
       'other-market': {

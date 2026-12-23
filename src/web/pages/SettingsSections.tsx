@@ -5,7 +5,7 @@
 // login volumes to the GitHub section (section 6.10, item 1a).
 import { useCallback, useEffect, useId, useState } from 'react';
 import { ASANA_ACCOUNTS, type AsanaAccount, type AsanaAccountStatus, type AsanaWorkspace } from '../../shared/asana';
-import type { NasKeyStatus, NasSettings, NasTestResult } from '../../shared/creation';
+import type { HostKeyCheckResult, NasKeyStatus, NasSettings, NasTestResult, ScannedHostKey } from '../../shared/creation';
 import { api, subscribeEvents, type SigninCheckOutcome } from '../api';
 import { CopyButton } from '../components/CopyButton';
 import { localTime } from '../lib/format';
@@ -33,6 +33,8 @@ export function NasSection() {
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const [pinned, setPinned] = useState<ScannedHostKey | null | undefined>(undefined);
+  const [hostKeyCheck, setHostKeyCheck] = useState<HostKeyCheckResult | null>(null);
   const id = useId();
 
   const apply = useCallback((r: { settings: NasSettings; key: NasKeyStatus }) => {
@@ -43,6 +45,7 @@ export function NasSection() {
 
   useEffect(() => {
     nasApi.get().then(apply, (e: Error) => setMsg({ text: e.message, error: true }));
+    nasApi.pinnedHostKey().then(setPinned, () => setPinned(null));
   }, [apply]);
 
   const run = <T,>(p: Promise<T>, ok: (v: T) => string) => {
@@ -81,6 +84,34 @@ export function NasSection() {
       .then(setTest, (e: Error) => setMsg({ text: e.message, error: true }))
       .finally(() => setBusy(false));
   };
+
+  const checkHostKey = () => {
+    setBusy(true);
+    setMsg(null);
+    nasApi
+      .checkHostKey()
+      .then(setHostKeyCheck, (e: Error) => setMsg({ text: e.message, error: true }))
+      .finally(() => setBusy(false));
+  };
+
+  const trustHostKey = () =>
+    run(
+      nasApi.trustHostKey().then((r) => {
+        setHostKeyCheck(r);
+        if (r.pinned) setPinned(r.pinned);
+        return r;
+      }),
+      (r) => r.message,
+    );
+
+  const removeHostKey = () =>
+    run(
+      nasApi.removeHostKey().then(() => {
+        setPinned(null);
+        setHostKeyCheck(null);
+      }),
+      () => 'ACC no longer trusts a NAS host key. Check and trust it again before the next NAS action.',
+    );
 
   return (
     <section className="panel" aria-labelledby={`${id}-t`} data-testid="nas-section">
@@ -170,6 +201,45 @@ export function NasSection() {
           )}
         </div>
       )}
+
+      <div className="subsection" data-testid="nas-host-key">
+        <div className="subsection-head">
+          <h3>Host key</h3>
+          <span className={`tag tag--${pinned ? 'ok' : 'warn'}`}>{pinned === undefined ? 'checking…' : pinned ? 'trusted' : 'not trusted yet'}</span>
+        </div>
+        <p className="hint">
+          ACC refuses to sign in to the NAS unless its current host key matches the one Dave trusted here. Checking never trusts a key by itself.
+        </p>
+        {pinned && (
+          <p>
+            ACC trusts <code className="code-inline">{pinned.keyType}</code> <code className="code-inline">{pinned.fingerprint}</code>.
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={checkHostKey}>
+            Check host key
+          </button>
+          {pinned && (
+            <button type="button" className="btn btn-sm btn-quiet" disabled={busy} onClick={removeHostKey}>
+              Remove the trusted key
+            </button>
+          )}
+        </div>
+        {hostKeyCheck && (
+          <div data-testid="nas-host-key-check">
+            <p className={hostKeyCheck.ok ? 'saved-note' : 'error'} role="status">
+              <span className={`tag tag--${hostKeyCheck.ok ? 'ok' : 'danger'}`}>{hostKeyCheck.ok ? 'Matches' : hostKeyCheck.status}</span> {hostKeyCheck.message}
+            </p>
+            {!hostKeyCheck.ok && hostKeyCheck.scanned && (
+              <div className="actions">
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={trustHostKey}>
+                  Trust this key
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="subsection">
         <div className="subsection-head">

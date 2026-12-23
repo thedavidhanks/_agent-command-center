@@ -469,7 +469,7 @@ export class ProposalApplier {
     return { key: pluginKey, item: item.kind === 'plugin' ? null : item.name, source: plugin?.details.marketplaceSource ?? null };
   }
 
-  /** Matches a marketplace source, such as { source: "github", repo: "thedavidhanks/github-workflows" }, to a project's remote. */
+  /** Matches a marketplace source, such as { source: "github", repo: "some-owner/some-plugin" }, to a project's remote. */
   private projectForSource(source: Record<string, unknown> | null): { id: number; name: string } | null {
     const want = sourceRepo(source);
     if (!want) return null;

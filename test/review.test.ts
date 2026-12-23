@@ -340,14 +340,14 @@ describe('review', () => {
           `INSERT INTO catalog_items (kind, key, name, plugin_key, marketplace, details_json, first_seen_at, last_seen_at, updated_at)
            VALUES ('plugin', 'github-workflow@github-workflows', 'github-workflow', NULL, 'github-workflows', ?, ?, ?, ?)`,
         )
-        .run(JSON.stringify({ marketplaceSource: { source: 'github', repo: 'thedavidhanks/github-workflows' } }), t, t, t);
+        .run(JSON.stringify({ marketplaceSource: { source: 'github', repo: 'octo-personal/github-workflows' } }), t, t, t);
       r.ctx.db
         .prepare(
           `INSERT INTO catalog_items (kind, key, name, plugin_key, marketplace, first_seen_at, last_seen_at, updated_at)
            VALUES ('skill', 'github-workflow@github-workflows/skill/next-issue', 'next-issue', 'github-workflow@github-workflows', 'github-workflows', ?, ?, ?)`,
         )
         .run(t, t, t);
-      r.ctx.db.prepare("UPDATE projects SET git_remote = 'git@github.com:thedavidhanks/github-workflows.git' WHERE rel_path = 'claude-convos'").run();
+      r.ctx.db.prepare("UPDATE projects SET git_remote = 'git@github.com:octo-personal/github-workflows.git' WHERE rel_path = 'claude-convos'").run();
       const target = r.ctx.store.getByRelPath('claude-convos')!;
       const created: { projectId: number; input: unknown }[] = [];
       const applier = new ProposalApplier({
@@ -377,12 +377,12 @@ describe('review', () => {
     });
 
     it('matches repo URLs in their common forms', () => {
-      const want = 'github.com/thedavidhanks/github-workflows';
-      expect(sourceRepo({ source: 'github', repo: 'thedavidhanks/github-workflows' })).toBe(want);
-      expect(normalizeRepo('https://github.com/thedavidhanks/github-workflows.git')).toBe(want);
-      expect(normalizeRepo('git@github.com:thedavidhanks/github-workflows.git')).toBe(want);
-      expect(normalizeRepo('ssh://git@github.com:22/thedavidhanks/github-workflows')).toBe(want);
-      expect(sourceRepo({ source: 'git', url: 'https://bitbucket.org/ricews/rice-tss-aica-configs.git' })).toBe('bitbucket.org/ricews/rice-tss-aica-configs');
+      const want = 'github.com/octo-personal/github-workflows';
+      expect(sourceRepo({ source: 'github', repo: 'octo-personal/github-workflows' })).toBe(want);
+      expect(normalizeRepo('https://github.com/octo-personal/github-workflows.git')).toBe(want);
+      expect(normalizeRepo('git@github.com:octo-personal/github-workflows.git')).toBe(want);
+      expect(normalizeRepo('ssh://git@github.com:22/octo-personal/github-workflows')).toBe(want);
+      expect(sourceRepo({ source: 'git', url: 'https://bitbucket.org/octoworks/team-configs.git' })).toBe('bitbucket.org/octoworks/team-configs');
     });
 
     it('dismisses with a reason, keeps Later open, and gives dismissed findings to the judge', async () => {

@@ -88,6 +88,7 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ACC_SELF_CONTAINER` | the hostname | The name or ID of the app's own container. The listen check runs `docker inspect` on it. |
 | `ACC_CLAUDE_BIN_DIR` | none | Folder with one Claude binary per Linux platform. The daily image sets `/opt/acc/claude-bin`. |
 | `ACC_DATA_DIR` | `/home/vscode/.local/share/agent-command-center` | Folder for the SQLite file `acc-<instance>.db`. |
+| `ACC_PRIVATE_DEFAULTS` | `<ACC_DATA_DIR>/private-defaults.json` | The private defaults file. See "Private defaults file" below. |
 | `ACC_WORKSPACE_DIR` | `/workspace` | The workspace as the app container sees it. |
 | `ACC_TRIALS_DIR` | `<ACC repo>/.claude/worktrees/acc-trials/<instance>` | The root of trial scratch checkouts (milestone M14). It must lie inside the workspace, so Docker can mount it through its host path. |
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
@@ -105,6 +106,73 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
+
+### Private defaults file (milestone M23, spec section 12, item 70)
+
+The repo is public, so its code ships only placeholder personal details: a login
+of `your-personal-login`, a name of `Your Name`, an email of `you@example.com`, a
+NAS user of `your-nas-user`, and a Vertex project of `your-gcp-project`.
+Dave's real values never go into a commit. Instead:
+
+1. `src/server/settings.ts` exports `loadPrivateDefaults`. At startup,
+   `createContext` reads the file at `ACC_PRIVATE_DEFAULTS`, or else
+   `<ACC_DATA_DIR>/private-defaults.json`. That folder is the `acc-data` or
+   `acc-data-dev` Docker volume (section 6.18), never a bind mount, so nothing
+   in it can be committed by accident.
+2. A missing file is normal. Every setting then keeps its placeholder default.
+3. A file that exists becomes the default for any setting Dave has not saved
+   on a settings page. A value Dave already saved always wins, both over the
+   file and over the placeholder, so existing installs keep working.
+4. A file with the wrong shape logs one warning and is ignored. ACC never
+   crashes on a bad file; it falls back to the placeholder defaults.
+5. ACC validates the file's shape and ignores unknown keys, so the file can
+   grow across releases without a migration.
+
+The file's JSON shape, with placeholder values Dave would replace with his own:
+
+```json
+{
+  "accounts": {
+    "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
+    "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
+  },
+  "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
+  "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
+  "vertexProjectId": "your-gcp-project"
+}
+```
+
+Every field is optional. `ownerMap` extends `accounts.ownerMap` (spec section
+6.10, item 2), the map of GitHub and Bitbucket owners that suggest a new
+project's account. `vertexProjectId` becomes
+`sessions.defaultProvider.env.ANTHROPIC_VERTEX_PROJECT_ID`, the default
+provider's Vertex project (spec section 6.14, item 2).
+
+`parsePrivateDefaults()` reads only the named fields of each nested object
+(`accounts.<account>.login`, `.name`, `.email`; `nas.host`, `.user`, `.port`,
+`.basePath`) and drops anything else, so an unknown nested key never reaches
+the merged settings. `src/server/accounts/identity-settings.ts`'s
+`cleanIdentityPatch()` applies the same rule to a PUT body.
+
+Settings has its own Accounts section, which reads and writes these same
+values on a running instance through `GET /api/settings/accounts`,
+`PUT /api/settings/accounts/:account`, and `PUT /api/settings/accounts/owner-map`.
+A value saved there is the same "a saved value always wins" row as a value
+saved anywhere else on Settings. `GET /api/settings/placeholders` reports
+which values that matter — the two identities, the NAS host and user when some
+project uses a NAS (`ssh://`) remote, and the Vertex project ID — are still the
+ship-time placeholder; Settings and Home both show its `messages` in a banner
+when `hasWarning` is true, so an instance upgraded from before this milestone
+does not silently run on fake values. Every consumer of `accounts.identities`
+that would hand a placeholder login or a placeholder commit name and email to
+a real action refuses instead of running with the fake value: `gh` for a
+running task or session, creation's `gh repo create` and its `git config
+user.name`/`user.email`, and cloning a project by its GitHub origin. A session
+or an ACC container gets no `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` at all while
+an account's identity is still the placeholder, so a commit refuses with
+git's own "Please tell me who you are" instead of committing as "Your Name
+<you@example.com>". See "Accounts, the owner map, and the placeholder
+warning" below for the full list and the reasoning behind each decision.
 
 ## Layout
 
@@ -562,7 +630,7 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
 
 ## Model IDs on Vertex
 
-These IDs were tried against project `rice-tti-pocs` in region `global` on 2026-12-23.
+These IDs were tried against a Vertex project in region `global` on 2026-12-23.
 
 1. `claude-haiku-4-5` works. It is the indexer's default.
 2. `claude-haiku-5-5`, `claude-haiku-5`, `claude-haiku-5-0`, `claude-haiku-4-6`, and `claude-haiku-4-8` return 404.
@@ -613,7 +681,7 @@ Import types from `src/shared/runtime.ts` and helpers from `src/server/runtime/i
 7. `stop(projectId, { force })` stops a container within the safety rules below.
 8. `status(projectId)` returns what the project page shows.
 9. `checkCapability(projectId)` runs the capability check on the repo's own dev container now.
-10. `GITHUB_LOGINS`, `GIT_IDENTITIES`, and `ghVolumeFor()` give each account's GitHub login, commit identity, and login volume.
+10. `identities()` reads `accounts.identities` from Settings and returns each account's GitHub login, commit name, and commit email (milestone M23, spec section 12, item 70). `ghVolumeFor()` gives each account's login volume. Nothing hardcodes a login or a commit identity; the repo ships only placeholders for `accounts.identities`, which a private defaults file or the Settings page's Accounts section can replace (see "Private defaults file" below).
 
 A `RuntimeHandle` has these fields.
 
@@ -1113,7 +1181,7 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
 ### NAS settings API (spec section 6.11, item 5)
 
 1. `GET /api/settings/nas` returns `{ settings, key }`.
-   The settings default to host `192.168.1.85`, user `dphanks`, port 22, and base path `/volume1/Backup/git-workspace`.
+   The settings default to host `your-nas-host`, user `your-nas-user`, port 22, and base path `/volume1/git-workspace`, unless a private defaults file or a saved setting overrides them (see "Private defaults file" below).
    `key` holds `exists`, `privateKeyPath`, `publicKey`, and `fingerprint`. The private key never leaves the server.
 2. `PUT /api/settings/nas` changes `host`, `user`, `port`, or `basePath`. Values that could break an SSH command give a 400 response.
 3. `POST /api/settings/nas/key` generates an ed25519 key and answers 201 with `{ key }`.
@@ -1122,6 +1190,37 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
 4. `POST /api/settings/nas/test` signs in over SSH and checks git and the base path.
    It returns `{ result }` with `ok`, `message`, `gitVersion`, `basePathExists`, and `setupSteps`.
    A failed test lists the steps to enable SSH and the Git Server package on the Synology.
+
+### NAS host key pinning (milestone M23, spec section 12, item 73)
+
+ACC never accepts a NAS host key on its own (Dave's decision of 2026-12-23,
+"remember it"). Dave checks the key once in Settings and trusts it. After
+that, every SSH command ACC makes to the NAS, the connection test, the
+bare-repo create, the first push, and a volume clone, refuses to run unless
+the NAS still offers that exact key. The trusted key lives as one
+`known_hosts` line in `<ACC_SSH_DIR>/acc_known_hosts`, next to ACC's own NAS
+key, never in SQLite.
+
+1. `GET /api/settings/nas/host-key` returns `{ pinned }`, the trusted key
+   (`keyType`, `fingerprint`, `line`) or `null` when nothing is pinned yet.
+2. `POST /api/settings/nas/host-key/check` runs `ssh-keyscan` against the
+   configured host and port and returns `{ result }`. `result.status` is one
+   of `no-key`, `match`, `changed`, or `scan-failed`; `result.ok` is `true`
+   only for `match`. A changed key names both the old and the new
+   fingerprint. Checking never changes what ACC trusts.
+3. `POST /api/settings/nas/host-key/trust` scans again and saves whatever key
+   the NAS offers right now as the trusted one.
+4. `DELETE /api/settings/nas/host-key` removes the trusted key, so the next
+   NAS action needs a fresh check and trust.
+5. Every real SSH command goes through `NasService.requireTrustedHostKey()`
+   first, which throws with the same message `checkHostKey()` would show, so
+   a missing or changed key surfaces as a clear step failure instead of a raw
+   SSH error.
+6. `executors.ts`'s `sshOptions()` uses `StrictHostKeyChecking=yes` with that
+   same `acc_known_hosts` file, for both the connection test and ACC's own
+   git push. The volume clone (milestone M19, which runs inside a throwaway
+   container) gets the trusted line on stdin ahead of the private key and
+   writes it to its own temp file with the same strict setting.
 
 ### Project settings API (spec section 6.12, items 4 and 5)
 
@@ -1346,7 +1445,7 @@ The pair of conversation and dedupe key is unique, so running the script again f
 2. The judge uses `models.opus` with an automatic tool choice and an instruction to call the tool.
    Claude Opus 5.5 rejects a forced tool choice.
 3. Neither call sets `strict: true`.
-   The live test on 2026-12-23 showed that project `rice-tti-pocs` has an organization policy that rejects structured outputs for `claude-opus-5-5`.
+   The live test on 2026-12-23 showed that the Vertex project has an organization policy that rejects structured outputs for `claude-opus-5-5`.
    Vertex counts a strict tool as a structured output.
 4. Under Vitest, the default classifier and judge refuse every call. Tests inject fakes with `createContext(config, { review: { classifier, judge, globalFiles } })`.
 5. `ACC_LIVE=1 npx vitest run test/live-review.test.ts` runs the live test.
@@ -1371,7 +1470,7 @@ ACC plans again and answers 409 with the new preview when anything changed or th
    The confirm returns a `manualChange` with the file, the host path, the action (`append` or `replace`), the exact text, and numbered steps.
    The finding's status becomes `awaiting_check`. The check call reads the read-only file and compares the text with whitespace collapsed.
    When the text is there, and a replaced text is gone, the finding becomes applied.
-6. **Plugin skill or agent.** ACC finds the plugin in the catalog and reads its marketplace source, such as `{ source: "github", repo: "thedavidhanks/github-workflows" }`.
+6. **Plugin skill or agent.** ACC finds the plugin in the catalog and reads its marketplace source, such as `{ source: "github", repo: "some-owner/some-plugin" }`.
    It compares that repo with each project's remote as lowercase `host/owner/name`.
    With a match, the preview holds a `taskOffer` with the task's name and description and the task service's own preview.
    The confirm call may carry `taskPlanKey`. Without it, ACC uses the plan key of the task preview inside the offer. The confirm then starts the task.
@@ -1485,7 +1584,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
       These save at once, and the page turns each `changes` entry into a sentence.
    6. The project rules panel says that the rules reach only ACC sessions. Each rule has a Copy button, so Dave can paste it into the repo's `CLAUDE.md` himself (spec section 6.19, item 15a).
 4. `pages/SettingsSections.tsx` adds three sections to the settings page (spec section 6.16, item 7).
-   1. The NAS section saves the NAS details, generates or replaces the key, shows the public key with a Copy button, and runs the connection test. A failed test lists the setup steps.
+   1. The NAS section saves the NAS details, generates or replaces the key, shows the public key with a Copy button, and runs the connection test. A failed test lists the setup steps. Its "Host key" subsection (milestone M23) checks the NAS's current host key, shows its fingerprint, and lets Dave trust or remove it; it never trusts a key on its own.
    2. The Asana section saves a token per account in a password field. The field clears after the save, and no answer ever holds the token.
       A token whose user has more than one workspace offers a workspace list. The section also tests and removes tokens.
    3. The GitHub section lists the `gh` checks that the sign-in monitor reports for running runtimes. The API has no per-account status yet, so a note says that a later milestone adds it.
@@ -2101,6 +2200,24 @@ The throwaway containers run from the acc-runner image.
 The runtime manager now exposes `runnerImage` and `extraLabels` for this.
 When the image is missing, the section offers a button that calls `runtime.buildRunner()` in the background.
 The runtime manager also builds the image the first time it starts an ACC container.
+
+### Accounts, the owner map, and the placeholder warning (milestone M23, spec section 12, items 70 and 2)
+
+`src/server/accounts/identity-settings.ts` is the save path for `accounts.identities` and `accounts.ownerMap`, which a private defaults file could only suggest as a default before this milestone. The page section lives in `AccountsSection` in `src/web/pages/AccountSettings.tsx`.
+
+1. `GET /api/settings/accounts` returns `{ identities, ownerMap, placeholders }`. `placeholders` flags whether the personal and the work identity still hold the ship-time placeholder login.
+2. `PUT /api/settings/accounts/:account` takes any of `login`, `name`, and `email` and returns the same view plus `changes`, one entry per changed field. A bad login, name, or email is refused with one sentence per problem, and nothing saves.
+3. `PUT /api/settings/accounts/owner-map` replaces the whole map. Each key must look like a GitHub or Bitbucket owner, and each value must be `personal` or `work`.
+4. `GET /api/settings/placeholders` returns `PlaceholderWarnings`: which of the two identities, the NAS host and user, and the Vertex project ID are still placeholders, whether any project actually uses a NAS (`ssh://`) remote, full-sentence `messages`, and `hasWarning`. The NAS lines only appear when some project uses a NAS remote, since an instance that never uses the NAS has nothing to fix there.
+5. Settings and Home both call this route and show its `messages` in a banner (`PlaceholderWarning` in `src/web/pages/PlaceholderWarning.tsx`) whenever `hasWarning` is true, so an instance upgraded from before this milestone does not silently keep running on fake values. The banner also says where to fix each one: the Settings page's Accounts or NAS sections, or the private defaults file.
+6. Every consumer of `accounts.identities` was checked against the question "would this use a placeholder login or a placeholder commit name or email as if it were real." A consumer that only reads the identity for display, or that compares it against something else, needs no refusal. A consumer that would hand the placeholder to `gh`, to a `git config` or `git commit`, or to a clone does.
+   1. `requireRealLogin()` in `src/server/accounts/identity-settings.ts` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues.
+   2. `src/server/creation/service.ts`'s `normalize()` refuses to preview or create a project at all while the chosen account's identity is still the placeholder, because every creation runs `git config user.name` and `user.email` from it regardless of the remote. Its `planRemote()` also refuses a GitHub remote whose login is still the placeholder, which also catches the `gh repo create` step.
+   3. `src/server/add-project/service.ts`'s `credentials()` refuses to clone with GitHub while the account's login is still the placeholder, instead of asking `this.d.ghToken()` for a token that login was never signed in with.
+   4. `src/server/accounts/gh-volumes.ts`'s `preview()` adds a problem, which blocks the fill, when the account's login is still the placeholder, instead of trying to read that login's token from ACC's own shared GitHub login.
+   5. `src/server/sessions/environment.ts`'s `buildSessionEnv()` and `src/server/runtime/acc-container.ts` both leave out `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` while the account's identity is still the placeholder, and say why in a conversation note or a container-plan note. ACC does not refuse to start the session or the container over this, because most sessions never commit, and because git itself already refuses a commit with no author identity set, with its own "Please tell me who you are" message. The push after creation needs no separate check, because creation's own refusal already stops it from running.
+   6. `src/server/add-project/service.ts`'s `accountOfOwner()`, `src/server/project-settings/service.ts`'s `githubLogin` view field, `src/server/runtime/manager.ts`'s `githubLogins` capability check, and the terminal and GitHub-volume status routes all only read or compare a login. None of them perform an action with it, so none of them refuse.
+   7. The tests that exercise creation, adding a project by git origin, a session's environment, and an ACC container's plan now seed a synthetic, non-placeholder identity such as `octo-personal` and `Jane Example <jane@example.com>` first, and a dedicated test in each area restores the placeholder to prove the refusal.
 
 ### Project skills in sessions (spec section 6.19, item 13.3, and section 11, item 17)
 

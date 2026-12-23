@@ -20,7 +20,7 @@ import { RuntimeManager, type RuntimeManagerOptions } from './manager.js';
 export { RuntimeManager, RuntimeError, type RuntimeExecOptions, type StopResult } from './manager.js';
 export { Docker, type ContainerInfo, type ExecOptions } from './docker.js';
 export { ExecFileRunner, type CommandRunner, type CommandResult, type CommandOptions } from './command.js';
-export { DEFAULT_VOLUMES, GITHUB_LOGINS, GIT_IDENTITIES, ghVolumeFor, type VolumeNames } from './constants.js';
+export { DEFAULT_VOLUMES, ghVolumeFor, type VolumeNames } from './constants.js';
 export { runtimeRoutes } from './routes.js';
 
 /** Walks up from a folder to the nearest folder that holds package.json. */
@@ -74,10 +74,14 @@ export function createRuntimeManager(o: CreateRuntimeOptions): RuntimeManager {
     // Spec sections 2 and 6.14, item 2.
     providerDefaults: () => ({
       CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: o.config.vertexProjectId ?? 'rice-tti-pocs',
+      ANTHROPIC_VERTEX_PROJECT_ID: o.config.vertexProjectId ?? o.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
       CLOUD_ML_REGION: o.config.vertexRegion,
       ANTHROPIC_MODEL: o.settings.get('models.opus'),
     }),
+    // The GitHub login and commit identity of each account (milestone M23). The repo
+    // ships no real one; Dave's come from Settings, which a private defaults file
+    // or a saved setting can fill in (spec section 12, item 70).
+    identities: () => o.settings.get('accounts.identities'),
     log: o.log,
     ...o.overrides,
   });

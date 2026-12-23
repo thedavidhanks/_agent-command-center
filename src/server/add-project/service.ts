@@ -39,7 +39,7 @@ import type { PathTranslator } from '../paths.js';
 import { inspectProjectFolder, resolveWorkspacePath, type ProjectFacts } from '../project-folder.js';
 import { remoteOwner, volumeWorkFolder, type ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
-import type { Settings } from '../settings.js';
+import { isPlaceholderLogin, type Settings } from '../settings.js';
 import { cloneFolderName, parseCloneUrl, providerOf, type ParsedCloneUrl } from './clone-url.js';
 import { PROJECT_MOUNT, projectVolumeName, volumeProjectFacts, type CloneSecret, type ProjectVolumes } from './volumes.js';
 
@@ -257,6 +257,10 @@ export class AddProjectService {
         problems.push(`The ${account} account has no GitHub login on the settings page.`);
         return none;
       }
+      if (isPlaceholderLogin(login)) {
+        problems.push(`Cloning with GitHub needs the real ${account} GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
+        return none;
+      }
       return {
         sentence: `ACC reads the GitHub token of ${login} for this clone only and passes it to the clone container on stdin. The token never appears on a command line, in the volume, or in a log.`,
         secret: async () => ({ kind: 'token', username: 'x-access-token', token: await this.d.ghToken(login) }),
@@ -283,9 +287,15 @@ export class AddProjectService {
         return none;
       }
       if (!this.d.nas.keyStatus().exists) problems.push('ACC has no NAS key yet. Generate it on the settings page and add it to the NAS first.');
+      if (!this.d.nas.pinnedHostKey()) problems.push('ACC has not trusted the NAS host key yet. Check it and trust it on the settings page first.');
       return {
-        sentence: "ACC passes its own NAS SSH key to the clone container on stdin. The key lives only in that container's temp folder, which disappears with the container.",
-        secret: async () => ({ kind: 'ssh-key', privateKey: readFileSync(this.d.nas.keyPath(), 'utf8') }),
+        sentence:
+          "ACC passes its own NAS SSH key, and the host key Dave trusted in Settings, to the clone container on stdin. Both live only in that container's temp files, which disappear with the container. The clone refuses a NAS host key that does not match the trusted one.",
+        secret: async () => {
+          const check = await this.d.nas.checkHostKey();
+          if (!check.ok) throw new ConflictError(check.message);
+          return { kind: 'ssh-key', privateKey: readFileSync(this.d.nas.keyPath(), 'utf8'), knownHostsLine: check.pinned!.line };
+        },
       };
     }
     if (p.scheme === 'ssh') {

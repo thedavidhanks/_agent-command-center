@@ -10,12 +10,13 @@ import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
 import '../../shared/tasks.js';
 import type { Project } from '../../shared/types.js';
+import { requireRealLogin } from '../accounts/identity-settings.js';
 import type { AuthModule } from '../auth/index.js';
 import type { ExecOptions, ExecResult, MonitoredRuntime, RuntimeExec, RuntimeSource } from '../auth/runtime-exec.js';
 import { UnavailableError } from '../git/errors.js';
 import type { CommandExecutor, CommandExecutorOptions as TaskCommandExecutorOptions, CommandResult as TaskCommandResult } from '../tasks/issues.js';
 import type { RuntimeGitProbe } from '../tasks/runtime-git.js';
-import { GITHUB_LOGINS, TARGETS, VSCODE_HOME } from './constants.js';
+import { TARGETS, VSCODE_HOME } from './constants.js';
 import type { ContainerInfo, MountInfo } from './docker.js';
 import type { RuntimeManager } from './manager.js';
 import type { RuntimeRecord } from './store.js';
@@ -111,11 +112,16 @@ export class RuntimeMonitorAdapter implements RuntimeSource, RuntimeExec {
 export const GH_AS_ACCOUNT_SCRIPT =
   'tok=$(gh auth token --hostname github.com --user "$1" 2>/dev/null) || { echo "gh has no login for $1 in this container." >&2; exit 4; }; shift; GH_TOKEN="$tok" exec "$@"';
 
-export function ghAsAccount(project: Project, argv: string[]): string[] {
+export function ghAsAccount(
+  project: Project,
+  argv: string[],
+  identities: Record<'personal' | 'work', { login: string; name: string; email: string }>,
+): string[] {
   if (project.account === 'none') {
     throw new UnavailableError('This project uses no GitHub account, so ACC does not run gh for it. Set its account on the project page.');
   }
-  const login = GITHUB_LOGINS[project.account];
+  const login = identities[project.account].login;
+  requireRealLogin(login, project.account, 'Running gh for this project');
   return ['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', login, ...argv];
 }
 
@@ -154,7 +160,7 @@ export class RuntimeTaskAdapter implements RuntimeGitProbe, CommandExecutor {
   }
 
   async run(project: Project, argv: string[], opts: TaskCommandExecutorOptions = {}): Promise<TaskCommandResult> {
-    const command = argv[0] === 'gh' ? ghAsAccount(project, argv) : argv;
+    const command = argv[0] === 'gh' ? ghAsAccount(project, argv, this.runtime.identities()) : argv;
     let handle;
     try {
       handle = await this.runtime.ensureRunning(project.id);

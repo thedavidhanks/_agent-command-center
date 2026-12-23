@@ -50,11 +50,11 @@ describe('buildSessionEnv', () => {
   const base: SessionEnvInput = {
     handle: HANDLE,
     projectProvider: null,
-    defaultProvider: { env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs', CLOUD_ML_REGION: 'global' }, model: null },
+    defaultProvider: { env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global' }, model: null },
     models: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5' },
     subagentModel: 'sonnet',
     account: 'work',
-    identity: { login: 'rice-dh55', name: 'David Hanks', email: 'dh55@rice.edu' },
+    identity: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
     ghToken: 'tok',
   };
 
@@ -63,12 +63,12 @@ describe('buildSessionEnv', () => {
     expect(r.providerSource).toBe('default');
     expect(r.env).toMatchObject({
       CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: 'rice-tti-pocs',
+      ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
       CLOUD_ML_REGION: 'global',
       CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet-5-6',
       ACC_MANAGED: '1',
       GH_TOKEN: 'tok',
-      GIT_COMMITTER_EMAIL: 'dh55@rice.edu',
+      GIT_COMMITTER_EMAIL: 'jane@work.example',
     });
   });
 

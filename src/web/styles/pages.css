@@ -875,7 +875,9 @@
 .check-list {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
+  /* Two stacked 24x24px radio/checkbox targets need at least 24px between
+     them (WCAG 2.2 target spacing); var(--s-6) gives headroom over that. */
+  gap: var(--s-6);
 }
 .choice-hint {
   display: block;
@@ -1214,6 +1216,22 @@
 .manual-text {
   display: grid;
   gap: var(--s-2);
+}
+/*
+ * A reveal (a preview, a change panel) moves focus to itself, and the
+ * browser then scrolls it into view. scroll-padding-top on html (base.css)
+ * covers an explicit scrollIntoView call, but a browser's own "scroll the
+ * newly focused element into view" can still stop as soon as the element
+ * itself clears the sticky rail, leaving earlier content on the page (such
+ * as a radio higher up in the same form) peeking out from under the rail.
+ * scroll-margin-top on the target itself asks for that same clearance
+ * around the target, which pushes the scroll far enough that nothing above
+ * the target is left under the rail either.
+ */
+.preview-anchor,
+.change-preview,
+.change-panel {
+  scroll-margin-top: calc(var(--rail-live, var(--rail-h)) + var(--s-4));
 }
 .preview-anchor:focus {
   outline: none;

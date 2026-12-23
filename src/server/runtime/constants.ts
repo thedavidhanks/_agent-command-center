@@ -16,9 +16,9 @@ export interface VolumeNames {
   gcloud: string;
   /** The shared GitHub volume that holds both accounts (spec section 6.10, item 1a). */
   ghShared: string;
-  /** Holds only thedavidhanks (spec section 6.10, item 1). */
+  /** Holds only the personal account's GitHub login (spec section 6.10, item 1). */
   ghPersonal: string;
-  /** Holds only rice-dh55 (spec section 6.10, item 1). */
+  /** Holds only the work account's GitHub login (spec section 6.10, item 1). */
   ghWork: string;
   /** Salesforce logins (spec section 6.4, item 5). */
   sf: string;
@@ -47,17 +47,15 @@ export const TARGETS = {
   styleExamples: `${VSCODE_HOME}/.claude/style-examples.md`,
 } as const;
 
-/** The GitHub login of each account (spec section 2, item 5). */
-export const GITHUB_LOGINS: Record<Exclude<Account, 'none'>, string> = {
-  personal: 'thedavidhanks',
-  work: 'rice-dh55',
-};
-
-/** The commit identity of each account (spec section 2, item 5, and section 6.10, item 3). */
-export const GIT_IDENTITIES: Record<Exclude<Account, 'none'>, { name: string; email: string }> = {
-  personal: { name: 'David Hanks', email: 'dphanks@gmail.com' },
-  work: { name: 'David Hanks', email: 'dh55@rice.edu' },
-};
+/**
+ * The GitHub login and commit identity of each account come from Settings
+ * (`accounts.identities`), not from a constant here (milestone M23, spec
+ * section 12, item 70). The repo is public, so it ships no real login, name,
+ * or email. Dave's real values come from the private defaults file, or from
+ * what he saves on a settings page. Callers that need them take an
+ * identities map through their constructor or options, such as
+ * `RuntimeManagerOptions.identities` and `AccContainerInput.identities`.
+ */
 
 /** The GitHub login volume for an account, or null for "none" (spec section 6.10, item 1). */
 export function ghVolumeFor(account: Account, volumes: VolumeNames): string | null {

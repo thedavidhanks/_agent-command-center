@@ -162,15 +162,15 @@ function preview(remote: Partial<CreationPreview['remote']>): CreationPreview {
 describe('labels that name the change', () => {
   it('names the folder, the remote, and the single push on the create button', () => {
     expect(createLabel(preview({}))).toBe('Create projects/notes: write 2 files, commit, create the NAS repo /x/notes.git, and push once');
-    const gh = preview({ kind: 'github', githubRepo: 'thedavidhanks/notes', githubLogin: 'thedavidhanks', nasPath: null });
-    expect(createLabel(gh)).toBe('Create projects/notes: write 2 files, commit, create the private GitHub repo thedavidhanks/notes, and push once');
+    const gh = preview({ kind: 'github', githubRepo: 'octo-personal/notes', githubLogin: 'octo-personal', nasPath: null });
+    expect(createLabel(gh)).toBe('Create projects/notes: write 2 files, commit, create the private GitHub repo octo-personal/notes, and push once');
   });
 
   it('needs the exact owner/name for a GitHub repo and nothing for the NAS', () => {
-    const gh = preview({ kind: 'github', githubRepo: 'thedavidhanks/notes' });
+    const gh = preview({ kind: 'github', githubRepo: 'octo-personal/notes' });
     expect(githubConfirmed(gh, '')).toBe(false);
-    expect(githubConfirmed(gh, 'thedavidhanks/Notes')).toBe(false);
-    expect(githubConfirmed(gh, ' thedavidhanks/notes ')).toBe(true);
+    expect(githubConfirmed(gh, 'octo-personal/Notes')).toBe(false);
+    expect(githubConfirmed(gh, ' octo-personal/notes ')).toBe(true);
     expect(githubConfirmed(preview({}), '')).toBe(true);
   });
 

@@ -9,9 +9,11 @@ import type {
   CreationPreview,
   CreationResult,
   FieldChange,
+  HostKeyCheckResult,
   NasKeyStatus,
   NasSettings,
   NasTestResult,
+  ScannedHostKey,
   ProductionTarget,
   ProjectPermissionRule,
   ProjectRule,
@@ -111,6 +113,10 @@ export const nasApi = {
   save: (s: Partial<NasSettings>) => call<{ settings: NasSettings; key: NasKeyStatus }>('PUT', '/api/settings/nas', s),
   generateKey: (replace: boolean) => call<{ key: NasKeyStatus }>('POST', '/api/settings/nas/key', { replace }).then((r) => r.key),
   test: () => call<{ result: NasTestResult }>('POST', '/api/settings/nas/test').then((r) => r.result),
+  pinnedHostKey: () => call<{ pinned: ScannedHostKey | null }>('GET', '/api/settings/nas/host-key').then((r) => r.pinned),
+  checkHostKey: () => call<{ result: HostKeyCheckResult }>('POST', '/api/settings/nas/host-key/check').then((r) => r.result),
+  trustHostKey: () => call<{ result: HostKeyCheckResult }>('POST', '/api/settings/nas/host-key/trust').then((r) => r.result),
+  removeHostKey: () => call<{ pinned: null }>('DELETE', '/api/settings/nas/host-key'),
 };
 
 export const asanaApi = {
@@ -133,6 +139,8 @@ export const settingsApi = {
   agents: (id: number) => call<{ agents: AccProjectAgent[] }>('GET', `${base(id)}/agents`).then((r) => r.agents),
   setAccount: (id: number, account: Account) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/account`, { account }),
   setProvider: (id: number, provider: ProviderInput | null) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/provider`, { provider }),
+  setLeadModel: (id: number, leadModel: string | null) =>
+    call<{ leadModel: string | null; changes: FieldChange[] }>('PUT', `${base(id)}/lead-model`, { leadModel }),
   setTargets: (id: number, targets: ProductionTarget[]) =>
     call<{ productionTargets: ProductionTarget[]; changes: FieldChange[] }>('PUT', `${base(id)}/production-targets`, { targets }),
   addRule: (id: number, text: string) => call<{ rule: ProjectRule; changes: FieldChange[] }>('POST', `${base(id)}/rules`, { text }),
