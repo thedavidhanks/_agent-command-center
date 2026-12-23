@@ -51,7 +51,7 @@ export class RuntimeClaudeStorage {
   async projectsDir(): Promise<string> {
     if (this.dir) return this.dir;
     const out = check(await this.sh(['sh', '-c', 'printf "%s" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"']), 'Finding the Claude folder');
-    const dir = out.trim();
+    const dir = path.posix.normalize(out.trim()).replace(/\/+$/, '');
     if (!dir.startsWith('/')) throw new RuntimeStorageError(`The runtime reported an unusable Claude folder: "${dir}"`);
     this.dir = dir;
     return dir;
