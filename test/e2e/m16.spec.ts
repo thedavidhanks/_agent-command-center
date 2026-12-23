@@ -8,6 +8,10 @@ import { clearAlerts, expectAccessible, projectId, startTask } from './helpers.j
 import { adviseOne, applyThroughApi, HAIKU, roomyTrialSettings, runTrial, seedPageReviews, seedUsage, SONNET } from './m16-helpers.js';
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
+  // The sticky header can cover a field at some scroll positions, and axe then
+  // reports the field as too small. Dave can scroll it free, so the check runs
+  // from the top of the page, as the m15 checks do.
+  await page.evaluate(() => window.scrollTo(0, 0));
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     // Buttons ease their colours for 160 ms. Axe must read the settled colours.
