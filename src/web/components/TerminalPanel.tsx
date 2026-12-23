@@ -184,6 +184,9 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
+        // Stops xterm's own Escape handling on its hidden textarea from also
+        // running and moving focus to Close right after onClose unmounts it.
+        e.stopPropagation();
         onClose();
       }
     };
