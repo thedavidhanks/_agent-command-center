@@ -182,6 +182,7 @@ describe('BinaryDelivery', () => {
       let present = false;
       const docker = new FakeDocker((cmd) => {
         if (cmd[0] === 'test') return { code: present ? 0 : 1, stdout: '', stderr: '' };
+        if (cmd[0] === 'sh') present = true;
         return { code: 0, stdout: '', stderr: '' };
       });
       const d = new BinaryDelivery({ docker, manifest, extraDir: dir, resolvePackage: () => null });
@@ -196,8 +197,9 @@ describe('BinaryDelivery', () => {
       expect(install.command).toContain('abc');
       expect(install.command.at(-1)).toBe('/tmp/acc/claude-9.9.9');
 
-      present = true;
+      const checks = docker.calls.length;
       await d.ensure(handle);
+      expect(docker.calls.length).toBe(checks + 1);
       expect(docker.copies).toHaveLength(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });

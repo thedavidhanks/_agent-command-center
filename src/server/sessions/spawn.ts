@@ -31,6 +31,8 @@ export interface DockerSpawnOptions {
   /** Replaces child_process.spawn, for tests. */
   spawnFn?: typeof spawn;
   onStderr?: (text: string) => void;
+  /** Called when the docker client exits. */
+  onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
 }
 
 export interface DockerSpawner {
@@ -70,7 +72,6 @@ export function createDockerSpawner(o: DockerSpawnOptions): DockerSpawner {
       // `exec "$0" "$@"` keeps the PID that the file records.
       const wrapper = `mkdir -p "${CONTAINER_BIN_DIR}/pids" && echo $$ > "${pf}" && exec "$0" "$@"`;
       const args = execArgs(o.handle.container, ['sh', '-c', wrapper, o.binPath, ...options.args], {
-        interactive: true,
         user: o.handle.remoteUser,
         workdir: options.cwd ?? o.handle.workdir,
         env: forwarded,
@@ -79,6 +80,7 @@ export function createDockerSpawner(o: DockerSpawnOptions): DockerSpawner {
       const proc = (o.spawnFn ?? spawn)('docker', args, { env: dockerClientEnv(forwarded), stdio: ['pipe', 'pipe', 'pipe'] });
       child = proc;
       proc.stderr?.on('data', (d: Buffer) => o.onStderr?.(d.toString()));
+      proc.on('exit', (code, signal) => o.onExit?.(code, signal));
 
       // The SDK kills the process only after stdin EOF and a grace window.
       // Killing the docker client alone would leave Claude running.

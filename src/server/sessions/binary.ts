@@ -137,6 +137,8 @@ export class BinaryDelivery {
       `mv -f "$1" "$3"`;
     const fin = await docker.exec(handle.container, ['sh', '-c', script, 'acc-install', partial, expected ?? '', target], { user: 'root' });
     if (fin.code !== 0) throw new Error(`Could not install the Claude binary in ${handle.container}: ${fin.stderr.trim()}`);
+    const after = await docker.exec(handle.container, ['test', '-x', target], { user: handle.remoteUser });
+    if (after.code !== 0) throw new Error(`The Claude binary is missing in ${handle.container} after the copy`);
     return target;
   }
 }

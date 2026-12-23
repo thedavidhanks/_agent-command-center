@@ -97,6 +97,8 @@ interface Live {
   stopRequested: boolean;
   closing: boolean;
   needsSignIn: boolean;
+  /** Set when the Claude process died and the SDK did not notice. */
+  exitFailure: string | null;
   idleTimer: NodeJS.Timeout | null;
   done: Promise<void>;
 }
@@ -348,6 +350,16 @@ export class SessionManager {
       processId: `conv-${id}-${Date.now()}`,
       docker: this.docker,
       onStderr: (text) => this.log('claude stderr', { conversationId: id, text: text.slice(0, 2000) }),
+      // If the process dies and the SDK keeps waiting, ACC ends the query itself.
+      onExit: (code, signal) => {
+        const timer = setTimeout(() => {
+          const l = this.live.get(id);
+          if (!l || l.spawner !== spawner || l.closing) return;
+          l.exitFailure = `The Claude process exited with ${code !== null ? `code ${code}` : `signal ${signal}`}.`;
+          void this.forceClose(l);
+        }, 3000);
+        timer.unref?.();
+      },
     });
 
     const queue = new AsyncQueue<SDKUserMessage>();
@@ -414,6 +426,7 @@ export class SessionManager {
       stopRequested: false,
       closing: false,
       needsSignIn: false,
+      exitFailure: null,
       idleTimer: null,
       done: Promise.resolve(),
     };
@@ -584,6 +597,12 @@ export class SessionManager {
     this.o.broker.cancelForConversation(id, 'The Claude process ended.');
     const row = this.store.row(id);
     if (!row) return;
+    if (live.exitFailure && !this.shuttingDown) {
+      this.note(id, `The agent stopped: ${live.exitFailure}`);
+      if (!live.needsSignIn) this.setState(id, 'error', live.exitFailure);
+      this.publishUsage(id);
+      return;
+    }
     if (live.closing || this.shuttingDown) {
       if (row.state === 'running' || row.state === 'waiting') this.setState(id, this.shuttingDown ? 'interrupted' : 'idle');
       return;
