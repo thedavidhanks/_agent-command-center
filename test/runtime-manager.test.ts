@@ -366,7 +366,11 @@ describe('RuntimeManager with a fake Docker CLI', () => {
       expect(preview.json().written).toBe(false);
       expect(preview.json().preview.files[0].content).toContain('Template: Node');
       expect(existsSync(path.join(defsDir, 'claude-convos'))).toBe(false);
-      const write = await app.inject({ method: 'PUT', url: `/api/projects/${pid}/runtime/definition`, payload: { template: 'node', addons: ['playwright'], confirm: true } });
+      const write = await app.inject({
+        method: 'PUT',
+        url: `/api/projects/${pid}/runtime/definition`,
+        payload: { template: 'node', addons: ['playwright'], confirm: true, planKey: preview.json().preview.planKey },
+      });
       expect(write.json().written).toBe(true);
       expect(write.json().status).toMatchObject({ template: 'node', addons: ['playwright'] });
       const sf = await app.inject({ method: 'PUT', url: `/api/projects/${pid}/runtime/definition`, payload: { template: 'salesforce' } });

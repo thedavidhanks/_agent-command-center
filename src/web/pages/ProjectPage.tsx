@@ -11,9 +11,11 @@ import type { CapabilityItem, Project, RuntimeStatus } from '../../shared/types'
 import type { Conversation } from '../../shared/sessions';
 import { api, subscribeEvents } from '../api';
 import { HostConversations } from '../components/HostConversations';
+import { AccOffer, DefinitionPicker, FailedChecks } from '../components/RuntimeChoice';
 import { RefreshIcon } from '../components/icons';
 import { ChatPanel, PromptsPanel } from '../components/SessionPanels';
 import { localTime, plural } from '../lib/format';
+import { failureHeadline, offersAccContainer } from '../lib/runtime-logic';
 import { Link, navigate, useSearch } from '../router';
 import { asanaApi } from '../phase3-api';
 import { sessionsApi } from '../sessions/api';
@@ -500,15 +502,6 @@ function RuntimePanel({ project }: { project: Project }) {
               <dt>Name</dt>
               <dd>{status.containerName ? <code className="code-inline">{status.containerName}</code> : 'Not created yet'}</dd>
             </div>
-            {status.choice === 'acc' && (
-              <div className="facts-row">
-                <dt>Template</dt>
-                <dd>
-                  {status.template ?? 'Base image'}
-                  {status.addons.length > 0 && `, with ${status.addons.join(' and ')}`}
-                </dd>
-              </div>
-            )}
             {status.lastActivityAt && (
               <div className="facts-row">
                 <dt>Last activity</dt>
@@ -518,16 +511,18 @@ function RuntimePanel({ project }: { project: Project }) {
           </dl>
           {status.lastError && <p className="error">{status.lastError}</p>}
           {status.hint && <p className="notice">{status.hint}</p>}
+          {offersAccContainer(status) && <AccOffer projectId={project.id} status={status} onChanged={load} />}
 
           {status.choicePending && (
             <div className="decision" data-testid="container-choice">
               <h3>Choose the container for this project</h3>
               <p>This repo now has its own dev container. ACC can keep using its own container or switch to the repo's.</p>
               {failed.length > 0 && (
-                <p>
-                  The repo's container failed {plural(failed.length, 'check')}: {failed.map((f) => f.title).join(', ')}. ACC recommends
-                  keeping the ACC container until the repo's container is fixed.
-                </p>
+                <>
+                  <p>{failureHeadline(status)}</p>
+                  <FailedChecks items={failed} />
+                  <p>ACC recommends keeping the ACC container until the repo's container is fixed.</p>
+                </>
               )}
               <div className="actions">
                 <button type="button" className={`btn${status.recommended === 'devcontainer' ? ' btn-primary' : ''}`} disabled={busy} onClick={() => run(api.chooseRuntime(project.id, 'devcontainer'))}>
@@ -569,6 +564,7 @@ function RuntimePanel({ project }: { project: Project }) {
               </>
             )}
           </div>
+          <DefinitionPicker project={project} status={status} onChanged={load} />
           {(status.state === 'stopped' || status.state === 'missing' || status.state === 'failed') && (
             <div className="actions">
               <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run(api.startRuntime(project.id))}>

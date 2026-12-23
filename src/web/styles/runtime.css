@@ -1,0 +1,164 @@
+/* Milestone M17: the ACC container offer, the template and add-on picker, the
+   runtime choice on project settings, the effective setup panel, the
+   description editor, and the task model pin. It extends the strip bay system
+   in DESIGN.md and adds no colour token. */
+
+/* ---- The ACC container offer and switch -------------------------------- */
+.failed-checks {
+  padding-left: 1.2rem;
+  display: grid;
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
+  max-width: 75ch;
+}
+.failed-check-title {
+  font-weight: 650;
+  color: var(--danger);
+}
+.decision--offer h3,
+.preview-title {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.acc-switch,
+.definition-form,
+.description-form,
+.setup-group {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.mount-list {
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.2rem;
+  font-size: var(--fs-sm);
+}
+.choice.is-disabled {
+  cursor: not-allowed;
+  color: var(--ink-2);
+}
+/* Buttons that name a change carry long labels, so they wrap in a narrow column. */
+.acc-switch .actions .btn,
+.definition-form .actions .btn,
+.repo-switch .actions .btn {
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tag-inline {
+  margin-left: var(--s-2);
+}
+
+/* ---- Words on holder tints (the Holder Rule) ----------------------------- */
+.state-tag--missing {
+  background: var(--h-failure-bg);
+  color: var(--h-failure-ink);
+}
+.state-tag--changed {
+  background: var(--h-permission-bg);
+  color: var(--h-permission-ink);
+}
+.state-tag--extra {
+  background: var(--h-neutral-bg);
+  color: var(--h-neutral-ink);
+}
+.state-tag--locked {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---- The effective setup panel -------------------------------------------- */
+.setup-summary {
+  display: grid;
+  gap: 0.15rem;
+  font-size: var(--fs-sm);
+  max-width: 75ch;
+}
+.setup-differences {
+  list-style: none;
+  display: grid;
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
+}
+.setup-differences li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.setup-group h3 {
+  font-size: var(--fs-sm);
+  padding-top: var(--s-2);
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.setup-table td {
+  overflow-wrap: anywhere;
+}
+.setup-table th:nth-child(2),
+.setup-table td:nth-child(2) {
+  width: 6rem;
+}
+.setup-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem var(--s-2);
+  overflow-wrap: anywhere;
+  min-width: 10rem;
+}
+.setup-item {
+  font-weight: 600;
+}
+.setup-plugin,
+.setup-note {
+  flex-basis: 100%;
+}
+.setup-files li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem var(--s-2);
+  padding: var(--s-1) 0;
+  border-top: 1px solid var(--line);
+}
+
+/* ---- The description editor ------------------------------------------- */
+.lock-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+/* ---- The task model pin ------------------------------------------------- */
+.pin-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.pin-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.pin-form select {
+  width: auto;
+  min-width: 14rem;
+  max-width: 100%;
+}
+.pin-form input {
+  width: 16rem;
+  max-width: 100%;
+}
+.pin-hint {
+  flex-basis: 100%;
+  max-width: 60ch;
+}
+.facts-row--pin dd {
+  min-width: 0;
+}
