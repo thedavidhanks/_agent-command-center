@@ -2173,15 +2173,19 @@ which names the work that added it.
 #### Found during the 2026-12-23 docs sync
 
 135. Section 10, item 7, points here for the complete list of real detail
-     that the public repo still carries. The coordinator of the 2026-12-23
-     build left every item below in place.
+     that the public repo still carries. A coordinator found every item
+     below in place during the 2026-12-23 docs sync. Dave's decision and a
+     later milestone then resolved most of them.
 
      Dave decided on 2026-12-23 at 22:45 UTC, with his answer "2A," that ACC
      should replace his real personal details with placeholders in the files
-     that the build had created. A later milestone carried out that decision
-     inside that milestone's own scope. The list below now marks each
-     sub-item as resolved, as partly resolved, or as still real, so the list
-     stays accurate after that milestone's change.
+     that the build had created. Milestone M33 carried out that decision
+     inside its own scope, which was `src/`, `test/`, `deploy/.env.example`,
+     `docs/build/`, and `docs/spikes/`. Dave's separate 2026-12-23 22:47 UTC
+     instruction to update the README resolved README.md outside M33's
+     scope. The list below now marks each sub-item as resolved, as partly
+     resolved, or as still real, so the list stays accurate after those
+     changes.
 
      1. This sub-item is resolved. `src/server/hook/install.ts` no longer
         sets its `DEFAULT_WINDOWS_HOME` constant to Dave's real Windows user
@@ -2228,13 +2232,14 @@ which names the work that added it.
         those keys with placeholder values only. The real commit name and
         email which the script used to hard-code still remain in this
         repo's git history.
-     10. This sub-item is mostly resolved. The roughly 30 files under
-         `test/` that used some of Dave's real project names now use
-         synthetic names instead. `src/web/PRODUCT.md`, `src/shared/types.ts`,
-         `src/server/auth/runtime-exec.ts`, and
+     10. This sub-item is resolved, apart from one file. The roughly 30
+         files under `test/` that used some of Dave's real project names
+         now use synthetic names instead. `src/web/PRODUCT.md`,
+         `src/shared/types.ts`, `src/server/auth/runtime-exec.ts`, and
          `docs/spikes/2026-12-23-phase2-spikes.md` also now use synthetic
-         names. `.devcontainer/devcontainer.json` still uses one of Dave's
-         real project names. Dave owns that file.
+         names. Apart from `.devcontainer/devcontainer.json` and this
+         spec's own narrative text, no in-scope file still uses one of
+         Dave's real project names. Dave owns `.devcontainer/devcontainer.json`.
      11. This sub-item is not resolved. CLAUDE.md names Dave's real Vertex
          project. CLAUDE.md names no real account and no real project name.
          This design spec names Dave's real accounts, his real Vertex
@@ -2251,7 +2256,7 @@ which names the work that added it.
          `test/runtime-devcontainer.test.ts`.
 
      Dave has not decided whether to replace the detail that sub-items 3, 7,
-     8, and 11 still name as real.
+     8, 10, and 11 still name as real.
 136. Section 6.20, item 11, describes the order in which a session picks its
      lead model. That order, including a project's pin winning over the
      provider's model, is the builder's call. Dave has not decided on it.

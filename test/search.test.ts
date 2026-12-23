@@ -37,7 +37,7 @@ describe('ProjectsStore search', () => {
       facts('sample-notes/trip-assistant', { kind: 'topic' }),
       facts('sample-notes/chore-planner'),
       facts('acme-link-shortener'),
-      facts('BCC-rentals'),
+      facts('acme-rentals'),
     ]) {
       store.addProject(f, inferAccount(f.gitRemote, owners));
     }
@@ -58,7 +58,7 @@ describe('ProjectsStore search', () => {
       keywords: ['url', 'links', 'redirect', 'shortener'],
       indexedAt: at,
     });
-    store.saveIndexResult(id('BCC-rentals'), {
+    store.saveIndexResult(id('acme-rentals'), {
       description: 'Rental listings and reservations for a property.',
       keywords: ['rentals', 'property', 'reservations', 'booking calendar'],
       indexedAt: at,
@@ -100,7 +100,7 @@ describe('ProjectsStore search', () => {
   });
 
   it('finds projects by folder name', () => {
-    expect(store.search('rentals')[0]!.project.relPath).toBe('BCC-rentals');
+    expect(store.search('rentals')[0]!.project.relPath).toBe('acme-rentals');
     expect(store.search('sample-notes').length).toBe(2);
   });
 
@@ -132,30 +132,30 @@ describe('ProjectsStore search', () => {
   });
 
   it('refuses to add a folder that is already listed', () => {
-    expect(() => store.addProject(facts('BCC-rentals'), 'none')).toThrow(/already added/);
+    expect(() => store.addProject(facts('acme-rentals'), 'none')).toThrow(/already added/);
   });
 
   it('hides a removed project from the list and search until Dave adds it again', () => {
-    const rentals = store.getByRelPath('BCC-rentals')!;
+    const rentals = store.getByRelPath('acme-rentals')!;
     store.markRemoved(rentals.id);
-    expect(store.list().map((p) => p.relPath)).not.toContain('BCC-rentals');
-    expect(store.list({ includeMissing: true }).map((p) => p.relPath)).not.toContain('BCC-rentals');
-    expect(store.search('rentals').map((r) => r.project.relPath)).not.toContain('BCC-rentals');
-    const back = store.addProject(facts('BCC-rentals'), 'work');
+    expect(store.list().map((p) => p.relPath)).not.toContain('acme-rentals');
+    expect(store.list({ includeMissing: true }).map((p) => p.relPath)).not.toContain('acme-rentals');
+    expect(store.search('rentals').map((r) => r.project.relPath)).not.toContain('acme-rentals');
+    const back = store.addProject(facts('acme-rentals'), 'work');
     expect(back.id).toBe(rentals.id);
     expect(back.account).toBe('work');
-    expect(store.list().map((p) => p.relPath)).toContain('BCC-rentals');
-    expect(store.search('rentals')[0]!.project.relPath).toBe('BCC-rentals');
+    expect(store.list().map((p) => p.relPath)).toContain('acme-rentals');
+    expect(store.search('rentals')[0]!.project.relPath).toBe('acme-rentals');
   });
 
   it('locks an edited description against the indexer', () => {
-    const id = store.getByRelPath('BCC-rentals')!.id;
+    const id = store.getByRelPath('acme-rentals')!.id;
     store.patch(id, { description: 'Dave wrote this.', keywords: ['cabins'] });
     store.saveIndexResult(id, { description: 'Model text', keywords: ['x'], indexedAt: new Date().toISOString() });
     const p = store.get(id)!;
     expect(p.description).toBe('Dave wrote this.');
     expect(p.descriptionLocked).toBe(true);
-    expect(store.search('cabins')[0]!.project.relPath).toBe('BCC-rentals');
+    expect(store.search('cabins')[0]!.project.relPath).toBe('acme-rentals');
   });
 });
 

@@ -457,7 +457,7 @@ while the normal permission flow continues (Ran).**
    hook must set its own `timeout`.
 4. **Maximum (Read).** The control center registers `"timeout": 259200`
    (3 days), and Claude Code 2.1.325 accepted it
-   (`rice-session-tools/docs/2026-11-16-resume-killed-turns-design.md`). ACC
+   (`work-session-tools/docs/2026-11-16-resume-killed-turns-design.md`). ACC
    should copy that value and make the hook end itself a minute earlier.
 5. **Input JSON (Ran).** Claude Code sent this for a Bash call:
 

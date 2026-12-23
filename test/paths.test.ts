@@ -63,7 +63,7 @@ describe('PathTranslator on Windows', () => {
   });
 
   it('round-trips', () => {
-    const p = '/workspace/ML-Trading-System/ml-trader';
+    const p = '/workspace/acme-trading-system/acme-trader';
     expect(t.hostToContainer(t.containerToHost(p)!)).toBe(p);
   });
 });
