@@ -146,9 +146,14 @@ export class GitService {
     return (await this.run(cwd, args, opts)).stdout.toString('utf8');
   }
 
-  /** The version of the git that this service runs, which is ACC's own git. */
+  /**
+   * The version of the git that this service runs. For a workspace project
+   * this is ACC's own git. For a volume project (milestone M22) the runner
+   * is a ContainerGitRunner, so this is the git inside the project's own
+   * container. "/" always exists on both sides, and "--version" ignores it.
+   */
   version(): Promise<GitVersion | null> {
-    this.versionCache ??= this.text(process.cwd(), ['--version']).then(parseGitVersion, () => null);
+    this.versionCache ??= this.text('/', ['--version']).then(parseGitVersion, () => null);
     return this.versionCache;
   }
 
@@ -170,7 +175,11 @@ export class GitService {
     try {
       return (await realpath(root)) === (await realpath(dir));
     } catch {
-      return false;
+      // A volume project's dir exists only inside its own container, never
+      // in ACC's own filesystem, so realpath always fails here. Both root
+      // and dir already name the same container path with no symlink to
+      // resolve, so compare them as plain, already-canonical paths instead.
+      return path.resolve(root) === path.resolve(dir);
     }
   }
 

@@ -2204,12 +2204,11 @@ No project's container mounts `~/workspace` or another project's volume.
 
 ### What a volume project can't do yet
 
-1. Tasks work in the project folder inside the container. ACC creates no branch and no worktree for them.
-2. The branch, worktree, and file views answer 409 with a sentence that says where the files are stored.
-3. Project settings can't change the project's files. The page shows a notice instead of the file sections.
-4. The effective setup skips the comparison with the repo's files.
-5. Trials exclude volume projects. Usage records don't capture commits for them.
-6. No host conversation can belong to a volume project, because it has no host folder.
+1. Milestone M22 (below) gave a volume project's tasks a branch and a worktree, created and read inside the project's own container.
+2. Project settings can't change the project's files. The page shows a notice instead of the file sections.
+3. The effective setup skips the comparison with the repo's files.
+4. Trials exclude volume projects. Usage records don't capture commits for them.
+5. No host conversation can belong to a volume project, because it has no host folder.
 
 ### Remove a project
 
@@ -2394,3 +2393,70 @@ A terminal captures keys, so these rules keep the keyboard free.
 5. `test/e2e/server.mjs` gives the terminal a fake TTY, a fake runtime list, and a fake Docker CLI.
    The fake TTY prints a scripted sign-in prompt and echoes what the test types. A line "ok" exits with code 0, and any other line exits with code 1.
    `POST /__e2e/terminal-runtimes` sets the running runtimes and reports how many terminals are open.
+
+## Volume projects get task branches (milestone M22)
+
+Dave decided on 2026-12-23 that a volume project's tasks get a branch and a
+worktree too, the same as a workspace project's (spec section 6.13). ACC's
+own container still can't mount a project volume, so every git and file
+operation for a volume project's task runs through `docker exec` into the
+project's own running ACC container, with the same mechanism
+`RuntimeTaskAdapter` already used for `gh` (milestone M5,
+`src/server/runtime/adapters.ts`).
+
+1. `src/server/git/docker-runner.ts`'s `ContainerGitRunner` implements the
+   `GitRunner` interface that `src/server/git/exec.ts`'s `ExecGitRunner`
+   already implements. `GitService` runs exactly the same code against
+   either runner, so every git view (changed files, diffs, the tree, file
+   contents, branches, and worktrees) works the same way for both kinds of
+   project. `TaskService.gitFor(project)` picks the runner and keeps one
+   `GitService` per volume project, so its git version stays cached.
+2. `src/server/tasks/container-files.ts` gives the task service the few
+   plain file operations that creating a worktree needs beyond git: making
+   the worktrees folder, and reading and appending `.git/info/exclude`
+   (spec section 6.13, item 6). `LocalFileProbe` runs on ACC's own mounted
+   folder. `ContainerFileProbe` runs small `sh -c` scripts inside the
+   project's own container through the same executor as the git runner.
+3. `TaskServiceDeps.volumeExec` is the `CommandExecutor` that both of these
+   use. `src/server/context.ts` wires it to the same `RuntimeTaskAdapter`
+   that already runs `gh`, through a new `volumeExec` option that defaults
+   to `commandExecutor`.
+4. `CommandExecutor.run` (`src/server/tasks/issues.ts`) grew a third,
+   optional argument: `{ cwd, timeoutMs, input, env }`. `cwd` names the
+   worktree folder inside the container, instead of the project's root
+   folder. `RuntimeTaskAdapter.run` forwards it to `RuntimeManager.exec`,
+   which already supported a `cwd` override.
+5. A volume project's `containerPath` (`/workspaces/<slug>`) is the one path
+   its own container mounts. There is no separate host path to translate,
+   because a project volume is a named volume, never a bind mount. The same
+   relative-versus-absolute worktree path rule applies (spec section 6.13,
+   items 8a to 8c): ACC passes `--relative-paths` only when the project's
+   own container has git 2.48 or later, which `RuntimeGitProbe.gitVersion`
+   already reports.
+6. `GitService.isRepoRoot` no longer calls `node:fs`'s `realpath` as its only
+   check. A volume project's `containerPath` exists only inside its own
+   container, never in ACC's own filesystem, so `realpath` always throws
+   there. The method now falls back to comparing the two paths directly.
+   `GitService.version()` runs `git --version` at `/` instead of
+   `process.cwd()`, because `process.cwd()` is ACC's own folder, which does
+   not exist inside a volume project's container either.
+7. When `volumeExec` is unset, or the project's container can't be reached,
+   a volume project's task falls back to the pre-M22 behavior: it works in
+   the project folder, with no branch and no worktree, and the preview's
+   actions explain why. This keeps the task start button working even
+   before the project's container has ever run.
+8. Finishing and cleaning up a task's worktree (`TaskService.removeWorktree`)
+   runs `git worktree repair` and `git worktree remove` through the same
+   container runner. It never deletes the branch and never pushes it (spec
+   section 6.13, item 11). Pushing a task's branch, and never to the base
+   branch, is something the agent's own `git push` does inside its task's
+   conversation, which already runs in the project's own container for a
+   volume project; the baseline deny list and the `PreToolUse` hook (spec
+   section 6.7) apply the same way regardless of a project's storage.
+9. `test/helpers/fake-container-exec.ts` is a fake `CommandExecutor`. It
+   runs the real command locally, against whatever folder the test calls
+   "root," the way a volume project's container sees exactly one path with
+   no separate host path. `test/tasks.test.ts`'s "volume project tasks"
+   tests use it for a full branch-and-worktree flow without Docker.
+   `test/volume-tasks-docker.test.ts` runs the same flow against the real
+   Docker daemon, gated by `ACC_DOCKER_TESTS=1`.

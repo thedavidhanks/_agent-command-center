@@ -134,6 +134,12 @@ export interface ContextOptions {
   runtimeGit?: RuntimeGitProbe;
   /** Runs gh in a project's runtime. M2's runtime manager provides it (spec 6.13, item 1.3). */
   commandExecutor?: CommandExecutor;
+  /**
+   * Runs git and small shell commands inside a volume project's own
+   * container (milestone M22). Defaults to commandExecutor, the same
+   * executor that runs gh there.
+   */
+  volumeExec?: CommandExecutor;
   /** Replaces the system clock, for tests (milestone M4). */
   clock?: Clock;
   /** Runs commands in runtimes. Milestone M2 provides the real one. */
@@ -287,6 +293,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bus,
     runtimeGit: opts.runtimeGit ?? runtimeTasks,
     issues: new GhIssueSource(opts.commandExecutor ?? runtimeTasks),
+    volumeExec: opts.volumeExec ?? opts.commandExecutor ?? runtimeTasks,
     asana,
   });
   const clock = opts.clock ?? systemClock;

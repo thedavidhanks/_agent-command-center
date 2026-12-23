@@ -4,10 +4,9 @@
 // .claude/worktrees/<branch>. The preview tells Dave exactly what the start
 // button will do, and create() refuses to act unless Dave saw that same plan.
 // Pressing start is Dave's approval under anti-goal 2 (spec section 6.13, item 4).
-import { isVolumeProject, volumeUnavailable, volumeWhere } from '../volume-project.js';
+import { isVolumeProject, volumeWhere } from '../volume-project.js';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readFile, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
 import type {
@@ -27,11 +26,14 @@ import type {
 import type { AsanaTask } from '../../shared/asana.js';
 import type { Project } from '../../shared/types.js';
 import type { ProjectsStore } from '../projects-store.js';
-import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
-import { parseGitVersion, supportsRelativeWorktrees, type GitService } from '../git/service.js';
+import { ConflictError, InvalidInputError, NotFoundError, UnavailableError } from '../git/errors.js';
+import { ContainerGitRunner } from '../git/docker-runner.js';
+import { GitService, parseGitVersion, supportsRelativeWorktrees } from '../git/service.js';
 import { assertBranchName, assertRef } from '../git/validate.js';
 import { UnavailableAsanaSource, type AsanaTaskSource } from './asana-source.js';
 import { proposeBranchName, uniqueBranchName } from './branch-name.js';
+import { ContainerFileProbe, LocalFileProbe, type FileProbe } from './container-files.js';
+import type { CommandExecutor } from './issues.js';
 import type { IssueSource } from './issues.js';
 import type { RuntimeGitProbe } from './runtime-git.js';
 import { TaskStore, type TaskPatch } from './store.js';
@@ -95,6 +97,13 @@ export interface TaskServiceDeps {
   issues: IssueSource;
   /** Reads Asana tasks for the start form (spec 6.13, item 1.2). Without it, an Asana task can't start. */
   asana?: AsanaTaskSource;
+  /**
+   * Runs git and small shell commands inside a volume project's own
+   * container (milestone M22). Without it, a volume project's tasks can
+   * still be created, but they work in the project folder with no branch
+   * and no worktree, as before M22.
+   */
+  volumeExec?: CommandExecutor;
 }
 
 interface Plan {
@@ -188,6 +197,9 @@ function planKeyOf(p: Omit<TaskPreview, 'planKey' | 'actions' | 'problems' | 'ac
 export class TaskService {
   private readonly locks = new Map<number, Promise<unknown>>();
   private readonly asana: AsanaTaskSource;
+  private readonly localFiles = new LocalFileProbe();
+  /** One GitService per volume project, so its git version stays cached across calls (milestone M22). */
+  private readonly containerGit = new Map<number, GitService>();
 
   constructor(private readonly deps: TaskServiceDeps) {
     this.asana = deps.asana ?? new UnavailableAsanaSource();
@@ -211,6 +223,34 @@ export class TaskService {
     return project;
   }
 
+  /**
+   * The git service for a project. A volume project's git runs inside its
+   * own container through docker exec, because ACC's own container can't
+   * mount the volume (milestone M22). A workspace project uses ACC's own
+   * git, which runs directly on the mounted folder.
+   */
+  private gitFor(project: Project): GitService {
+    if (!isVolumeProject(project)) return this.deps.git;
+    let git = this.containerGit.get(project.id);
+    if (!git) {
+      if (!this.deps.volumeExec) {
+        throw new UnavailableError("ACC has no way to run git inside this project's own container yet.");
+      }
+      git = new GitService(new ContainerGitRunner(this.deps.volumeExec, project));
+      this.containerGit.set(project.id, git);
+    }
+    return git;
+  }
+
+  /** The small file operations that task creation needs, alongside git (milestone M22). */
+  private filesFor(project: Project): FileProbe {
+    if (!isVolumeProject(project)) return this.localFiles;
+    if (!this.deps.volumeExec) {
+      throw new UnavailableError("ACC has no way to reach this project's own container yet.");
+    }
+    return new ContainerFileProbe(this.deps.volumeExec, project);
+  }
+
   task(taskId: number): Task {
     const task = this.deps.tasks.get(taskId);
     if (!task) throw new NotFoundError('Task not found.');
@@ -228,10 +268,12 @@ export class TaskService {
   async proposeBranch(projectId: number, input: { name: string; issue?: IssueRef | null }): Promise<string> {
     const project = this.project(projectId);
     const dir = project.containerPath;
+    const git = this.gitFor(project);
+    const files = this.filesFor(project);
     const proposal = proposeBranchName({ name: input.name, issue: input.issue ?? null });
     return uniqueBranchName(proposal, async (name) => {
-      if (existsSync(path.join(dir, WORKTREES_DIR, name))) return true;
-      return this.deps.git.localBranchExists(dir, name).catch(() => false);
+      if (await files.exists(path.join(dir, WORKTREES_DIR, name))) return true;
+      return git.localBranchExists(dir, name).catch(() => false);
     });
   }
 
@@ -241,11 +283,26 @@ export class TaskService {
   }
 
   private async plan(project: Project, input: TaskStartInput): Promise<Plan> {
-    const git = this.deps.git;
     const dir = project.containerPath;
     const problems: string[] = [];
     const actions: string[] = [];
-    const accVersion = await git.version();
+
+    // A volume project's git runs inside its own container through docker
+    // exec, because ACC's own container can't mount the volume (milestone
+    // M22). Without a way to reach that container (no volumeExec, or the
+    // container fails to start), its tasks fall back to working in the
+    // project folder, with no branch and no worktree, as before M22.
+    let git: GitService | null = null;
+    let dirExists = false;
+    let gitUnavailable: string | null = null;
+    try {
+      git = this.gitFor(project);
+      dirExists = await this.filesFor(project).exists(dir);
+    } catch (err) {
+      git = null;
+      gitUnavailable = (err as Error).message;
+    }
+    const accVersion = git ? await git.version() : null;
     const accGitVersion = accVersion?.raw ?? null;
     let name = cleanText(input.name, 200, 'task name');
     const issue = cleanIssue(input.issue);
@@ -311,21 +368,20 @@ export class TaskService {
       };
     };
 
-    // A volume project's files live in its own Docker volume, which ACC's
-    // git can't reach (milestone M19). Its tasks work in the project folder
-    // inside its container, where the agent can still run git.
-    if (isVolumeProject(project)) {
+    if (!git) {
       actions.push(
-        `The task works in the project folder inside its ACC container. ${volumeWhere(project)} ACC creates no branch and no worktree for a volume project yet.`,
+        `The task works in the project folder inside its ACC container. ${gitUnavailable ?? ''}`.trim(),
       );
       actions.push('ACC changes no files.');
       return finish('project_folder', {});
     }
 
-    if (!existsSync(dir)) {
+    if (!dirExists) {
       problems.push('The project folder is missing.');
       return finish('project_folder', {});
     }
+
+    if (isVolumeProject(project)) actions.push(volumeWhere(project));
 
     // A topic project without git has no worktree (spec section 6.13, item 9).
     if (!(await git.isRepoRoot(dir))) {
@@ -392,7 +448,9 @@ export class TaskService {
       }
       folder = `${WORKTREES_DIR}/${branch}`;
       worktreeAbs = path.join(dir, ...folder.split('/'));
-      if (existsSync(worktreeAbs)) problems.push(`The folder ${folder} already exists. Pick another branch name.`);
+      if (await this.filesFor(project).exists(worktreeAbs)) {
+        problems.push(`The folder ${folder} already exists. Pick another branch name.`);
+      }
     }
 
     const addsExcludeEntry = !(await git.isIgnored(dir, EXCLUDE_ENTRY));
@@ -461,9 +519,11 @@ export class TaskService {
       }
 
       if (p.mode === 'worktree') {
-        if (p.addsExcludeEntry) await this.addExcludeEntry(plan.projectDir);
-        await mkdir(path.join(plan.projectDir, ...WORKTREES_DIR.split('/')), { recursive: true });
-        await this.deps.git.worktreeAdd(plan.projectDir, {
+        const git = this.gitFor(project);
+        const files = this.filesFor(project);
+        if (p.addsExcludeEntry) await this.addExcludeEntry(git, files, plan.projectDir);
+        await files.mkdirp(path.join(plan.projectDir, ...WORKTREES_DIR.split('/')));
+        await git.worktreeAdd(plan.projectDir, {
           folder: plan.worktreeAbs!,
           branch: p.branch!,
           createBranch: plan.createBranch,
@@ -500,15 +560,15 @@ export class TaskService {
   }
 
   /** Adds ".claude/worktrees/" to the repo's local exclude file (spec section 6.13, item 6). */
-  private async addExcludeEntry(dir: string): Promise<void> {
-    const commonDir = await this.deps.git.commonDir(dir);
+  private async addExcludeEntry(git: GitService, files: FileProbe, dir: string): Promise<void> {
+    const commonDir = await git.commonDir(dir);
     const infoDir = path.join(commonDir, 'info');
     const file = path.join(infoDir, 'exclude');
-    await mkdir(infoDir, { recursive: true });
-    const current = existsSync(file) ? await readFile(file, 'utf8') : '';
+    await files.mkdirp(infoDir);
+    const current = (await files.readFile(file)) ?? '';
     if (current.split(/\r?\n/).some((line) => line.trim() === EXCLUDE_ENTRY)) return;
     const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
-    await appendFile(file, `${prefix}# Added by Agent Command Center for task worktrees.\n${EXCLUDE_ENTRY}\n`);
+    await files.appendFile(file, `${prefix}# Added by Agent Command Center for task worktrees.\n${EXCLUDE_ENTRY}\n`);
   }
 
   // ---- Updates, done, and removal --------------------------------------------
@@ -553,9 +613,9 @@ export class TaskService {
     const project = this.project(task.projectId);
     let unpushed = null;
     if (task.branch && task.mode !== 'project_folder') {
-      unpushed = await this.deps.git.unpushed(project.containerPath, task.branch).catch(() => null);
+      unpushed = await this.gitFor(project).unpushed(project.containerPath, task.branch).catch(() => null);
     }
-    return { task, unpushed, canRemoveWorktree: this.worktreeExists(project, task) };
+    return { task, unpushed, canRemoveWorktree: await this.worktreeExists(project, task) };
   }
 
   private worktreeAbs(project: Project, task: Task): string | null {
@@ -563,14 +623,18 @@ export class TaskService {
     return path.join(project.containerPath, ...task.worktreeRelPath.split('/'));
   }
 
-  private worktreeExists(project: Project, task: Task): boolean {
+  private async worktreeExists(project: Project, task: Task): Promise<boolean> {
     const abs = this.worktreeAbs(project, task);
-    return abs !== null && !task.worktreeRemovedAt && existsSync(abs);
+    if (abs === null || task.worktreeRemovedAt) return false;
+    return this.filesFor(project).exists(abs);
   }
 
   /**
    * Removes a done task's worktree after Dave confirms. It refuses a worktree
-   * with uncommitted work. It never deletes the branch and never pushes.
+   * with uncommitted work. It never deletes the branch and never pushes
+   * (spec section 6.13, item 11). This runs through the project's own
+   * container for a volume project, the same as for a workspace project
+   * (milestone M22).
    */
   async removeWorktree(taskId: number): Promise<TaskDoneReport> {
     const task = this.task(taskId);
@@ -579,9 +643,10 @@ export class TaskService {
       if (task.status !== 'done') throw new ConflictError('Mark the task done before removing its worktree.');
       const abs = this.worktreeAbs(project, task);
       if (!abs || task.worktreeRemovedAt) throw new ConflictError('The task has no worktree to remove.');
-      if (existsSync(abs)) {
-        if (!task.worktreeRelative) await this.deps.git.worktreeRepair(project.containerPath, [abs]);
-        await this.deps.git.worktreeRemove(project.containerPath, abs);
+      const git = this.gitFor(project);
+      if (await this.filesFor(project).exists(abs)) {
+        if (!task.worktreeRelative) await git.worktreeRepair(project.containerPath, [abs]);
+        await git.worktreeRemove(project.containerPath, abs);
       }
       const updated = this.deps.tasks.patch(taskId, { worktreeRemovedAt: new Date().toISOString() })!;
       this.deps.bus.publish('task.worktree_removed', { taskId, projectId: project.id });
@@ -593,7 +658,8 @@ export class TaskService {
 
   /**
    * The folder where the task's conversations work (spec section 6.13, item 7).
-   * M3 translates accPath or relPath for the project's container.
+   * M3 translates accPath or relPath for the project's container, which for a
+   * volume project is the project's own container, not ACC's (milestone M22).
    */
   workingFolder(taskId: number): TaskWorkingFolder {
     const task = this.task(taskId);
@@ -614,72 +680,82 @@ export class TaskService {
 
   // ---- Git views for the task page -------------------------------------------
 
-  /** Picks the folder, head, and base for the task's git views. */
-  private async gitTarget(task: Task): Promise<{ dir: string; head: string; base: string; workingTree: boolean; branchRef: string }> {
+  /**
+   * Picks the git service, folder, head, and base for the task's git views.
+   * A volume project's views run through its own container, the same as a
+   * workspace project's run on ACC's mounted folder (milestone M22).
+   */
+  private async gitTarget(
+    task: Task,
+  ): Promise<{ git: GitService; dir: string; head: string; base: string; workingTree: boolean; branchRef: string }> {
     const project = this.project(task.projectId);
-    if (isVolumeProject(project)) throw volumeUnavailable(project, 'The branch file views');
     if (task.mode === 'project_folder') throw new ConflictError('This task has no git repo.');
-    const git = this.deps.git;
+    const git = this.gitFor(project);
     const base = task.baseBranch ?? (await git.defaultBranch(project.containerPath));
     if (!base) throw new ConflictError('The repo has no base branch to compare with.');
-    if (task.mode === 'worktree' && this.worktreeExists(project, task)) {
+    if (task.mode === 'worktree' && (await this.worktreeExists(project, task))) {
       const abs = this.worktreeAbs(project, task)!;
       // Absolute-path worktrees need a repair in this environment first (item 8c).
       if (!task.worktreeRelative) await git.worktreeRepair(project.containerPath, [abs]);
-      return { dir: abs, head: 'HEAD', base, workingTree: true, branchRef: 'HEAD' };
+      return { git, dir: abs, head: 'HEAD', base, workingTree: true, branchRef: 'HEAD' };
     }
     if (task.mode === 'worktree') {
       if (!task.branch || !(await git.localBranchExists(project.containerPath, task.branch))) {
         throw new NotFoundError(`The branch "${task.branch ?? ''}" no longer exists.`);
       }
-      return { dir: project.containerPath, head: task.branch, base, workingTree: false, branchRef: task.branch };
+      return { git, dir: project.containerPath, head: task.branch, base, workingTree: false, branchRef: task.branch };
     }
-    return { dir: project.containerPath, head: 'HEAD', base, workingTree: true, branchRef: 'HEAD' };
+    return { git, dir: project.containerPath, head: 'HEAD', base, workingTree: true, branchRef: 'HEAD' };
   }
 
   async changes(taskId: number): Promise<ChangesResult> {
     const t = await this.gitTarget(this.task(taskId));
-    return this.deps.git.changedFiles(t.dir, t.base, { head: t.head, workingTree: t.workingTree });
+    return t.git.changedFiles(t.dir, t.base, { head: t.head, workingTree: t.workingTree });
   }
 
   async diff(taskId: number, filePath?: string): Promise<DiffResult> {
     const t = await this.gitTarget(this.task(taskId));
-    return this.deps.git.diff(t.dir, t.base, { head: t.head, workingTree: t.workingTree, path: filePath });
+    return t.git.diff(t.dir, t.base, { head: t.head, workingTree: t.workingTree, path: filePath });
   }
 
   async tree(taskId: number, treePath?: string, ref?: string): Promise<TreeResult> {
     const t = await this.gitTarget(this.task(taskId));
-    return this.deps.git.tree(t.dir, ref ? assertRef(ref) : t.branchRef, treePath);
+    return t.git.tree(t.dir, ref ? assertRef(ref) : t.branchRef, treePath);
   }
 
   async file(taskId: number, filePath: string, ref?: string): Promise<FileContent> {
     const t = await this.gitTarget(this.task(taskId));
-    return this.deps.git.readFile(t.dir, ref ? assertRef(ref) : t.branchRef, filePath);
+    return t.git.readFile(t.dir, ref ? assertRef(ref) : t.branchRef, filePath);
   }
 
   // ---- Project-level git views -----------------------------------------------
 
-  private async gitProjectDir(projectId: number): Promise<string> {
+  /**
+   * The git service and repo root for a project's branch and worktree lists.
+   * A volume project's lists come from its own container (milestone M22).
+   */
+  private async gitProjectDir(projectId: number): Promise<{ git: GitService; dir: string }> {
     const project = this.project(projectId);
-    if (isVolumeProject(project)) throw volumeUnavailable(project, 'The branch and worktree lists');
-    if (!(await this.deps.git.isRepoRoot(project.containerPath))) {
+    const git = this.gitFor(project);
+    if (!(await git.isRepoRoot(project.containerPath))) {
       throw new ConflictError('This project is not the top folder of a git repo.');
     }
-    return project.containerPath;
+    return { git, dir: project.containerPath };
   }
 
   async branches(projectId: number): Promise<BranchList> {
-    return this.deps.git.branches(await this.gitProjectDir(projectId));
+    const { git, dir } = await this.gitProjectDir(projectId);
+    return git.branches(dir);
   }
 
   /** Every worktree of the project's repo, with ACC tasks marked (spec 6.13, item 12). */
   async worktrees(projectId: number): Promise<WorktreeInfo[]> {
-    const dir = await this.gitProjectDir(projectId);
+    const { git, dir } = await this.gitProjectDir(projectId);
     const root = await realpath(dir).catch(() => dir);
     const tasks = this.deps.tasks
       .listByProject(projectId)
       .filter((t) => t.mode === 'worktree' && t.worktreeRelPath && !t.worktreeRemovedAt);
-    const raw = await this.deps.git.worktrees(dir);
+    const raw = await git.worktrees(dir);
     const out: WorktreeInfo[] = [];
     for (const w of raw) {
       const real = await realpath(w.path).catch(() => w.path);
