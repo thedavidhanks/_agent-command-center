@@ -44,6 +44,8 @@ import {
 import { NasService } from './creation/nas.js';
 import { CreationService } from './creation/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
+import { createHookService, type HookService } from './hook/index.js';
+import type { HookServiceOptions } from './hook/service.js';
 
 export interface AppContext {
   config: Config;
@@ -77,6 +79,8 @@ export interface AppContext {
   creation: CreationService;
   /** The project settings page (milestone M9). */
   projectSettings: ProjectSettingsService;
+  /** The outside-session hook (milestone M10). */
+  hook: HookService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -120,6 +124,10 @@ export interface ContextOptions {
   pushExecutor?: PushExecutor;
   /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
   sshDir?: string;
+  /** Overrides hook options, such as a temp settings folder or a fake container lookup, for tests (milestone M10). */
+  hook?: Partial<Omit<HookServiceOptions, 'db' | 'broker' | 'mapper'>> & {
+    inspect?: (ref: string) => Promise<import('./runtime/docker.js').ContainerInfo | null>;
+  };
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -274,6 +282,19 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     ...opts.sessions,
   });
   sessions.init();
+  // The outside-session hook (spec section 6.7, items 6 to 15). It finds a
+  // hook's container through M2's Docker wrapper.
+  const { inspect: hookInspect, ...hookOverrides } = opts.hook ?? {};
+  const hook = createHookService({
+    config,
+    db,
+    broker,
+    projects: store,
+    translator,
+    inspect: hookInspect ?? (dockerEnabled ? (ref) => runtime.docker.inspect(ref) : null),
+    overrides: hookOverrides,
+    log: opts.log,
+  });
 
   return {
     config,
@@ -297,7 +318,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     creation,
     projectSettings,
+    hook,
     async close() {
+      hook.stop();
       indexer.stop();
       runtime.stopTimers();
       disconnectRuntime();

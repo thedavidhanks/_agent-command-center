@@ -81,6 +81,9 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `CLOUD_ML_REGION` | `global` | Vertex region. |
 | `ACC_WEB_DIST_DIR` | `dist/web` | Folder of the built front end. |
 | `TZ` | none | The container's time zone. The sign-in reminders use it unless the `signin.timeZone` setting names a zone. Without `TZ`, Node uses UTC. |
+| `ACC_HOOK_CONFIG_DIR` | `CLAUDE_CONFIG_DIR`, then `~/.claude` | The `claude-code-config` volume as the app sees it. The dev container hook install writes here after Dave confirms a preview. Tests ignore this variable. |
+| `ACC_HOOK_CONTAINER_URL` | `http://host.docker.internal:<port>` | The URL that the installed hook calls from dev containers. |
+| `ACC_HOST_CLAUDE_SETTINGS` | none | The host's `~/.claude/settings.json` through a read-only mount, if one exists. The host check then reads it. |
 
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
@@ -112,6 +115,7 @@ Each test builds its own temp folder under the system temp folder.
    20. `creation/` holds project creation, the NAS key and settings, and the SSH, GitHub, and push executors (spec section 6.11).
    21. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
    22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
+   23. `hook/` holds the app side of the outside-session hook: its service, routes, cwd mapping, and install plans (spec section 6.7, items 6 to 15).
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
@@ -122,6 +126,8 @@ Each test builds its own temp folder under the system temp folder.
    `docs/build/DAILY.md` explains how to run it.
 5. `test/` holds the Vitest tests. `test/helpers/` builds fake workspaces and a fake describer.
    `test/helpers/git-fixture.ts` builds git repos in the temp folder with a private git config.
+6. `src/hook/permission-hook.cjs` is the outside-session hook program (milestone M10).
+   The build copies it to `dist/node/hook/`, and the install reads it from there.
 
 ## Sessions and prompts
 
@@ -1000,3 +1006,97 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
 3. `test/project-settings.test.ts` covers the settings view, preview and apply, the 409 for a stale plan, and the database-only settings.
 4. `test/asana.test.ts` covers the GET-only client, the token file, and the task start from an Asana task.
 5. Every test uses fixture folders in the system temp folder and fake executors. No test reaches SSH, GitHub, Asana, or a push.
+
+## Outside-session hook (milestone M10)
+
+Spec section 6.7, items 6 to 15, describes the hook.
+Spikes 2, 6, and 7 in `docs/spikes/2026-12-23-phase2-spikes.md` settled its language, its address, and its time limit.
+
+### The hook program
+
+`src/hook/permission-hook.cjs` is one CommonJS file with no dependencies.
+It runs on Node 20 or later.
+
+1. It exits at once with code 0 and no output when `ACC_MANAGED=1` is set.
+2. It reads `permission-hook.json` from its own folder.
+   The file holds `url`, `secret`, `location` (`container` or `host`), and `instance`.
+   The install writes these values, so the hook never guesses where it runs.
+3. It reads the `PermissionRequest` input from stdin.
+   It posts the session ID, the folder, the transcript path, the tool call, the suggestions, and its hostname to `POST /api/hook/v1/prompts`.
+4. It then long-polls `POST /api/hook/v1/prompts/:id/wait`.
+   The app holds each wait for 25 seconds.
+5. When Dave answers, it prints one line of decision JSON in the form that spike 7 records and exits.
+   It copies only `behavior`, `message`, `updatedInput`, and `updatedPermissions` whose destination is `session`.
+   It never sets `onFailure`.
+6. It ends with code 0 and no output in every other case.
+   1. The app is down, rejects the secret, or sends something unexpected.
+   2. The app stays unreachable for 60 seconds while the hook waits.
+      A shorter outage, such as a restart of the app, does not lose the prompt.
+   3. Dave answered in VS Code.
+      The hook reads the transcript every 2 seconds.
+      It finds the newest `tool_use` with the event's tool name and input that has no result.
+      A `tool_result` for that call, or a new prompt from Dave, means the dialog closed.
+      When the hook finds no such call within 10 seconds, any new result or prompt counts.
+      Inside a helper, it also reads `<session>/subagents/agent-<agent_id>.jsonl`.
+   4. Its parent process ended.
+   5. It reached its time limit, which is one minute before Claude Code's `"timeout": 259200`.
+   6. Claude Code sent it a signal.
+   In cases 3 to 6 it first tells the app through `POST /api/hook/v1/prompts/:id/release`.
+7. `node permission-hook.cjs --check` sends a test request to `POST /api/hook/v1/ping` and prints the result.
+   The host install uses it.
+
+### The app side
+
+1. Every route under `/api/hook/v1/` needs the header `x-acc-hook-secret`.
+   The app compares it in constant time.
+2. The Host guard in `security.ts` accepts `host.docker.internal` only for those routes and only with a valid secret.
+3. Each instance keeps its own secret in the `hook_state` table of its own database (spec section 6.17, item 4a).
+4. The service maps the folder to a project (spec section 6.7, item 8).
+   1. A host folder maps through `HOST_WORKSPACE_DIR`.
+   2. A container folder maps through the container that has the hook's hostname.
+      The `acc.project-id` label wins.
+      Next comes the bind mount that holds the folder.
+      Last comes the `devcontainer.local_folder` label.
+   3. The deepest project that holds the folder wins, so a worktree maps to its project.
+   4. A folder that maps to no project still raises the prompt, without a project.
+5. The broker stores the prompt with source `outside` and publishes `prompt.created` with `source: 'outside'`.
+6. Dave answers through `POST /api/prompts/:id/answer`, the same route as for ACC prompts.
+   1. "Allow always" returns a rule for the session only and stores no ACC project rule.
+   2. The decision is stored in `prompts.hook_decision_json`, so a hook that reconnects still gets it.
+7. A release with `closed_elsewhere` or `session_ended` settles the prompt as `closed_elsewhere`, and its alert resolves.
+8. A release with `time_limit` or `hook_stopped` sets the status `answer_in_vscode` and publishes `prompt.updated` with `answerInVscode: true`.
+   The alert stays open with the "answer in VS Code" label.
+9. A sweep every 30 seconds gives the same label to an open outside prompt whose hook has not called for 2 minutes.
+   Outside prompts survive a restart of the app, so a hook can reconnect.
+
+### Install routes (spec section 6.7, item 14)
+
+1. `GET /api/hook/status` reports both installs and the last test request from each.
+2. `POST /api/hook/install/container/preview` takes `{ "action": "install" }` or `{ "action": "uninstall" }`.
+   It may also take `url`.
+   It writes nothing.
+   It returns each file's change as a unified diff, with the secret hidden, and a token.
+3. `POST /api/hook/install/container/apply` takes the same body plus the token.
+   It plans again and refuses with 409 when anything changed since the preview.
+   It writes `<config dir>/acc-hook/permission-hook.cjs`, `<config dir>/acc-hook/permission-hook.json` with mode 600, and the entry in `<config dir>/settings.json`.
+   The merge keeps every other hook and setting, and it replaces an older ACC entry.
+   A `settings.json` that is not valid JSON is refused.
+4. The dev container entry runs `node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/acc-hook/permission-hook.cjs" 2>/dev/null || true` with `"timeout": 259200`.
+5. The installed hook calls the instance that installed it.
+   The daily instance writes `http://host.docker.internal:4317`.
+   The development instance writes its own port and warns that containers reach port 4318 only through a shared network or a published port (spike 2).
+6. `GET /api/hook/install/host` returns the host steps for Windows and macOS.
+   It includes the paths, the settings fragment, the config text, and the hook program.
+   `GET /api/hook/install/host/files/permission-hook.cjs` and `.../permission-hook.json` download the two files.
+7. `POST /api/hook/install/host/check` reads the host's settings file when `ACC_HOST_CLAUDE_SETTINGS` names a readable file.
+   It also returns the last test request from a host hook.
+
+### Hook tests
+
+1. `test/hook-program.test.ts` runs the hook as a child process against a stub server.
+2. `test/hook-server.test.ts` drives the routes with Fastify inject and runs the full round trip against a real server on a spare port.
+   Its install tests write only to temp folders.
+3. `test/hook-e2e.test.ts` runs a real Claude Code CLI with a temp `CLAUDE_CONFIG_DIR` and a temp `HOME`.
+   ACC's install code writes the hook there.
+   The test answers the CLI's Bash prompt through the app and checks that the command ran.
+   It calls Vertex once or twice with `claude-haiku-4-5`, so it runs only with `ACC_HOOK_E2E=1`.

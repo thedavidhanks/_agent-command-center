@@ -89,7 +89,7 @@ test('A question shows its options, marks the recommended one, and accepts an Ot
   const q = await seedPrompt(request, { projectId: pid, kind: 'question', toolName: 'AskUserQuestion', input: QUESTION, summary: QUESTION.questions[0]!.question });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await expect(list.getByText('Which grade scale should the filter use?')).toBeVisible();
+  await expect(list.getByText('Which grade scale should the filter use?', { exact: true })).toBeVisible();
   const recommended = list.locator('.option.is-recommended');
   await expect(recommended).toContainText('V scale');
   await expect(recommended).toContainText('Recommended');

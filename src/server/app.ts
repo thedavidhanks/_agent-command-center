@@ -17,7 +17,9 @@ import type { Config } from './config.js';
 import type { Db } from './db/index.js';
 import type { Indexer } from './indexing/indexer.js';
 import type { ProjectsStore } from './projects-store.js';
-import { localOnlyHook } from './security.js';
+import { createLocalOnlyHook } from './security.js';
+import { hookRoutes, type HookService } from './hook/index.js';
+import { SECRET_HEADER } from './hook/service.js';
 import { projectRoutes } from './routes/projects.js';
 import { indexRoutes } from './routes/index-routes.js';
 import { wsRoutes } from './routes/ws.js';
@@ -52,6 +54,8 @@ export interface AppDeps {
   tasks: TaskService;
   alerts: AlertService;
   auth: AuthModule;
+  /** The outside-session hook (milestone M10). */
+  hook?: HookService;
   clock?: Clock;
   /** Milestone M9. Optional, so older callers still build an app. */
   catalog?: CatalogService;
@@ -67,7 +71,10 @@ export const VERSION = '0.1.0';
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: deps.logger ?? false });
 
-  app.addHook('onRequest', localOnlyHook);
+  // A hook in a dev container addresses host.docker.internal. Only hook
+  // routes with a valid secret may do that (spec 6.7, item 15, and 10, item 6).
+  const hook = deps.hook;
+  app.addHook('onRequest', createLocalOnlyHook(hook ? { hookSecretValid: (req) => hook.verify(req.headers[SECRET_HEADER]) } : {}));
 
   await app.register(fastifyWebsocket);
 
@@ -85,6 +92,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.asana) await app.register(asanaRoutes, { asana: deps.asana });
   if (deps.creation && deps.nas) await app.register(creationRoutes, { creation: deps.creation, nas: deps.nas });
   if (deps.projectSettings) await app.register(projectSettingsRoutes, { projectSettings: deps.projectSettings });
+  if (hook) await app.register(hookRoutes, { hook });
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
 
   const webDist = deps.config.webDistDir;
