@@ -2,7 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   alertButtonLabel,
+  AUTOCLOSE_SECONDS,
+  autoClosesOn,
   canSignInVolume,
+  countdownAnnouncement,
+  countdownLabel,
   keepTail,
   lastHttpsLink,
   nextPhase,
@@ -101,5 +105,19 @@ describe('terminal panel logic', () => {
       false,
       false,
     ]);
+  });
+
+  it('auto-closes only on a clean exit, and says so in whole sentences (milestone M26)', () => {
+    expect(autoClosesOn({ kind: 'ended', code: 0, signedIn: true, note: null })).toBe(true);
+    expect(autoClosesOn({ kind: 'ended', code: 1, signedIn: false, note: null })).toBe(false);
+    expect(autoClosesOn({ kind: 'ended', code: null, signedIn: false, note: null })).toBe(false);
+    expect(autoClosesOn({ kind: 'error', message: 'Docker said no.' })).toBe(false);
+    expect(autoClosesOn({ kind: 'connected' })).toBe(false);
+
+    // Both the visible countdown and the one-time announcement read off the
+    // same AUTOCLOSE_SECONDS constant, so changing it needs no other edit.
+    expect(countdownLabel(AUTOCLOSE_SECONDS)).toBe(`Closing in ${AUTOCLOSE_SECONDS} seconds`);
+    expect(countdownLabel(1)).toBe('Closing in 1 second');
+    expect(countdownAnnouncement(AUTOCLOSE_SECONDS)).toBe(`This terminal will close itself in ${AUTOCLOSE_SECONDS} seconds. Select Keep it open to stay open.`);
   });
 });

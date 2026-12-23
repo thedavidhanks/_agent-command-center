@@ -13,6 +13,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { TerminalInfo, TerminalRequest, TerminalServerMessage } from '../../shared/terminal';
 import {
+  AUTOCLOSE_SECONDS,
+  autoClosesOn,
+  countdownAnnouncement,
+  countdownLabel,
   keepTail,
   lastHttpsLink,
   nextPhase,
@@ -111,11 +115,64 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
   const dock = useRef<HTMLElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const keepOpenButton = useRef<HTMLButtonElement>(null);
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [phase, setPhase] = useState<TerminalPhase>({ kind: 'connecting' });
   const [link, setLink] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState('');
   const phaseRef = useRef(phase);
+  // Set when the countdown starts, while focus was inside the terminal. The
+  // "Keep it open" button does not exist yet in that same render, so the move
+  // happens once it mounts (see the next effect).
+  const focusKeepOpenOnMount = useRef(false);
   useDockHeight(dock);
+
+  // A clean exit (code 0) starts a countdown to close the panel by itself.
+  // Any other end, or an error, leaves the panel open so Dave can read it.
+  useEffect(() => {
+    if (!autoClosesOn(phase)) {
+      setSecondsLeft(null);
+      return;
+    }
+    focusKeepOpenOnMount.current = Boolean(screen.current?.contains(document.activeElement));
+    setSecondsLeft(AUTOCLOSE_SECONDS);
+    // Announced once, through a polite live region that this effect never touches again,
+    // so the countdown's later ticks stay silent.
+    setAnnouncement(countdownAnnouncement(AUTOCLOSE_SECONDS));
+  }, [phase]);
+
+  // Once the command ends, the terminal stops taking input (see the message
+  // handler below), so focus left inside it would otherwise go stale for the
+  // 5 seconds before the panel vanishes. Moving focus to "Keep it open" puts a
+  // keyboard or screen reader user straight onto the one control that matters
+  // right now, without making them hunt for it under a short clock. This runs
+  // once the button has actually mounted, on the render that follows the one above.
+  useEffect(() => {
+    if (secondsLeft === AUTOCLOSE_SECONDS && focusKeepOpenOnMount.current) {
+      focusKeepOpenOnMount.current = false;
+      keepOpenButton.current?.focus();
+    }
+  }, [secondsLeft]);
+
+  // Ticks the visible countdown once a second, then closes exactly as the Close button does.
+  useEffect(() => {
+    if (secondsLeft === null) return;
+    if (secondsLeft <= 0) {
+      onClose();
+      return;
+    }
+    const t = setTimeout(() => setSecondsLeft((s) => (s === null ? null : s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [secondsLeft, onClose]);
+
+  // Keep it open removes the row that holds the button Dave just used, which
+  // would otherwise drop focus to <body>. Move focus to Close first, the same
+  // control Escape already sends focus to, so it never goes missing.
+  const keepOpen = () => {
+    closeButton.current?.focus();
+    setSecondsLeft(null);
+  };
 
   const apply = (next: TerminalPhase) => {
     if (next === phaseRef.current) return;
@@ -250,6 +307,19 @@ export function TerminalPanel({ request, onClose, onPhase, busyNotice }: Props) 
           <button type="button" ref={closeButton} className="btn btn-sm term-close" onClick={onClose} data-testid="terminal-close">
             Close the terminal
           </button>
+        </div>
+        {secondsLeft !== null && (
+          <div className="term-autoclose" data-testid="terminal-autoclose">
+            <p className="hint" data-testid="terminal-countdown">
+              {countdownLabel(secondsLeft)}
+            </p>
+            <button type="button" ref={keepOpenButton} className="btn btn-sm" onClick={keepOpen} data-testid="terminal-keep-open">
+              Keep it open
+            </button>
+          </div>
+        )}
+        <div className="visually-hidden" aria-live="polite" data-testid="terminal-autoclose-announcer">
+          {announcement}
         </div>
         {info ? (
           <dl className="facts facts--inline term-facts" data-testid="terminal-facts">
