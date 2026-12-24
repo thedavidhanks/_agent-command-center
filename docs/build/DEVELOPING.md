@@ -2964,8 +2964,8 @@ for a later kind (spec section 6.14, item 4).
 5. `src/server/sessions/runtime-port.ts`'s `adaptRuntimeManager` now passes
    a repo dev container's `providerEnv` through as `inheritedEnv` on the
    session-layer `RuntimeHandle`. Before this milestone, `inheritedEnv` was
-   always empty, and a dev container's own provider never reached the
-   session. The old code called `adaptRuntimeHandle(h)` with no second
+   always empty. As a result, a dev container's own provider never reached
+   the session. The old code called `adaptRuntimeHandle(h)` with no second
    argument. `src/server/runtime/manager.ts`'s `providerEnvFromContainer`
    builds that value from `docker inspect`'s reported environment and the
    devcontainer metadata's `remoteEnv`, skipping any value that still holds

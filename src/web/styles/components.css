@@ -38,7 +38,7 @@
 .notice ol + p {
   margin-top: var(--s-1);
 }
-.notice ul,
+/* Only numbered lists get an indent. A .plain-list stays flush. */
 .notice ol {
   padding-left: 1.2rem;
 }
