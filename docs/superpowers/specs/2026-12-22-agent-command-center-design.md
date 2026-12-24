@@ -1024,13 +1024,13 @@ that the Settings page let him change the default provider later.
    local settings file wins over the project settings file, which wins over
    the container's `remoteEnv`, which wins over the container's own
    environment. A project whose own setup names no provider at all falls
-   back to ACC's default provider, so a repo dev container or a set of
-   Claude settings that never names a provider still gets one. When ACC
-   forces the default provider or a specific Vertex project, ACC sends that
-   choice both as plain environment variables and as the Claude Code CLI's
-   flag-tier settings. Claude Code resolves the flag-tier settings after the
-   project's own settings files, so the project's own files cannot override
-   a provider ACC forces this way.
+   back to ACC's default provider. As a result, a repo dev container or a
+   set of Claude settings that never names a provider still gets one. When
+   ACC forces the default provider or a specific Vertex project, ACC sends
+   that choice both as plain environment variables and as the Claude Code
+   CLI's flag-tier settings. Claude Code resolves the flag-tier settings
+   after the project's own settings files. As a result, the project's own
+   files cannot override a provider ACC forces this way.
 3a. ACC always passes its model-rule variables from section 6.20, even to a
    repo dev container. Those variables are `CLAUDE_CODE_SUBAGENT_MODEL` and
    the three `ANTHROPIC_DEFAULT_*_MODEL` variables.
@@ -1787,14 +1787,14 @@ An agent built and tested the dev container on the Windows desktop.
    git history that carries his earlier, real personal data. He chose to
    leave that history as it is.
 
-   The default Vertex project ID and region have a third source besides a
-   saved value and the private defaults file, since section 6.14, item 2:
-   the `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` variables that ACC
+   Section 6.14, item 2, gives the default Vertex project ID and region a
+   third source besides a saved value and the private defaults file: the
+   `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` variables that ACC
    itself was started with. On Dave's own daily instance, that variable
-   already carries his real project ID, so a newly added project can pick up
-   his real value without his typing it into either the settings page or the
-   private defaults file. This still ends at the placeholder in the public
-   repository, because nothing sets that variable there.
+   already carries his real project ID. As a result, a newly added project
+   can pick up his real value without his typing it into either the settings
+   page or the private defaults file. This still ends at the placeholder in
+   the public repository. Nothing sets that variable there.
 
 ## 11. Left to the builder
 
@@ -2325,9 +2325,9 @@ which names the work that added it.
      provider's model, is the builder's call. Dave has not decided on it.
 137. Section 6.14, item 3, describes ACC sending a forced provider through
      both plain environment variables and the Claude Code CLI's flag-tier
-     settings, so that a project's own settings files cannot override it.
-     Using the flag-tier settings for this is the builder's call. Dave has
-     not decided on it.
+     settings. As a result, a project's own settings files cannot override
+     it. Using the flag-tier settings for this is the builder's call. Dave
+     has not decided on it.
 138. Section 6.14, item 3, describes ACC detecting a project's own provider
      only from its dev container's resolved environment and its own
      `.claude/settings.json` and `.claude/settings.local.json` files, never
