@@ -259,9 +259,11 @@ export function ProviderSection() {
             save();
           }}
         >
-          {view.isPlaceholder && <span className="tag tag--warn">placeholder</span>}
           <div className="field">
-            <label htmlFor={`${id}-pid`}>Vertex project ID</label>
+            <div className="field-label-row">
+              <label htmlFor={`${id}-pid`}>Vertex project ID</label>
+              {view.isPlaceholder && <span className="tag tag--warn">placeholder</span>}
+            </div>
             <input
               id={`${id}-pid`}
               className="mono"

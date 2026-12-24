@@ -47,6 +47,9 @@ test('Dave sees the placeholder warning on the default provider, then saves a re
   const section = page.getByTestId('provider-section');
   await expect(section.getByRole('heading', { name: 'Model provider' })).toBeVisible();
   await expect(section).toContainText('placeholder');
+  // The placeholder tag sits next to the "Vertex project ID" label, not on its own row.
+  const pidLabelRow = section.locator('.field-label-row').filter({ hasText: 'Vertex project ID' });
+  await expect(pidLabelRow.getByText('placeholder', { exact: true })).toBeVisible();
   await shootSection(page, section, 'settings-model-provider-before');
 
   await section.getByLabel('Vertex project ID').fill('example-gcp-project');

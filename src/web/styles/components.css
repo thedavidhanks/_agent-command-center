@@ -226,6 +226,20 @@ button.link {
 .field > legend {
   margin-bottom: var(--s-1);
 }
+/* A label row that also carries a tag, such as the placeholder tag next to
+   "Vertex project ID" (spec section 6.14, item 2, milestone M39). The label
+   keeps the same weight and size it has as a direct child of .field. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.field-label-row > label {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  padding: 0;
+}
 .field-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
