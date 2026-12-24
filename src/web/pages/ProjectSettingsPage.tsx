@@ -564,7 +564,7 @@ function ChangePanel({
 function ownSetupHint(view: ProjectSettingsView): string {
   const base = "ACC uses the provider that the project's dev container or Claude settings name. A project that names none uses the default provider.";
   const own = view.ownProvider;
-  if (!own) return `${base} ACC can't read this project's files from outside its own container yet, so it can't show what it would detect.`;
+  if (!own) return `${base} ACC can't show what it would detect yet. It can't read this project's files from outside its own container.`;
   if (!own.named) return `${base} ACC found no provider named in this project's own Claude settings.`;
   const names = Object.keys(own.env);
   if (names.length === 0 && own.nonVertex) return `${base} ACC found a provider it does not build yet named in this project's own Claude settings.`;
