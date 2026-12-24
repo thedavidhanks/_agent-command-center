@@ -208,7 +208,7 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   const facts = page.getByTestId('clone-facts');
   const cloneSummary = page.getByTestId('clone-summary');
   const cloneDetails = page.getByTestId('clone-details');
-  // The summary shows by default, and the full preview stays one click away.
+  // The summary shows by default. The full preview stays one click away.
   await expect(cloneSummary).toContainText('acc-dev-project-seed-notes');
   await expect(cloneSummary).toContainText('ACC writes nothing on your host');
   expect(await cloneDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
