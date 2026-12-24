@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import path from 'node:path';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
-import type { AddClonePreview, AddFolderPreview, RemoveProjectPreview } from '../src/shared/add-project.js';
+import type { AddClonePreview, AddFolderPreview, ProviderChoice, RemoveProjectPreview } from '../src/shared/add-project.js';
 import type { Project } from '../src/shared/types.js';
 import { createFakeVolumeDocker, type FakeVolumeDocker } from './helpers/fake-volume-docker.mjs';
 import { FakeDescriber } from './helpers/fake-describer.js';
@@ -93,6 +93,10 @@ async function post<T>(e: Env, url: string, payload: unknown, status = 200): Pro
 
 const folderPreview = (e: Env, p: string, account = 'personal') =>
   post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, account }).then((r) => r.preview);
+
+/** A folder preview with an explicit provider choice (milestone M36b). */
+const folderPreviewWith = (e: Env, p: string, modelProvider: ProviderChoice, account = 'personal') =>
+  post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, account, modelProvider }).then((r) => r.preview);
 
 async function addFolder(e: Env, p: string, account = 'personal'): Promise<Project> {
   const preview = await folderPreview(e, p, account);
@@ -483,5 +487,225 @@ describe('indexing a volume project', () => {
     const after = e.ctx.store.get(project.id)!;
     expect(after.description).toBe(`Fake description of ${project.relPath}.`);
     expect(after.indexError).toBeNull();
+  });
+});
+
+// ---- Model provider choice (milestone M36b, spec section 6.14, item 1) ------------------
+
+describe('the Add project provider choice, folder tab', () => {
+  it('defaults to the folder\u2019s own setup when its Claude settings already name a Vertex provider', async () => {
+    const e = await setup();
+    e.f.write('vertex-folder/CLAUDE.md', '# Vertex folder');
+    e.f.write(
+      'vertex-folder/.claude/settings.json',
+      JSON.stringify({ env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'example-folder-project' } }),
+    );
+    const preview = await folderPreview(e, 'vertex-folder');
+    expect(preview.modelProvider.kind).toBe('own');
+    expect(preview.modelProvider.detected).toMatchObject({ named: true, nonVertex: false });
+    expect(preview.modelProvider.sentence).toBe("Sessions use the project's own Vertex setup.");
+    expect(preview.modelProvider.hints.own).toContain('ANTHROPIC_VERTEX_PROJECT_ID');
+  });
+
+  it('defaults to the folder\u2019s own setup when only its dev container names a provider', async () => {
+    const e = await setup();
+    e.f.write('dev-folder/CLAUDE.md', '# Dev folder');
+    e.f.write(
+      'dev-folder/.devcontainer/devcontainer.json',
+      JSON.stringify({ containerEnv: { ANTHROPIC_VERTEX_PROJECT_ID: 'example-devcontainer-project', CLAUDE_CODE_USE_VERTEX: '1' } }),
+    );
+    const preview = await folderPreview(e, 'dev-folder');
+    expect(preview.modelProvider.kind).toBe('own');
+    // The settings-file detection alone finds nothing; the dev container is what names it.
+    expect(preview.modelProvider.detected).toMatchObject({ named: false });
+    expect(preview.modelProvider.sentence).toBe("Sessions use the project's own Vertex setup.");
+    expect(preview.modelProvider.hints.own).toContain('ANTHROPIC_VERTEX_PROJECT_ID');
+    expect(preview.modelProvider.hints.own).toContain("dev container config");
+  });
+
+  it('recognizes a provider ACC does not build yet, and still defaults to "own" so ACC leaves it alone', async () => {
+    const e = await setup();
+    e.f.write('other-provider/CLAUDE.md', '# Other provider');
+    e.f.write('other-provider/.claude/settings.json', JSON.stringify({ env: { ANTHROPIC_API_KEY: 'sk-whatever' } }));
+    const preview = await folderPreview(e, 'other-provider');
+    expect(preview.modelProvider.kind).toBe('own');
+    expect(preview.modelProvider.detected).toMatchObject({ named: true, nonVertex: true });
+    expect(preview.modelProvider.sentence).toMatch(/does not build yet/);
+  });
+
+  it('defaults to the default provider, and warns about the placeholder, when the folder names nothing', async () => {
+    const e = await setup();
+    e.f.write('plain-folder/CLAUDE.md', '# Plain folder');
+    const preview = await folderPreview(e, 'plain-folder');
+    expect(preview.modelProvider.kind).toBe('default');
+    expect(preview.modelProvider.sentence).toMatch(/Sessions use the default provider/);
+    expect(preview.warnings.join(' ')).toMatch(/still the placeholder your-gcp-project/);
+
+    e.ctx.settings.set('sessions.defaultProvider', {
+      env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'example-gcp-project', CLOUD_ML_REGION: 'us-east5' },
+      model: null,
+    });
+    const after = await folderPreview(e, 'plain-folder');
+    expect(after.warnings.join(' ')).not.toMatch(/placeholder/);
+    expect(after.modelProvider.sentence).toContain('example-gcp-project');
+  });
+
+  it('lets Dave force the default provider or a specific Vertex setup over a folder that already names its own', async () => {
+    const e = await setup();
+    e.f.write('vertex-folder/CLAUDE.md', '# Vertex folder');
+    e.f.write('vertex-folder/.claude/settings.json', JSON.stringify({ env: { ANTHROPIC_VERTEX_PROJECT_ID: 'example-folder-project' } }));
+
+    const asDefault = await folderPreviewWith(e, 'vertex-folder', { kind: 'default' });
+    expect(asDefault.modelProvider.kind).toBe('default');
+    expect(asDefault.problems).toEqual([]);
+
+    const asVertex = await folderPreviewWith(e, 'vertex-folder', { kind: 'vertex', projectId: 'example-other-project', region: 'us-east5' });
+    expect(asVertex.problems).toEqual([]);
+    expect(asVertex.modelProvider.provider).toEqual({
+      kind: 'vertex',
+      env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'example-other-project', CLOUD_ML_REGION: 'us-east5' },
+      model: null,
+    });
+    expect(asVertex.modelProvider.sentence).toContain('example-other-project');
+  });
+
+  it('refuses an invalid Vertex project ID and blocks the add', async () => {
+    const e = await setup();
+    e.f.write('plain-folder/CLAUDE.md', '# Plain folder');
+    const preview = await folderPreviewWith(e, 'plain-folder', { kind: 'vertex', projectId: 'Not Valid!' });
+    expect(preview.problems.join(' ')).toMatch(/Vertex project ID is not valid/);
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/folder',
+      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'vertex', projectId: 'Not Valid!' }, planKey: preview.planKey },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(await listedIds(e)).toEqual([]);
+  });
+
+  it('invalidates a stale plan key when only the provider choice changes', async () => {
+    const e = await setup();
+    e.f.write('plain-folder/CLAUDE.md', '# Plain folder');
+    const asOwn = await folderPreviewWith(e, 'plain-folder', { kind: 'own' });
+    const asDefault = await folderPreviewWith(e, 'plain-folder', { kind: 'default' });
+    expect(asOwn.planKey).not.toBe(asDefault.planKey);
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/folder',
+      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'default' }, planKey: asOwn.planKey },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(await listedIds(e)).toEqual([]);
+  });
+
+  it('stores the resolved provider_json and defaults to "own" for a plain add', async () => {
+    const e = await setup();
+    e.f.write('plain-folder/CLAUDE.md', '# Plain folder');
+    const project = await addFolder(e, 'plain-folder');
+    // Nothing is named, so the effective choice is "default", stored as such.
+    expect(e.ctx.store.providerJsonOf(project.relPath)).toBe(JSON.stringify({ kind: 'default' }));
+  });
+
+  it('stores an explicit Vertex choice, and a re-add overwrites it with a notice', async () => {
+    const e = await setup();
+    e.f.write('vertex-folder/CLAUDE.md', '# Vertex folder');
+    const preview = await folderPreviewWith(e, 'vertex-folder', { kind: 'vertex', projectId: 'example-stored-project', region: 'global' });
+    const res = await post<{ result: { project: Project } }>(
+      e,
+      '/api/projects/add/folder',
+      { path: 'vertex-folder', account: 'personal', modelProvider: { kind: 'vertex', projectId: 'example-stored-project', region: 'global' }, planKey: preview.planKey },
+      201,
+    );
+    const project = res.result.project;
+    expect(e.ctx.store.providerJsonOf(project.relPath)).toContain('example-stored-project');
+
+    // Remove and re-add with a different choice: the preview must say it replaces the saved one.
+    const { preview: removePreview } = await post<{ preview: RemoveProjectPreview }>(e, `/api/projects/${project.id}/remove/preview`, {});
+    await post(e, `/api/projects/${project.id}/remove`, { planKey: removePreview.planKey });
+
+    const reAdd = await folderPreviewWith(e, 'vertex-folder', { kind: 'default' });
+    expect(reAdd.warnings.join(' ')).toMatch(/already had a provider saved for this folder/);
+    await post(e, '/api/projects/add/folder', { path: 'vertex-folder', account: 'personal', modelProvider: { kind: 'default' }, planKey: reAdd.planKey }, 201);
+    expect(e.ctx.store.providerJsonOf(project.relPath)).toBe(JSON.stringify({ kind: 'default' }));
+  });
+});
+
+describe('the Add project provider choice, git origin tab', () => {
+  it('defaults to "own", because ACC can\u2019t read a repo before it clones it', async () => {
+    const e = await setup();
+    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
+    expect(preview.modelProvider.kind).toBe('own');
+    expect(preview.modelProvider.detected).toBeNull();
+    expect(preview.modelProvider.sentence).toMatch(/once ACC can read it/);
+  });
+
+  it('lets Dave force the default provider, warns about the placeholder, and stores the choice on the cloned project', async () => {
+    const e = await setup();
+    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'default' } });
+    expect(preview.modelProvider.kind).toBe('default');
+    expect(preview.warnings.join(' ')).toMatch(/still the placeholder your-gcp-project/);
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/clone',
+      payload: { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'default' }, planKey: preview.planKey },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const { result } = res.json() as { result: { project: Project } };
+    expect(e.ctx.store.providerJsonOf(result.project.relPath)).toBe(JSON.stringify({ kind: 'default' }));
+  });
+
+  it('stores a specific Vertex setup on the cloned project', async () => {
+    const e = await setup();
+    const preview = await clonePreview(e, {
+      url: DEMO_URL,
+      account: 'personal',
+      modelProvider: { kind: 'vertex', projectId: 'example-clone-project', region: 'us-east5', model: 'claude-sonnet-5' },
+    });
+    expect(preview.problems).toEqual([]);
+    const res = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/clone',
+      payload: {
+        url: DEMO_URL,
+        account: 'personal',
+        modelProvider: { kind: 'vertex', projectId: 'example-clone-project', region: 'us-east5', model: 'claude-sonnet-5' },
+        planKey: preview.planKey,
+      },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const { result } = res.json() as { result: { project: Project } };
+    const stored = e.ctx.store.providerJsonOf(result.project.relPath);
+    expect(stored).toContain('example-clone-project');
+    expect(stored).toContain('claude-sonnet-5');
+  });
+});
+
+describe('the provider choice route schema', () => {
+  it('strips an unknown provider field and refuses an unknown kind', async () => {
+    const e = await setup();
+    e.f.write('plain-folder/CLAUDE.md', '# Plain folder');
+    // Fastify's schema validation drops a property that additionalProperties: false
+    // does not list, the same as every other route in this file.
+    const badField = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/folder/preview',
+      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'own', bogus: true } },
+    });
+    expect(badField.statusCode).toBe(200);
+    expect(badField.json().preview.modelProvider.kind).toBe('own');
+
+    const badKind = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/folder/preview',
+      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'nope' } },
+    });
+    expect(badKind.statusCode).toBe(400);
+
+    const badClone = await e.app.inject({
+      method: 'POST',
+      url: '/api/projects/add/clone/preview',
+      payload: { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'vertex', projectId: ['not-a-string'] } },
+    });
+    expect(badClone.statusCode).toBe(400);
   });
 });

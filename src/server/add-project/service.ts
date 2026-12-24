@@ -23,6 +23,7 @@ import type {
   AddProjectStatus,
   CloneProvider,
   FolderFactsView,
+  ProviderPreview,
   RemoveProjectInput,
   RemoveProjectPreview,
 } from '../../shared/add-project.js';
@@ -41,6 +42,7 @@ import { remoteOwner, volumeWorkFolder, type ProjectsStore } from '../projects-s
 import type { RuntimeManager } from '../runtime/index.js';
 import { isPlaceholderLogin, type Settings } from '../settings.js';
 import { cloneFolderName, parseCloneUrl, providerOf, type ParsedCloneUrl } from './clone-url.js';
+import { buildCloneProviderPreview, buildFolderProviderPreview, EMPTY_PROVIDER_PREVIEW, type DefaultProvider } from './provider-preview.js';
 import { PROJECT_MOUNT, projectVolumeName, volumeProjectFacts, type CloneSecret, type ProjectVolumes } from './volumes.js';
 
 export interface AddProjectDeps {
@@ -142,7 +144,12 @@ export class AddProjectService {
 
   // ---- Adding by folder ----------------------------------------------------------
 
-  private planFolder(input: AddFolderInput): { preview: AddFolderPreview; facts: ProjectFacts | null } {
+  private defaultProvider(): DefaultProvider {
+    const p = this.d.settings.get('sessions.defaultProvider');
+    return { projectId: p.env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project', region: p.env.CLOUD_ML_REGION ?? 'global' };
+  }
+
+  private planFolder(input: AddFolderInput): { preview: AddFolderPreview; facts: ProjectFacts | null; providerJson: string | null } {
     const problems: string[] = [];
     const warnings: string[] = [];
     const actions: string[] = [];
@@ -150,6 +157,9 @@ export class AddProjectService {
     let facts: ProjectFacts | null = null;
     let folder: FolderFactsView | null = null;
     let suggested: Account | null = null;
+    let providerPreview: ProviderPreview = EMPTY_PROVIDER_PREVIEW;
+    let providerJson: string | null = null;
+    let detection: unknown = null;
 
     if (!this.status().workspaceMounted) {
       problems.push(
@@ -188,10 +198,23 @@ export class AddProjectService {
           parentRelPath: parent?.relPath ?? null,
         };
         const host = remoteHost(facts.gitRemote);
-        const provider = host ? providerOf(host, this.d.nas.settings().host) : null;
+        const cloneProvider = host ? providerOf(host, this.d.nas.settings().host) : null;
         const owner = remoteOwner(facts.gitRemote);
-        suggested = this.suggestedAccount(provider, owner);
-        this.accountRules(provider, owner, account, problems, warnings);
+        suggested = this.suggestedAccount(cloneProvider, owner);
+        this.accountRules(cloneProvider, owner, account, problems, warnings);
+
+        const pr = buildFolderProviderPreview(input.modelProvider, facts.containerPath, this.d.translator.containerRoot, facts.hasDevcontainer, this.defaultProvider());
+        providerPreview = pr.preview;
+        providerJson = pr.json;
+        detection = pr.detection;
+        problems.push(...pr.problems);
+        warnings.push(...pr.warnings);
+        if (existing && !listed) {
+          const prevJson = this.d.store.providerJsonOf(facts.relPath);
+          if (prevJson !== pr.json) {
+            warnings.push("ACC already had a provider saved for this folder. Confirming this preview replaces it with the choice below.");
+          }
+        }
 
         actions.push(`ACC adds the folder ${facts.relPath} to its database as the ${facts.kind} project "${facts.name}" with the slug ${folder.slug}.`);
         actions.push('ACC writes nothing in the folder. It only creates its own database record.');
@@ -211,8 +234,17 @@ export class AddProjectService {
         if (facts.kind === 'topic') warnings.push('The folder has no CLAUDE.md, no .claude folder, and no git repo, so ACC adds it as a topic project.');
       }
     }
-    const material = { relPath: facts?.relPath ?? null, account, folder, problems };
-    return { preview: { folder, account, suggestedAccount: suggested, actions, warnings, problems, planKey: planKeyOf(material) }, facts };
+    // The plan key folds in `providerJson` and `detection`, which already carry every
+    // difference a provider choice can make. It leaves out the raw `input.modelProvider`
+    // field, because the client sometimes omits that field and sometimes echoes back the
+    // same effective choice explicitly; folding in the raw field made two preview calls
+    // that resolve to the same provider look like a changed plan.
+    const material = { relPath: facts?.relPath ?? null, account, folder, problems, providerJson, detection };
+    return {
+      preview: { folder, account, suggestedAccount: suggested, actions, warnings, problems, modelProvider: providerPreview, planKey: planKeyOf(material) },
+      facts,
+      providerJson,
+    };
   }
 
   previewFolder(input: AddFolderInput): AddFolderPreview {
@@ -221,12 +253,12 @@ export class AddProjectService {
 
   addFolder(input: AddFolderInput & { planKey: string }): Promise<AddFolderResult> {
     return this.serial(async () => {
-      const { preview, facts } = this.planFolder(input);
+      const { preview, facts, providerJson } = this.planFolder(input);
       if (preview.problems.length > 0 || !facts) throw new ConflictError(preview.problems.join(' ') || 'ACC could not read the folder.', { preview });
       if (input.planKey !== preview.planKey) {
         throw new ConflictError('The folder changed since the preview. Check the new preview and confirm again.', { preview });
       }
-      const project = this.d.store.addProject(facts, preview.account);
+      const project = this.d.store.addProject(facts, preview.account, { providerJson });
       this.d.bus.publish('project.updated', { projectId: project.id });
       this.describeSoon(project.id);
       return {
@@ -304,7 +336,9 @@ export class AddProjectService {
     return none;
   }
 
-  private async planClone(input: AddCloneInput): Promise<{ preview: AddClonePreview; parsed: ParsedCloneUrl | null; secret: (() => Promise<CloneSecret>) | null }> {
+  private async planClone(
+    input: AddCloneInput,
+  ): Promise<{ preview: AddClonePreview; parsed: ParsedCloneUrl | null; secret: (() => Promise<CloneSecret>) | null; providerJson: string | null }> {
     const problems: string[] = [];
     const warnings: string[] = [];
     const actions: string[] = [];
@@ -364,8 +398,14 @@ export class AddProjectService {
       );
     }
 
+    const providerResult = buildCloneProviderPreview(input.modelProvider, this.defaultProvider());
+    problems.push(...providerResult.problems);
+    warnings.push(...providerResult.warnings);
+
     const suggested = parsed ? this.suggestedAccount(parsed.provider, parsed.owner) : null;
-    const material = { url: parsed?.url ?? null, account, place, command, credentials, problems };
+    // See the folder plan's own comment above: the plan key uses the resolved
+    // `providerJson`, not the raw `input.modelProvider` field, for the same reason.
+    const material = { url: parsed?.url ?? null, account, place, command, credentials, problems, providerJson: providerResult.json };
     return {
       preview: {
         url: parsed?.url ?? null,
@@ -382,10 +422,12 @@ export class AddProjectService {
         actions,
         warnings,
         problems,
+        modelProvider: providerResult.preview,
         planKey: planKeyOf(material),
       },
       parsed,
       secret,
+      providerJson: providerResult.json,
     };
   }
 
@@ -395,7 +437,7 @@ export class AddProjectService {
 
   clone(input: AddCloneInput & { planKey: string }): Promise<AddCloneResult> {
     return this.serial(async () => {
-      const { preview, parsed, secret } = await this.planClone(input);
+      const { preview, parsed, secret, providerJson } = await this.planClone(input);
       if (preview.problems.length > 0 || !parsed || !preview.place || !preview.slug || !secret) {
         throw new ConflictError(preview.problems.join(' ') || 'ACC could not plan the clone.', { preview });
       }
@@ -406,6 +448,7 @@ export class AddProjectService {
       const project = this.d.store.addVolumeProject(
         { slug: preview.slug, name: parsed.repoName, volumeName: volume, facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: parsed.url } },
         preview.account,
+        { providerJson },
       );
       let created = false;
       try {

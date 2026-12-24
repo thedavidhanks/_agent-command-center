@@ -133,6 +133,21 @@ function guardedRead(containerPath: string, rootPath: string, rel: string): Guar
 }
 
 /**
+ * Reads a project's `.devcontainer/devcontainer.json` or `.devcontainer.json`
+ * with the same guards as `guardedRead`, for a caller that wants its text
+ * before running `devcontainerProviderNames` on it. Add project's folder
+ * preview uses this, because no container exists yet to ask for its
+ * `containerEnv` and `remoteEnv` directly (spec section 6.14, item 3).
+ */
+export function readDevcontainerConfigText(containerPath: string, rootPath: string): GuardedRead {
+  for (const rel of ['.devcontainer/devcontainer.json', '.devcontainer.json']) {
+    const r = guardedRead(containerPath, rootPath, rel);
+    if (r.text !== null || r.unknown) return r;
+  }
+  return { text: null, unknown: false };
+}
+
+/**
  * Reads a project's own `.claude/settings.json` and `.claude/settings.local.json`
  * from disk and detects its provider, with the guards in `guardedRead`.
  * `containerEnv` and `remoteEnv`, when given, come from an already-running

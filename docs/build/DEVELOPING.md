@@ -3014,3 +3014,136 @@ for a later kind (spec section 6.14, item 4).
    (`Options.settings.env`) win over both files, in the actual environment a
    real CLI resolves. It starts no Docker container and needs no Vertex
    call to succeed.
+
+## Model providers, Add project (milestone M36b, spec section 6.14)
+
+Dave's 2026-12-24 request also covered Add project. He asked that it offer
+the same default-with-override choice that milestone M36a built for a
+project's own settings page. This milestone adds that choice to both of Add
+project's tabs. The two tabs are the Folder tab and the Git origin tab.
+
+1. `src/shared/add-project.ts` adds `ProviderChoice`. This is the form's
+   input shape. It has the same three fields as the project settings page's
+   provider PUT body.
+2. The same file adds `ProviderPreview`. This is what a preview shows about
+   the choice. It holds the resolved `kind` and `provider`, the folder's
+   `detected` own setup, the default provider's project ID and region, a
+   one-sentence `sentence` for the short summary, and a `hints` record. The
+   `detected` field is `null` for a clone. ACC has not read the repo yet in
+   that case. The `hints` record holds all three choices' longer
+   explanations at once.
+3. The field carrying this choice is named `modelProvider`, not `provider`,
+   on `AddFolderInput`, `AddFolderPreview`, `AddCloneInput`, and
+   `AddClonePreview`. `AddClonePreview` already had a `provider` field for
+   the git host, typed `'github' | 'bitbucket' | 'nas' | 'other'`. The new
+   field needed a different name to avoid colliding with that one.
+4. `src/server/add-project/provider-preview.ts` is new. Its
+   `buildFolderProviderPreview` runs detection on a folder that is not a
+   project yet. It calls `readOwnProvider` for `.claude/settings.json` and
+   `.claude/settings.local.json`. It also calls the new
+   `readDevcontainerConfigText` (`src/server/providers/detect.ts`) and
+   `devcontainerProviderNames` for `.devcontainer/devcontainer.json`. No
+   container is running yet to ask for its resolved `containerEnv`. Reading
+   the config file's text is the only option at this point. Both reads pass
+   the whole workspace mount as the symlink-escape boundary, not the folder
+   itself. This matches the doc comment that `readOwnProvider` already
+   carried for exactly this case.
+5. `buildCloneProviderPreview` runs no detection at all. ACC cannot read a
+   repo before it clones it. Spec section 6.14, item 3, states this rule
+   against starting a container or reading a file at preview time. Its
+   `detected` field is therefore always `null`.
+6. The default choice differs by tab. The folder tab's `defaultFolderChoice`
+   picks "own" when detection found a provider, Vertex or otherwise. It
+   picks "default" when detection found nothing. The git origin tab always
+   starts at "own." Nothing is known yet about the repo's own setup at that
+   point. Both `buildFolderProviderPreview` and `buildCloneProviderPreview`
+   still accept an explicit `ProviderChoice` from Dave. That explicit choice
+   always wins over the tab's default.
+7. A folder's own setup can be in one of three states. The preview text
+   tells all three apart. The first state is that detection confidently
+   names nothing. The `confidentlyNamesNothing` function reports this state.
+   That same function also gates the placeholder warning below. The second
+   state is that detection names something. The third state is that ACC is
+   not sure. The folder's `.devcontainer` config uses Docker Compose in that
+   third state. `devcontainerProviderNames` could not read that config. The
+   third state never claims a fallback to the default provider. ACC cannot
+   confirm that claim in this state.
+8. The preview's `warnings` array gains a sentence under one condition. The
+   condition has two parts. The effective choice must use ACC's default
+   provider. That default must still be the placeholder `your-gcp-project`.
+   The sentence reads: "ACC's default Vertex project ID is still the placeholder
+   your-gcp-project. Set it on the Settings page, under Model provider."
+   This sentence fires for an explicit "default" choice. It also fires for
+   "own," when detection is confident that the folder names nothing.
+9. `projects-store.ts`'s `addProject` and `addVolumeProject` take an options
+   object now, instead of a positional `now` string. The options object adds
+   `providerJson` as a sibling field next to `now`. Both methods write
+   `provider_json` in the same `INSERT` or `UPDATE` statement that writes the
+   rest of the row. No code path can add a project without its provider
+   choice landing in the same transaction as the project row. The new
+   `providerJsonOf(relPath)` method reads a project's stored column back.
+   `AddProjectService.planFolder` calls it to add a warning. The warning
+   fires when a re-add would overwrite a previously saved choice with a
+   different one.
+10. `src/web/components/ProviderField.tsx` is the three-way radio control.
+    It started as part of `ProjectSettingsPage.tsx`'s `AccountSection`. This
+    milestone extracts it into its own component. Add project's two tabs
+    reuse it instead of duplicating its markup. The component takes the
+    current `ProviderFieldValue`, an `onChange`, and all three `hints` at
+    once. Switching the radio therefore needs no network round trip to show
+    the right hint text. `ProjectSettingsPage.tsx` now renders this shared
+    component with `legendHidden` set. Its own "Model provider" `<h3>`
+    heading already announces the control. Add project's two tabs have no
+    such heading. They render the component with a visible legend instead.
+    A new `.choice-row.choice-col` CSS rule stacks the three
+    choices in one column. The existing `.choice-row` rule and the 24px
+    radio sizing rule in `components.css` already covered the target-size
+    rule on their own.
+11. `AddProjectPage.tsx`'s `FolderTab` and `OriginTab` each hold a `provider`
+    value and a `providerSet` flag. Before `providerSet` becomes true, a
+    preview request sends no `modelProvider` field at all. The server then
+    decides the default on its own. The first response's `modelProvider.kind`
+    becomes the local value. For a "vertex" response, its resolved `env` and
+    `model` become the local value too. That same response also sets
+    `providerSet` to true. Every later request sends the explicit current
+    value. The `account` field already followed this same pattern. Changing
+    the provider's kind re-runs the preview immediately. Changing the
+    account already worked the same way. Editing a Vertex project ID,
+    region, or model field does not re-run the preview on every keystroke.
+    Confirming after such an edit relies on the existing stale-plan 409
+    response. Editing the folder path or the clone URL already relied on
+    that same response before this milestone.
+12. The short summary gains a fourth sentence. It comes from
+    `preview.modelProvider.sentence`. Two examples are "Sessions use the
+    project's own Vertex setup." and "Sessions use the default provider
+    (Vertex project your-gcp-project)." Dave dropped one sentence from the
+    folder summary on 2026-12-24 at 03:19 UTC. The section above on milestone
+    M32 describes that decision. This new fourth sentence comes from Dave's
+    same-day 03:49 UTC request. It is new work, not a reversal of the
+    earlier decision. The full details also gain a "Model provider" row. Its
+    text reads `preview.modelProvider.hints[preview.modelProvider.kind]`.
+
+### Tests
+
+1. `test/add-project.test.ts` gained a `describe` block for the folder tab's
+   provider choice. It covers detection of a Vertex setup named in
+   `.claude/settings.json`, detection of one named only in
+   `.devcontainer/devcontainer.json`, detection of a non-Vertex marker, and
+   detection of nothing at all. It also covers the two tabs' differing
+   defaults, the placeholder warning, that warning's clearing once Dave
+   saves a real default project ID, forcing "default" or "vertex" over a
+   folder's own setup, an invalid Vertex project ID blocking the add, a plan
+   key that changes when only the provider choice changes, the stored
+   `provider_json` for a plain add, and a re-add's overwrite warning.
+2. The same file gained a second `describe` block for the git origin tab's
+   provider choice. It covers the "own" default with no detection, forcing
+   "default" with its placeholder warning, and a stored Vertex choice with
+   its model.
+3. A third `describe` block covers the route schema. It checks the enum
+   rejection for an unknown `kind`. It also checks that Fastify's schema
+   validation strips an unrecognized field rather than rejecting the
+   request. The M36a provider route already followed that same convention.
+4. `test/e2e/m36b.spec.ts` covers both tabs in the browser. It checks the
+   Folder tab's provider sentence and its detected choice. It checks opening
+   "Another Vertex setup." It checks the Git origin tab's choice. It checks
+   keyboard use. It checks axe in both color schemes.

@@ -153,13 +153,24 @@ export class ProjectsStore {
     return slug;
   }
 
+  /** A project's stored `provider_json` column, or null when it has no row yet. Used to preview a re-add that would overwrite it (spec section 6.14, item 1). */
+  providerJsonOf(relPath: string): string | null {
+    const row = this.db.prepare('SELECT provider_json FROM projects WHERE rel_path = ?').get(relPath) as { provider_json: string | null } | undefined;
+    return row?.provider_json ?? null;
+  }
+
   /**
    * Adds a project that Dave added or that ACC created (milestone M19). A row
    * that went missing earlier comes back with fresh facts. Its description,
    * tasks, and settings stay. The nearest added project above the folder
    * becomes its parent, and added projects below it take it as their parent.
+   * `providerJson` is the project's stored provider choice (spec section
+   * 6.14, item 1). A re-add overwrites whatever provider choice the row had
+   * before.
    */
-  addProject(facts: ProjectFacts, account: Account, now: string = new Date().toISOString()): Project {
+  addProject(facts: ProjectFacts, account: Account, opts: { providerJson?: string | null; now?: string } = {}): Project {
+    const now = opts.now ?? new Date().toISOString();
+    const providerJson = opts.providerJson ?? null;
     const existing = this.db.prepare('SELECT * FROM projects WHERE rel_path = ?').get(facts.relPath) as ProjectRow | undefined;
     if (existing && existing.missing === 0 && existing.removed_at === null) throw new Error(`The project ${facts.relPath} is already added.`);
     let id: number;
@@ -168,16 +179,16 @@ export class ProjectsStore {
         id = existing.id;
         this.db.prepare('UPDATE projects SET removed_at = NULL WHERE id = ?').run(id);
         this.refreshFacts(id, facts, now);
-        this.db.prepare('UPDATE projects SET account = ?, updated_at = ? WHERE id = ?').run(account, now, id);
+        this.db.prepare('UPDATE projects SET account = ?, provider_json = ?, updated_at = ? WHERE id = ?').run(account, providerJson, now, id);
       } else {
         const runtime: RuntimeChoice = facts.kind !== 'created' && facts.hasDevcontainer ? 'devcontainer' : 'acc';
         const info = this.db
           .prepare(`INSERT INTO projects (
               slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
-              account, runtime, discovered_at, last_seen_at, created_at, updated_at
+              account, runtime, provider_json, discovered_at, last_seen_at, created_at, updated_at
             ) VALUES (
               @slug, @name, @relPath, @kind, @containerPath, @hostPath, @hasDevcontainer, @hasGit, @gitRemote,
-              @account, @runtime, @now, @now, @now, @now
+              @account, @runtime, @providerJson, @now, @now, @now, @now
             )`)
           .run({
             // A created project keeps its folder name as its slug, so projects/<slug>/
@@ -193,6 +204,7 @@ export class ProjectsStore {
             gitRemote: facts.gitRemote,
             account,
             runtime,
+            providerJson,
             now,
           });
         id = Number(info.lastInsertRowid);
@@ -212,8 +224,10 @@ export class ProjectsStore {
   addVolumeProject(
     input: { slug: string; name: string; volumeName: string; facts: Pick<ProjectFacts, 'kind' | 'hasDevcontainer' | 'hasGit' | 'gitRemote'> },
     account: Account,
-    now: string = new Date().toISOString(),
+    opts: { providerJson?: string | null; now?: string } = {},
   ): Project {
+    const now = opts.now ?? new Date().toISOString();
+    const providerJson = opts.providerJson ?? null;
     const relPath = `${VOLUME_REL_PREFIX}${input.volumeName}`;
     if (this.getByRelPath(relPath) || this.db.prepare('SELECT 1 FROM projects WHERE slug = ?').get(input.slug)) {
       throw new Error(`ACC already has a project with the slug "${input.slug}".`);
@@ -221,8 +235,8 @@ export class ProjectsStore {
     const info = this.db
       .prepare(`INSERT INTO projects (
           slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
-          account, runtime, storage, volume_name, discovered_at, last_seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'acc', 'volume', ?, ?, ?, ?, ?)`)
+          account, runtime, provider_json, storage, volume_name, discovered_at, last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'acc', ?, 'volume', ?, ?, ?, ?, ?)`)
       .run(
         input.slug,
         input.name,
@@ -233,6 +247,7 @@ export class ProjectsStore {
         input.facts.hasGit ? 1 : 0,
         input.facts.gitRemote,
         account,
+        providerJson,
         input.volumeName,
         now,
         now,

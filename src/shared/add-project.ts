@@ -1,7 +1,56 @@
 // Types for adding a project by its folder or by its git origin (milestone
 // M19). Dave decided on 2026-12-23 that ACC never scans the workspace. He adds
 // each project himself. The server and the browser share these types.
+//
+// Milestone M36b adds a provider choice to this flow (spec section 6.14, item
+// 1). Dave asked on 2026-12-24 that Add project offer a default model
+// provider, with a way to configure a different one, matching the choice that
+// milestone M36a already added to a project's own settings page.
 import type { Account, Project, ProjectKind, RuntimeChoice } from './types.js';
+import type { DetectedProvider, ProviderKind, ProviderSetting } from './providers.js';
+
+/**
+ * A provider choice from the Add project form: the folder or repo's own
+ * setup, ACC's default provider, or a specific Vertex setup. It has the same
+ * shape as the project settings page's provider PUT body.
+ */
+export interface ProviderChoice {
+  kind: ProviderKind;
+  projectId?: string | null;
+  region?: string | null;
+  model?: string | null;
+}
+
+/**
+ * What a preview shows about the provider choice, for both the folder tab and
+ * the git origin tab (spec section 6.14, item 1).
+ */
+export interface ProviderPreview {
+  kind: ProviderKind;
+  /** The resolved provider for this choice: its env and model. Empty for "own". */
+  provider: ProviderSetting;
+  /**
+   * What ACC detected in the folder's own dev container and Claude settings
+   * files. Null for the git origin tab, because ACC can't read a repo before
+   * it clones it.
+   */
+  detected: DetectedProvider | null;
+  /** True when ACC found a dev container config but could not read its provider setup, such as a Docker Compose config. */
+  detectedUnknown: boolean;
+  /** ACC's default provider's Vertex project ID, for the "default" sentence and the "own setup names nothing" fallback. */
+  defaultProjectId: string;
+  /** ACC's default provider's region, for the same sentences. */
+  defaultRegion: string;
+  /** One sentence about the provider choice, for the preview's short summary. */
+  sentence: string;
+  /**
+   * A longer explanation for each of the three choices, for the preview's
+   * "Model provider" details row, matching the wording on a project's own
+   * settings page. All three are ready at once, so the shared ProviderField
+   * control can switch between them without another round trip.
+   */
+  hints: { own: string; default: string; vertex: string };
+}
 
 /** What a project folder holds, as the preview shows it. */
 export interface FolderFactsView {
@@ -30,6 +79,8 @@ export interface AddFolderInput {
   /** A host path, a path under the workspace mount, or a path relative to the workspace. */
   path: string;
   account: Account;
+  /** Defaults to "own" when the folder's own setup names a provider, and to "default" otherwise (spec section 6.14, item 1). */
+  modelProvider?: ProviderChoice;
 }
 
 export interface AddFolderPreview {
@@ -43,6 +94,7 @@ export interface AddFolderPreview {
   warnings: string[];
   /** Problems that stop the add. */
   problems: string[];
+  modelProvider: ProviderPreview;
   planKey: string;
 }
 
@@ -59,6 +111,8 @@ export interface AddCloneInput {
   account: Account;
   /** The project's slug, which also names its volume. The default comes from the repo name. */
   slug?: string | null;
+  /** Defaults to "own", because ACC can't read the repo's own setup before it clones it (spec section 6.14, item 1). */
+  modelProvider?: ProviderChoice;
 }
 
 /** Where a cloned project lives: its own Docker volume (Dave's decision of 2026-12-23). */
@@ -93,6 +147,7 @@ export interface AddClonePreview {
   actions: string[];
   warnings: string[];
   problems: string[];
+  modelProvider: ProviderPreview;
   planKey: string;
 }
 

@@ -22,8 +22,20 @@ function sendError(err: FastifyError | Error, reply: FastifyReply) {
 }
 
 const ACCOUNT = { type: 'string', enum: ['personal', 'work', 'none'] } as const;
-const folderProps = { path: { type: 'string', maxLength: 1000 }, account: ACCOUNT } as const;
-const cloneProps = { url: { type: 'string', maxLength: 500 }, account: ACCOUNT, slug: { type: ['string', 'null'], maxLength: 63 } } as const;
+// The same shape as the project settings page's provider PUT body (spec section 6.14, item 1).
+const MODEL_PROVIDER = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['kind'],
+  properties: {
+    kind: { type: 'string', enum: ['own', 'default', 'vertex'] },
+    projectId: { type: ['string', 'null'], maxLength: 63 },
+    region: { type: ['string', 'null'], maxLength: 40 },
+    model: { type: ['string', 'null'], maxLength: 100 },
+  },
+} as const;
+const folderProps = { path: { type: 'string', maxLength: 1000 }, account: ACCOUNT, modelProvider: MODEL_PROVIDER } as const;
+const cloneProps = { url: { type: 'string', maxLength: 500 }, account: ACCOUNT, slug: { type: ['string', 'null'], maxLength: 63 }, modelProvider: MODEL_PROVIDER } as const;
 const removeProps = { deleteVolume: { type: 'boolean' } } as const;
 
 function idOf(raw: string): number {

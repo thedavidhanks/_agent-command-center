@@ -10,12 +10,54 @@
 // summary (milestone M32). The full preview sits behind a "Show details"
 // toggle, and a problem or a warning never hides behind it.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { AddClonePreview, AddCloneResult, AddFolderPreview, AddFolderResult, AddProjectStatus, FolderFactsView } from '../../shared/add-project';
+import type {
+  AddClonePreview,
+  AddCloneResult,
+  AddFolderPreview,
+  AddFolderResult,
+  AddProjectStatus,
+  FolderFactsView,
+  ProviderChoice,
+  ProviderPreview,
+} from '../../shared/add-project';
 import type { Account } from '../../shared/types';
 import { addApi } from '../add-api';
+import { ProviderField, type ProviderFieldValue } from '../components/ProviderField';
 import { volumeOpenHint } from '../lib/project-place';
 import { HttpError } from '../phase3-api';
 import { Link, navigate, useSearch } from '../router';
+
+// ---- Model provider ------------------------------------------------------------------
+
+const DEFAULT_PROVIDER_VALUE: ProviderFieldValue = { kind: 'own', projectId: '', region: '', model: '' };
+
+// Shown before the first preview arrives, when ACC hasn't detected anything yet.
+const FALLBACK_PROVIDER_HINTS = {
+  own: "ACC uses the provider that the folder's dev container or Claude settings name. A folder that names none uses the default provider.",
+  default: "ACC uses the default provider. This choice wins over the folder's own files.",
+  vertex: "ACC uses the Vertex project, region, and model below. This choice wins over the folder's own files.",
+};
+
+// The git origin tab can't read the repo until ACC clones it, so its "own" fallback says so.
+const FALLBACK_PROVIDER_HINTS_CLONE = {
+  own: "ACC uses the provider that the repo's own dev container or Claude settings name, once it can read them after the clone. A repo that names none uses the default provider.",
+  default: "ACC uses the default provider. This choice wins over the repo's own files.",
+  vertex: "ACC uses the Vertex project, region, and model below. This choice wins over the repo's own files.",
+};
+
+function toProviderChoice(v: ProviderFieldValue): ProviderChoice {
+  if (v.kind !== 'vertex') return { kind: v.kind };
+  return { kind: 'vertex', projectId: v.projectId.trim() || null, region: v.region.trim() || null, model: v.model.trim() || null };
+}
+
+function fromProviderPreview(p: ProviderPreview): ProviderFieldValue {
+  return {
+    kind: p.kind,
+    projectId: p.provider.env.ANTHROPIC_VERTEX_PROJECT_ID ?? '',
+    region: p.provider.env.CLOUD_ML_REGION ?? '',
+    model: p.provider.model ?? '',
+  };
+}
 
 type Tab = 'folder' | 'origin';
 const TABS: { id: Tab; label: string }[] = [
@@ -54,12 +96,14 @@ function AccountField({ value, onChange, name, hint }: { value: Account; onChang
 // or a problem must never hide behind the "Show details" disclosure, so
 // PreviewAlerts always renders outside it. PreviewActions holds the long,
 // numbered explanation, which the disclosure hides until Dave opens it.
-function folderPreviewSummary(f: FolderFactsView): string {
+function folderPreviewSummary(preview: AddFolderPreview): string {
+  const f = preview.folder!;
   const container = f.runtime === 'devcontainer' ? "the folder's own dev container" : 'an ACC container that mounts only this folder';
   return [
     `ACC will add the folder ${f.relPath} as the project ${f.name}.`,
     'ACC writes nothing in the folder.',
     `The project's agents will run in ${container}.`,
+    preview.modelProvider.sentence,
   ].join(' ');
 }
 
@@ -74,6 +118,7 @@ function clonePreviewSummary(preview: AddClonePreview): string {
     `ACC will clone ${preview.url} into its own Docker volume, ${preview.place.volume}.`,
     `The container ${preview.place.container} will mount only that volume.`,
     'ACC writes nothing on your host. Your workspace stays unchanged.',
+    preview.modelProvider.sentence,
   ].join(' ');
 }
 
@@ -142,6 +187,8 @@ function SuggestedAccount({ suggested, account, onUse }: { suggested: Account | 
 function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOrigin: () => void }) {
   const [path, setPath] = useState('');
   const [account, setAccount] = useState<Account>('none');
+  const [provider, setProvider] = useState<ProviderFieldValue>(DEFAULT_PROVIDER_VALUE);
+  const [providerSet, setProviderSet] = useState(false);
   const [preview, setPreview] = useState<AddFolderPreview | null>(null);
   const [result, setResult] = useState<AddFolderResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -149,13 +196,18 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
   const [busy, setBusy] = useState(false);
   const id = useId();
 
-  const show = async (e?: FormEvent, acct: Account = account) => {
+  const show = async (e?: FormEvent, acct: Account = account, prov: ProviderFieldValue | null = providerSet ? provider : null) => {
     e?.preventDefault();
     setBusy(true);
     setError(null);
     setStale(false);
     try {
-      setPreview(await addApi.previewFolder({ path: path.trim(), account: acct }));
+      const result = await addApi.previewFolder({ path: path.trim(), account: acct, modelProvider: prov ? toProviderChoice(prov) : undefined });
+      setPreview(result);
+      if (!providerSet) {
+        setProvider(fromProviderPreview(result.modelProvider));
+        setProviderSet(true);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -168,12 +220,19 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
     if (preview) void show(undefined, a);
   };
 
+  const useProvider = (next: ProviderFieldValue) => {
+    const kindChanged = next.kind !== provider.kind;
+    setProvider(next);
+    setProviderSet(true);
+    if (kindChanged && preview) void show(undefined, account, next);
+  };
+
   const confirm = async () => {
     if (!preview) return;
     setBusy(true);
     setError(null);
     try {
-      setResult(await addApi.addFolder({ path: path.trim(), account }, preview.planKey));
+      setResult(await addApi.addFolder({ path: path.trim(), account, modelProvider: providerSet ? toProviderChoice(provider) : undefined }, preview.planKey));
     } catch (err) {
       const fresh = err instanceof HttpError ? err.preview<AddFolderPreview>() : null;
       if (fresh) {
@@ -261,6 +320,12 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
           name={`${id}-acct`}
           hint="The account picks the GitHub login and the commit identity. Bitbucket needs the work account."
         />
+        <ProviderField
+          name={`${id}-prov`}
+          value={provider}
+          onChange={useProvider}
+          hints={preview?.modelProvider.hints ?? FALLBACK_PROVIDER_HINTS}
+        />
         {error && !preview && (
           <p role="alert" className="error">
             {error}
@@ -285,7 +350,7 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
             </p>
           )}
           {f && (
-            <p data-testid="folder-summary">{folderPreviewSummary(f)}</p>
+            <p data-testid="folder-summary">{folderPreviewSummary(preview)}</p>
           )}
           <SuggestedAccount suggested={preview.suggestedAccount} account={account} onUse={useAccount} />
           <PreviewAlerts problems={preview.problems} warnings={preview.warnings} />
@@ -347,6 +412,10 @@ function FolderTab({ status, onUseOrigin }: { status: AddProjectStatus; onUseOri
                   <dt>Account</dt>
                   <dd>{ACCOUNT_LABEL[preview.account]}</dd>
                 </div>
+                <div className="facts-row">
+                  <dt>Model provider</dt>
+                  <dd>{preview.modelProvider.hints[preview.modelProvider.kind]}</dd>
+                </div>
               </dl>
             )}
             <PreviewActions title="What the add button will do" actions={preview.actions} />
@@ -379,6 +448,8 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
   const [url, setUrl] = useState('');
   const [slug, setSlug] = useState('');
   const [account, setAccount] = useState<Account>('personal');
+  const [provider, setProvider] = useState<ProviderFieldValue>(DEFAULT_PROVIDER_VALUE);
+  const [providerSet, setProviderSet] = useState(false);
   const [preview, setPreview] = useState<AddClonePreview | null>(null);
   const [result, setResult] = useState<AddCloneResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -386,19 +457,25 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
   const [busy, setBusy] = useState(false);
   const id = useId();
 
-  const input = (acct: Account = account) => ({
+  const input = (acct: Account = account, prov: ProviderFieldValue | null = providerSet ? provider : null) => ({
     url: url.trim(),
     account: acct,
     slug: slug.trim() || null,
+    modelProvider: prov ? toProviderChoice(prov) : undefined,
   });
 
-  const show = async (e?: FormEvent, acct: Account = account) => {
+  const show = async (e?: FormEvent, acct: Account = account, prov: ProviderFieldValue | null = providerSet ? provider : null) => {
     e?.preventDefault();
     setBusy(true);
     setError(null);
     setStale(false);
     try {
-      setPreview(await addApi.previewClone(input(acct)));
+      const result = await addApi.previewClone(input(acct, prov));
+      setPreview(result);
+      if (!providerSet) {
+        setProvider(fromProviderPreview(result.modelProvider));
+        setProviderSet(true);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -409,6 +486,13 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
   const useAccount = (a: Account) => {
     setAccount(a);
     if (preview) void show(undefined, a);
+  };
+
+  const useProvider = (next: ProviderFieldValue) => {
+    const kindChanged = next.kind !== provider.kind;
+    setProvider(next);
+    setProviderSet(true);
+    if (kindChanged && preview) void show(undefined, account, next);
   };
 
   const confirm = async () => {
@@ -517,6 +601,12 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
           name={`${id}-acct`}
           hint="The clone uses only this account's credentials. Bitbucket needs the work account."
         />
+        <ProviderField
+          name={`${id}-prov`}
+          value={provider}
+          onChange={useProvider}
+          hints={preview?.modelProvider.hints ?? FALLBACK_PROVIDER_HINTS_CLONE}
+        />
         {error && !preview && (
           <p role="alert" className="error">
             {error}
@@ -572,6 +662,10 @@ function OriginTab({ status }: { status: AddProjectStatus }) {
               <div className="facts-row">
                 <dt>Account</dt>
                 <dd>{ACCOUNT_LABEL[preview.account]}</dd>
+              </div>
+              <div className="facts-row">
+                <dt>Model provider</dt>
+                <dd>{preview.modelProvider.hints[preview.modelProvider.kind]}</dd>
               </div>
               {preview.credentials && (
                 <div className="facts-row">
