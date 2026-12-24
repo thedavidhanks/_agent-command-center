@@ -13,6 +13,7 @@ import type {
   ModelSettingsChange,
   ModelSettingsView,
   PlaceholderWarnings,
+  ProviderSettingsView,
 } from '../shared/accounts';
 import type { FieldChange } from '../shared/creation';
 import { call } from './phase3-api';
@@ -28,6 +29,12 @@ export const accountsApi = {
     call<IdentitySettingsView & { changes: FieldChange[] }>('PUT', `/api/settings/accounts/${account}`, patch),
   saveOwnerMap: (map: Record<string, 'personal' | 'work'>) => call<IdentitySettingsView>('PUT', '/api/settings/accounts/owner-map', map),
   placeholders: () => call<PlaceholderWarnings>('GET', '/api/settings/placeholders'),
+};
+
+export const providerApi = {
+  get: () => call<ProviderSettingsView>('GET', '/api/settings/provider'),
+  save: (projectId: string, region: string) =>
+    call<ProviderSettingsView & { changes: FieldChange[] }>('PUT', '/api/settings/provider', { kind: 'vertex', projectId, region }),
 };
 
 export const ghVolumesApi = {

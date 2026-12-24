@@ -28,8 +28,8 @@ export function PlaceholderWarning() {
         ))}
       </ul>
       <p>
-        Fix a placeholder on the Settings page, under Accounts for the GitHub identities or under NAS for the NAS host and user, or by adding the real
-        value to the private defaults file before ACC starts.
+        Fix a placeholder on the Settings page, under Accounts for the GitHub identities, under Model provider for the Vertex project ID, or under NAS for
+        the NAS host and user, or by adding the real value to the private defaults file before ACC starts.
       </p>
     </div>
   );

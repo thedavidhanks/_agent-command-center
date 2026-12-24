@@ -112,7 +112,7 @@ export function placeholderWarnings(settings: Settings, store: Pick<ProjectsStor
   if (status.workIdentity) messages.push('The work account still has the placeholder GitHub login, name, and email.');
   if (nasInUse && status.nasHost) messages.push('The NAS host is still the placeholder your-nas-host.');
   if (nasInUse && status.nasUser) messages.push('The NAS SSH user is still the placeholder your-nas-user.');
-  if (status.vertexProjectId) messages.push('The Vertex project ID is still the placeholder your-gcp-project.');
+  if (status.vertexProjectId) messages.push('The Vertex project ID is still the placeholder your-gcp-project. Set it on the Settings page, under Model provider.');
   return {
     ...status,
     nasInUse,

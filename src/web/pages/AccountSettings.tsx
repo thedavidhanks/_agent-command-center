@@ -20,8 +20,9 @@ import {
   type IdentitySettingsView,
   type ModelSettings,
   type ModelSettingsView,
+  type ProviderSettingsView,
 } from '../../shared/accounts';
-import { accountsApi, ghVolumesApi, modelsApi } from '../accounts-api';
+import { accountsApi, ghVolumesApi, modelsApi, providerApi } from '../accounts-api';
 import { localTime } from '../lib/format';
 import {
   canPreviewFill,
@@ -196,6 +197,116 @@ export function ModelsSection() {
         </form>
       )}
       <Message msg={msg} testId="models-message" />
+    </section>
+  );
+}
+
+// ---- Model provider (spec sections 6.14 and 6.16) --------------------------------------
+
+/**
+ * The default model provider: every new project, and every project with no
+ * own setup, uses it (spec section 6.14, item 2). Dave asked for this on
+ * 2026-12-24, and chose Vertex only for now on 2026-12-24 at 03:51 UTC (spec
+ * section 6.14, item 4). A value Dave saves here always wins over the
+ * private defaults file and ACC's own environment.
+ */
+export function ProviderSection() {
+  const [view, setView] = useState<ProviderSettingsView | null>(null);
+  const [draft, setDraft] = useState({ projectId: '', region: '' });
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  const apply = useCallback((v: ProviderSettingsView) => {
+    setView(v);
+    setDraft({ projectId: v.projectId, region: v.region });
+  }, []);
+
+  useEffect(() => {
+    providerApi.get().then(apply, (e: Error) => setMsg({ text: e.message, error: true }));
+  }, [apply]);
+
+  const save = () => {
+    setBusy(true);
+    setMsg(null);
+    providerApi
+      .save(draft.projectId.trim(), draft.region.trim())
+      .then(
+        (r) => {
+          apply(r);
+          setMsg({ text: r.changes.length > 0 ? 'ACC saved the default provider.' : 'Nothing changed.', error: false });
+        },
+        (e: Error) => setMsg({ text: e.message, error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="provider-section" id="provider">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Model provider</h2>
+        <span className="tag">saves at once</span>
+      </div>
+      <p className="hint">New projects and projects without their own setup use this provider. Only Vertex is built now.</p>
+      {!view ? (
+        msg ? null : <p className="muted">Loading the model provider…</p>
+      ) : (
+        <form
+          className="form-grid"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          {view.isPlaceholder && <span className="tag tag--warn">placeholder</span>}
+          <div className="field">
+            <label htmlFor={`${id}-pid`}>Vertex project ID</label>
+            <input
+              id={`${id}-pid`}
+              className="mono"
+              spellCheck={false}
+              autoComplete="off"
+              value={draft.projectId}
+              aria-describedby={`${id}-pid-hint`}
+              onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
+            />
+            <span className="hint" id={`${id}-pid-hint`}>
+              {view.isPlaceholder ? 'This is still the placeholder. Sessions on it will fail.' : 'Default: your-gcp-project'}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-reg`}>Region</label>
+            <input
+              id={`${id}-reg`}
+              className="mono"
+              spellCheck={false}
+              autoComplete="off"
+              value={draft.region}
+              aria-describedby={`${id}-reg-hint`}
+              onChange={(e) => setDraft({ ...draft, region: e.target.value })}
+            />
+            <span className="hint" id={`${id}-reg-hint`}>
+              Default: global
+            </span>
+          </div>
+          <div className="scope-note form-grid-wide" id={`${id}-scope`}>
+            <p>A change applies to new sessions. A conversation that already runs keeps its provider until its Claude process restarts.</p>
+            <p>
+              A project with its own setup keeps it. A project that ACC created names its Vertex project in its own Claude settings, so it keeps that
+              project too.
+            </p>
+            <p>ACC rebuilds each idle ACC container with the new values.</p>
+            <p>ACC&rsquo;s own calls, such as the indexer and the judge, still use the Vertex project from ACC&rsquo;s own container.</p>
+          </div>
+          <div className="actions form-grid-actions">
+            <button type="submit" className="btn" disabled={busy} data-testid="provider-save">
+              Save the provider
+            </button>
+          </div>
+        </form>
+      )}
+      <Message msg={msg} testId="provider-message" />
     </section>
   );
 }
