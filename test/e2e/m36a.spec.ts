@@ -57,6 +57,10 @@ test('Dave sees the placeholder warning on the default provider, then saves a re
   await section.getByTestId('provider-save').click();
   await expect(section.getByTestId('provider-message')).toContainText('ACC saved the default provider.');
   await expect(section).not.toContainText('placeholder');
+  // A real saved project ID hides the "Default: your-gcp-project" hint, which only ever named the placeholder.
+  await expect(section.getByText('Default: your-gcp-project')).toHaveCount(0);
+  // The region keeps its hint, because "global" is a real value, not a placeholder.
+  await expect(section.getByText('Default: global')).toBeVisible();
   await bothSchemes(page, 'The Settings page with the Model provider section');
   await shootSection(page, section, 'settings-model-provider-after');
 

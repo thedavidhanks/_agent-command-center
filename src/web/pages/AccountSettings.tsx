@@ -273,8 +273,14 @@ export function ProviderSection() {
               aria-describedby={`${id}-pid-hint`}
               onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
             />
+            {/* The fallback this field would use is the ship-time placeholder itself.
+                view.isPlaceholder already carries the same detection ACC uses
+                everywhere else (isPlaceholderVertexProject). A saved real project ID
+                therefore hides this hint. The hint no longer names the
+                placeholder as if it were a real default (spec section 6.14,
+                item 2). */}
             <span className="hint" id={`${id}-pid-hint`}>
-              {view.isPlaceholder ? 'This is still the placeholder. Sessions on it will fail.' : 'Default: your-gcp-project'}
+              {view.isPlaceholder ? 'This is still the placeholder. Sessions on it will fail.' : null}
             </span>
           </div>
           <div className="field">
