@@ -2174,8 +2174,8 @@ which names the work that added it.
 
 135. Section 10, item 7, points here for the complete list of real detail
      that the public repo still carries. A coordinator found every item
-     below in place during the 2026-12-23 docs sync. Dave's decision and a
-     later milestone then resolved most of them.
+     below in place during the 2026-12-23 docs sync. Dave's decision and
+     milestone M33 then resolved most of them.
 
      Dave decided on 2026-12-23 at 22:45 UTC, with his answer "2A," that ACC
      should replace his real personal details with placeholders in the files

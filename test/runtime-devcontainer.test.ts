@@ -100,8 +100,8 @@ describe('folders inside a repo dev container', () => {
   });
 
   it('finds the project below a bind of a parent folder', () => {
-    const r = resolveFolders([bind('c:\\Users\\example\\workspace\\Acme', '/workspaces/Acme')], 'C:\\Users\\example\\workspace\\Acme\\acme-trader', meta);
-    expect(r.projectFolder).toBe('/workspaces/Acme/acme-trader');
+    const r = resolveFolders([bind('c:\\Users\\example\\workspace\\Acme', '/workspaces/Acme')], 'C:\\Users\\example\\workspace\\Acme\\acme-app', meta);
+    expect(r.projectFolder).toBe('/workspaces/Acme/acme-app');
   });
 
   it('falls back to /workspaces/<name>', () => {
