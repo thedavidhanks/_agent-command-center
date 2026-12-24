@@ -79,7 +79,7 @@ export const projectSettingsRoutes: FastifyPluginAsync<ProjectSettingsRoutesOpti
     async (req) => svc.setAccount(idOf(req.params.id), req.body.account),
   );
 
-  app.put<P & { Body: { provider: { kind: 'vertex'; projectId?: string | null; region?: string | null; model?: string | null } | null } }>(
+  app.put<P & { Body: { provider: { kind: 'own' | 'default' | 'vertex'; projectId?: string | null; region?: string | null; model?: string | null } } }>(
     `${base}/provider`,
     {
       schema: {
@@ -89,11 +89,11 @@ export const projectSettingsRoutes: FastifyPluginAsync<ProjectSettingsRoutesOpti
           required: ['provider'],
           properties: {
             provider: {
-              type: ['object', 'null'],
+              type: 'object',
               additionalProperties: false,
               required: ['kind'],
               properties: {
-                kind: { type: 'string', enum: ['vertex'] },
+                kind: { type: 'string', enum: ['own', 'default', 'vertex'] },
                 projectId: { type: ['string', 'null'], maxLength: 63 },
                 region: { type: ['string', 'null'], maxLength: 40 },
                 model: { type: ['string', 'null'], maxLength: 100 },

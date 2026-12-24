@@ -1,6 +1,9 @@
 // Project creation and project settings types that the server and the
 // browser share (spec sections 6.11 and 6.12, items 4 and 5).
 import type { AccAddon, AccTemplate } from './runtime.js';
+import type { DetectedProvider, ProviderSetting } from './providers.js';
+
+export type { ProviderSetting } from './providers.js';
 
 /** The remote choices in spec section 6.11, item 1. Milestone M19 added Bitbucket, which only work projects may use. */
 export type CreationRemote = 'nas' | 'github-personal' | 'github-work' | 'bitbucket';
@@ -190,13 +193,6 @@ export interface InstalledPlugin {
   agents: string[];
 }
 
-export interface ProviderSetting {
-  /** "default" means the default Vertex provider, or the dev container's own provider (spec 6.14, item 3). */
-  kind: 'default' | 'vertex';
-  env: Record<string, string>;
-  model: string | null;
-}
-
 export interface ProjectSettingsView {
   projectId: number;
   folder: string;
@@ -216,6 +212,15 @@ export interface ProjectSettingsView {
   mcpServers: { name: string; source: '.mcp.json' | 'plugin'; plugin: string | null }[];
   permissions: { allow: string[]; deny: string[]; ask: string[]; defaultMode: string | null };
   provider: ProviderSetting;
+  /**
+   * What ACC detected in the project's own dev container and Claude settings
+   * files, shown for the "own setup" choice (spec section 6.14, item 3). Null
+   * for a project in an ACC volume, whose files ACC can't read from outside
+   * yet.
+   */
+  ownProvider: DetectedProvider | null;
+  /** ACC's current default Vertex project ID and region, for the "default provider" hint (spec section 6.14, item 2). */
+  defaultProvider: { projectId: string; region: string };
   account: 'personal' | 'work' | 'none';
   githubLogin: string | null;
   remote: string | null;

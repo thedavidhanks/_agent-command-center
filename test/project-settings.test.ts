@@ -86,10 +86,28 @@ describe('project settings view', () => {
     expect(v.permissions).toEqual({ allow: ['Bash(npm test:*)'], deny: [], ask: [], defaultMode: 'acceptEdits' });
     expect(v.files.settingsLocal.json).toEqual({ permissions: { allow: ['Bash(ls:*)'] } });
     expect(v.files.claudeMd.content).toContain('climbing');
-    expect(v.provider).toEqual({ kind: 'default', env: {}, model: null });
+    expect(v.provider).toEqual({ kind: 'own', env: {}, model: null });
+    expect(v.ownProvider).toEqual({ named: false, nonVertex: false, env: {}, model: 'claude-opus-5-5' });
+    expect(v.defaultProvider).toEqual({ projectId: 'your-gcp-project', region: 'global' });
     expect(v.githubLogin).toBe('your-personal-login');
     expect(v.rules.map((r) => r.text)).toEqual(['Use pnpm.']);
     expect(v.productionTargets).toEqual([]);
+  });
+
+  it('reads a provider the project\u2019s own settings name, for the "own setup" hint (spec section 6.14, item 3)', async () => {
+    const e = await setup();
+    e.f.write(
+      'alpha/.claude/settings.json',
+      JSON.stringify({ ...SETTINGS, env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'example-project' } }),
+    );
+    const res = await e.app.inject({ method: 'GET', url: `/api/projects/${e.project.id}/settings` });
+    const v = res.json().settings as ProjectSettingsView;
+    expect(v.ownProvider).toEqual({
+      named: true,
+      nonVertex: false,
+      env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'example-project' },
+      model: 'claude-opus-5-5',
+    });
   });
 });
 
@@ -233,8 +251,10 @@ describe('database-only settings', () => {
 
     res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: { kind: 'vertex', model: 'claude-sonnet-5' } } });
     expect(res.json().provider).toEqual({ kind: 'vertex', env: { CLAUDE_CODE_USE_VERTEX: '1' }, model: 'claude-sonnet-5' });
-    res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: null } });
-    expect(res.json().provider.kind).toBe('default');
+    res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: { kind: 'default' } } });
+    expect(res.json().provider).toEqual({ kind: 'default', env: {}, model: null });
+    res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: { kind: 'own' } } });
+    expect(res.json().provider.kind).toBe('own');
 
     // Phone alerts default to off (Phase 7, milestone M25, GitHub issue #1, Dave's decision of 2026-12-23 at 19:43 UTC).
     res = await e.app.inject({ method: 'GET', url: base });

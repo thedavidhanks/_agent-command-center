@@ -54,6 +54,8 @@ export interface M2RuntimeHandleLike {
   workspaceFolder?: string;
   arch: 'x64' | 'arm64';
   libc: 'glibc' | 'musl';
+  /** The provider variables a repo dev container already names (spec section 6.14, item 3). */
+  providerEnv?: Record<string, string>;
 }
 
 /** Converts M2's handle to the session manager's handle. */
@@ -80,7 +82,14 @@ export function adaptRuntimeManager(m: {
   conversationIdle?(projectId: number, conversationId: number): void;
 }): RuntimeProvider {
   return {
-    ensureRunning: async (projectId) => adaptRuntimeHandle(await m.ensureRunning(projectId)),
+    ensureRunning: async (projectId) => {
+      // The dev container's provider variables cross over as inheritedEnv, so
+      // a session can tell a container that names a provider from one that
+      // names none (spec section 6.14, item 3, and a bug this milestone fixed:
+      // this call used to drop them, so inheritedEnv was always empty).
+      const h = await m.ensureRunning(projectId);
+      return adaptRuntimeHandle(h, h.providerEnv);
+    },
     markActivity: (p) => m.touch?.(p),
     conversationActive: (p, c) => m.conversationActive?.(p, c),
     conversationIdle: (p, c) => m.conversationIdle?.(p, c),

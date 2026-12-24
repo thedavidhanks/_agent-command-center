@@ -51,7 +51,7 @@ import { resolveSelection } from './selection.js';
 export interface CreationServiceDeps {
   db: Db;
   bus: EventBus;
-  config: Pick<Config, 'accRepoDir' | 'workspaceDir' | 'vertexProjectId' | 'vertexRegion'> & Partial<Pick<Config, 'hostWorkspaceDir' | 'hostClaudeProjectsDir'>>;
+  config: Pick<Config, 'accRepoDir' | 'workspaceDir'> & Partial<Pick<Config, 'hostWorkspaceDir' | 'hostClaudeProjectsDir'>>;
   settings: Settings;
   catalog: CatalogService;
   runtime: RuntimeManager;
@@ -403,14 +403,18 @@ export class CreationService {
       '',
     ].join('\n');
 
-    // Spec section 6.14: the provider environment and model.
+    // Spec section 6.14: the provider environment and model. Settings already
+    // resolves the default Vertex project ID and region (a saved value, the
+    // private defaults file, ACC's own environment, then the placeholder), so
+    // this reads only the settings value instead of ACC's environment directly.
+    const defaultProvider = this.deps.settings.get('sessions.defaultProvider');
     const settings: Record<string, unknown> = {
       $schema: 'https://json.schemastore.org/claude-code-settings.json',
       model: this.deps.settings.get('models.opus'),
       env: {
         CLAUDE_CODE_USE_VERTEX: '1',
-        ANTHROPIC_VERTEX_PROJECT_ID: this.deps.config.vertexProjectId ?? this.deps.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID,
-        CLOUD_ML_REGION: this.deps.config.vertexRegion,
+        ANTHROPIC_VERTEX_PROJECT_ID: defaultProvider.env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
+        CLOUD_ML_REGION: defaultProvider.env.CLOUD_ML_REGION ?? 'global',
       },
       permissions: { allow: permissions.allow, deny: permissions.deny },
     };

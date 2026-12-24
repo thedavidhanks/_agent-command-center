@@ -26,7 +26,8 @@ import { LABELS, TARGETS } from '../runtime/constants.js';
 import type { Settings } from '../settings.js';
 import { baselineDenyRules } from '../prompts/baseline.js';
 import type { DockerClient } from '../sessions/docker.js';
-import { buildSessionEnv, parseProvider } from '../sessions/environment.js';
+import { buildSessionEnv } from '../sessions/environment.js';
+import { parseProviderJson } from '../providers/store.js';
 import type { BinaryProvider, QueryFn, QueryLike } from '../sessions/manager.js';
 import type { RuntimeHandle } from '../sessions/runtime-port.js';
 import { createDockerSpawner } from '../sessions/spawn.js';
@@ -119,8 +120,10 @@ export function trialEnv(settings: Settings, providerJson: string | null, model:
   const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
   const { env } = buildSessionEnv({
     handle: { container: '', remoteUser: '', workdir: TRIAL_WORKDIR, arch: 'x64', libc: 'glibc', kind: 'acc' },
-    projectProvider: parseProvider(providerJson),
+    projectProvider: parseProviderJson(providerJson),
     defaultProvider: settings.get('sessions.defaultProvider'),
+    // A trial runs in a disposable container and reads no project files.
+    ownFiles: null,
     models,
     // Helpers that the agent starts use the trial's model too.
     subagentModel: model,

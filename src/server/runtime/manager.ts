@@ -19,9 +19,11 @@ import type {
   RuntimeStatus,
 } from '../../shared/runtime.js';
 import type { Project } from '../../shared/types.js';
+import { PROVIDER_VARS } from '../../shared/providers.js';
 import type { Instance } from '../config.js';
 import type { Db } from '../db/index.js';
 import type { ProjectsStore } from '../projects-store.js';
+import { parseProviderJson } from '../providers/store.js';
 import { accContainerName, accImageTag, planAccContainer, type AccContainerPlan } from './acc-container.js';
 import { evaluateCapability, findExposedProjects } from './capability.js';
 import type { CommandResult, CommandRunner } from './command.js';
@@ -129,9 +131,6 @@ export interface StopResult {
   stopped: boolean;
   reason: string;
 }
-
-/** Provider variables that a project's provider may set on a container (spec 6.14, items 3 and 4). */
-const PROVIDER_KEYS = new Set(['CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_VERTEX_PROJECT_ID', 'CLOUD_ML_REGION', 'ANTHROPIC_MODEL', 'ANTHROPIC_BASE_URL']);
 
 export class RuntimeManager {
   readonly store: RuntimeStore;
@@ -626,7 +625,7 @@ export class RuntimeManager {
       await this.runCapability(project, info, probe, remoteUser);
     }
     this.publishState(project.id, 'devcontainer', 'running', info.name, null, null);
-    return this.handleFrom(this.store.get(project.id)!, info);
+    return this.handleFrom(this.store.get(project.id)!, info, providerEnvFromContainer(info, meta));
   }
 
   private async runCapability(project: Project, info: ContainerInfo, probe: ProbeFacts, remoteUser: string): Promise<CapabilityResult> {
@@ -727,21 +726,21 @@ export class RuntimeManager {
     return out;
   }
 
+  /**
+   * The env to bake into an ACC container at `docker run` time. A project's
+   * "own" or "default" choice uses ACC's defaults as-is. A "vertex" choice
+   * merges its env over the defaults, so a field the choice leaves out (such
+   * as a blank project ID) still gets the default's value instead of none at
+   * all (spec section 6.14, item 3).
+   */
   private providerEnv(projectId: number): Record<string, string> {
     const env = { ...this.opts.providerDefaults() };
-    const raw = this.store.projectSettings(projectId)?.providerJson;
-    if (!raw) return env;
-    try {
-      const provider = JSON.parse(raw) as { env?: Record<string, unknown>; model?: unknown };
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(provider.env ?? {})) {
-        if (PROVIDER_KEYS.has(k) && typeof v === 'string') out[k] = v;
-      }
-      if (typeof provider.model === 'string') out.ANTHROPIC_MODEL = provider.model;
-      return Object.keys(out).length > 0 ? out : env;
-    } catch {
-      return env;
-    }
+    const raw = this.store.projectSettings(projectId)?.providerJson ?? null;
+    const provider = parseProviderJson(raw);
+    if (provider.kind !== 'vertex') return env;
+    const out = { ...env, ...provider.env };
+    if (provider.model) out.ANTHROPIC_MODEL = provider.model;
+    return out;
   }
 
   private async ensureImage(project: Project, def: Definition): Promise<{ image: string; imageId: string }> {
@@ -906,7 +905,7 @@ export class RuntimeManager {
     return Object.values(this.opts.identities()).map((i) => i.login);
   }
 
-  private handleFrom(rec: RuntimeRecord, info: ContainerInfo): RuntimeHandle {
+  private handleFrom(rec: RuntimeRecord, info: ContainerInfo, providerEnv?: Record<string, string>): RuntimeHandle {
     return {
       projectId: rec.projectId,
       kind: rec.kind ?? 'acc',
@@ -921,6 +920,7 @@ export class RuntimeManager {
       gitVersion: rec.gitVersion,
       gitSupportsRelativeWorktrees: gitSupportsRelativeWorktrees(rec.gitVersion),
       startedByAcc: this.startedByAcc(rec, info),
+      ...(providerEnv && Object.keys(providerEnv).length > 0 ? { providerEnv } : {}),
     };
   }
 
@@ -973,4 +973,26 @@ function readDefinitionSafe(root: string, slug: string, volumes: VolumeNames): D
 
 function lastLines(s: string, n = 3): string {
   return s.trim().split('\n').slice(-n).join(' ').slice(0, 600);
+}
+
+/**
+ * The provider variables a repo dev container already names, from its
+ * container environment (`docker inspect`) and its `remoteEnv` (spec section
+ * 6.14, item 3). `docker exec` inherits the container's own environment on
+ * its own, but never `remoteEnv`, so the session layer carries both along as
+ * `inheritedEnv` to tell a named provider from one that names none. A value
+ * that still holds an unresolved `${...}` substitution is skipped, since ACC
+ * can't act on it.
+ */
+function providerEnvFromContainer(info: ContainerInfo, meta: { remoteEnv: Record<string, string> }): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of PROVIDER_VARS) {
+    const fromContainer = info.env[k];
+    if (fromContainer !== undefined && !fromContainer.includes('${')) out[k] = fromContainer;
+  }
+  for (const k of PROVIDER_VARS) {
+    const fromRemote = meta.remoteEnv[k];
+    if (fromRemote !== undefined && !fromRemote.includes('${')) out[k] = fromRemote;
+  }
+  return out;
 }

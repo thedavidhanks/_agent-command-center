@@ -33,6 +33,14 @@ export interface RuntimeHandle {
   gitSupportsRelativeWorktrees: boolean;
   /** True when this ACC instance started the container, so idle stop may stop it. */
   startedByAcc: boolean;
+  /**
+   * For a repo dev container: the provider variables it already names, from
+   * its container environment and its `remoteEnv` (spec section 6.14, item
+   * 3). `docker exec` does not see `remoteEnv` on its own, so the session
+   * layer carries these along as `inheritedEnv`. Undefined for an ACC
+   * container, which has no dev container config of its own.
+   */
+  providerEnv?: Record<string, string>;
 }
 
 export type RuntimeState = 'unknown' | 'missing' | 'stopped' | 'starting' | 'building' | 'running' | 'failed';

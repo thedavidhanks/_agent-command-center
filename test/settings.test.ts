@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db/index.js';
-import { DEFAULT_SETTINGS, loadPrivateDefaults, parsePrivateDefaults, privateDefaultsPath, Settings } from '../src/server/settings.js';
+import { DEFAULT_SETTINGS, isPlaceholderVertexProject, loadPrivateDefaults, parsePrivateDefaults, privateDefaultsPath, Settings } from '../src/server/settings.js';
 
 describe('parsePrivateDefaults', () => {
   it('accepts a full file of placeholder-shaped values', () => {
@@ -161,5 +161,46 @@ describe('Settings with a private defaults file', () => {
     // A fresh Settings instance over the same saved row still sees Dave's value, not the file's.
     const again = new Settings(db, parsePrivateDefaults({ nas: { host: 'nas.example.invalid' } }));
     expect(again.get('nas.host')).toBe('dave-picked-this-host.example.invalid');
+  });
+});
+
+describe('isPlaceholderVertexProject', () => {
+  it('rejects the placeholder and accepts anything else', () => {
+    expect(isPlaceholderVertexProject('your-gcp-project')).toBe(true);
+    expect(isPlaceholderVertexProject('example-project')).toBe(false);
+    expect(isPlaceholderVertexProject(undefined)).toBe(false);
+  });
+});
+
+describe('the default Vertex project ID fallback order (spec section 6.14, item 2)', () => {
+  const makeSettings = (
+    file: ReturnType<typeof parsePrivateDefaults> | null,
+    envFallback: { vertexProjectId?: string | null; vertexRegion?: string | null } | null,
+  ) => new Settings(openDatabase(':memory:'), file, envFallback);
+
+  it('uses the placeholder when nothing else names a project ID', () => {
+    const settings = makeSettings(null, null);
+    expect(settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
+    expect(settings.defaultProviderSource).toBe('placeholder');
+    expect(settings.hasSaved('sessions.defaultProvider')).toBe(false);
+  });
+
+  it("falls back to ACC's own environment when there is no private defaults file", () => {
+    const settings = makeSettings(null, { vertexProjectId: 'from-acc-environment', vertexRegion: 'us-east5' });
+    expect(settings.get('sessions.defaultProvider').env).toMatchObject({ ANTHROPIC_VERTEX_PROJECT_ID: 'from-acc-environment', CLOUD_ML_REGION: 'us-east5' });
+    expect(settings.defaultProviderSource).toBe('acc-environment');
+  });
+
+  it("lets the private defaults file win over ACC's own environment", () => {
+    const settings = makeSettings(parsePrivateDefaults({ vertexProjectId: 'from-private-defaults' }), { vertexProjectId: 'from-acc-environment' });
+    expect(settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('from-private-defaults');
+    expect(settings.defaultProviderSource).toBe('private-defaults');
+  });
+
+  it('lets a value Dave saved win over everything else', () => {
+    const settings = makeSettings(parsePrivateDefaults({ vertexProjectId: 'from-private-defaults' }), { vertexProjectId: 'from-acc-environment' });
+    settings.set('sessions.defaultProvider', { env: { ANTHROPIC_VERTEX_PROJECT_ID: 'dave-picked-this-project', CLOUD_ML_REGION: 'global' }, model: null });
+    expect(settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('dave-picked-this-project');
+    expect(settings.hasSaved('sessions.defaultProvider')).toBe(true);
   });
 });
