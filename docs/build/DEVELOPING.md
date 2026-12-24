@@ -2367,6 +2367,16 @@ No project's container mounts `~/workspace` or another project's volume.
 4. The project page has a "Remove project" panel with its own preview.
 5. Settings has a Bitbucket section. The token field clears after every save.
 
+### The preview leads with a summary (milestone M32)
+
+Dave reviewed the Add project UI on 2026-12-23 and chose to shorten its previews.
+Each tab's preview panel now leads with a short summary of two or three sentences
+(`folder-summary` or `clone-summary`), instead of the long preview.
+The summary names the folder or the repo, the container, and that nothing changes outside ACC's own database or its new Docker volume.
+A native `<details data-testid="folder-details">` (or `clone-details`) element, labeled "Show details", holds the rest: the facts list, the clone command, and the plan's numbered actions.
+A problem or a warning always renders outside that disclosure, so a blocking problem never hides.
+Confirming the add or the clone needs no click on "Show details" first.
+
 ### Tests
 
 1. `test/add-project.test.ts`, `test/clone-url.test.ts`, `test/project-volumes.test.ts`, `test/bitbucket.test.ts`, and `test/migration-011.test.ts` cover the server.

@@ -293,6 +293,15 @@ origin.
    only that volume. As a result, no project can see another project's
    files.
 
+Dave reviewed the Add project page's UI on 2026-12-23 at 22:45 UTC. He was
+asked whether to keep the long preview text showing by default (option A) or
+to lead with a short summary of two to three sentences and put the full
+preview behind a "Show details" toggle (option B). He chose option B. The
+summary states the folder or the repo, the container, and whether any file
+outside `projects/` changes. A problem or a warning in the preview always
+stays visible outside the "Show details" disclosure, so a blocking problem
+never hides. Milestone M32 built this change.
+
 1. The app container mounts the host's `~/workspace` at `/workspace`.
 2. The indexer walks `/workspace` to a depth of three folders. It skips
    `node_modules`, `.git`, `.venv`, and folders whose names start with
