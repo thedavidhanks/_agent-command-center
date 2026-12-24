@@ -119,6 +119,50 @@ describe('readOwnProvider', () => {
     const dir = path.join(f.workspace, 'alpha');
     expect(readOwnProvider(dir, dir).env).toEqual({ ANTHROPIC_VERTEX_PROJECT_ID: 'example-project' });
   });
+
+  // A symlink that stays inside rootPath (the test just above) is allowed to
+  // resolve there: ACC only refuses a path whose real location leaves the
+  // project's own folder, not every symlink. The four tests below are the
+  // ways a symlinked ancestor, not just a symlinked leaf file, could still
+  // have leaked another project's content before this file's real-path fix.
+
+  it("refuses a settings file when .claude itself is a directory symlink that points outside the root (one project must not read another's files)", () => {
+    const f = fx();
+    mkdirSync(path.join(f.workspace, 'alpha'), { recursive: true });
+    f.write('outside/.claude/settings.json', JSON.stringify({ env: { ANTHROPIC_VERTEX_PROJECT_ID: 'leaked' } }));
+    symlinkSync(path.join(f.workspace, 'outside', '.claude'), path.join(f.workspace, 'alpha', '.claude'));
+    const dir = path.join(f.workspace, 'alpha');
+    expect(readOwnProvider(dir, dir)).toEqual({ named: false, nonVertex: false, env: {}, model: null });
+  });
+
+  it('refuses a settings file reached through a symlinked ancestor further up than .claude', () => {
+    const f = fx();
+    f.write('outside/.claude/settings.json', JSON.stringify({ env: { ANTHROPIC_VERTEX_PROJECT_ID: 'leaked' } }));
+    mkdirSync(path.join(f.workspace, 'alpha'), { recursive: true });
+    // "alpha/nested" is a directory symlink to "outside", two levels above
+    // the settings file, not the immediate parent of settings.json.
+    symlinkSync(path.join(f.workspace, 'outside'), path.join(f.workspace, 'alpha', 'nested'));
+    const dir = path.join(f.workspace, 'alpha', 'nested');
+    const root = path.join(f.workspace, 'alpha'); // the caller's real project root, not the symlinked path
+    expect(readOwnProvider(dir, root)).toEqual({ named: false, nonVertex: false, env: {}, model: null });
+  });
+
+  it('treats a dangling symlink as a missing file, not as unknown', () => {
+    const f = fx();
+    mkdirSync(path.join(f.workspace, 'alpha', '.claude'), { recursive: true });
+    symlinkSync(path.join(f.workspace, 'alpha', '.claude', 'does-not-exist.json'), path.join(f.workspace, 'alpha', '.claude', 'settings.json'));
+    const dir = path.join(f.workspace, 'alpha');
+    expect(readOwnProvider(dir, dir)).toEqual({ named: false, nonVertex: false, env: {}, model: null });
+  });
+
+  it('refuses a sibling folder whose name merely starts with the root\u2019s name (a prefix check is not a substring check)', () => {
+    const f = fx();
+    f.write('alpha-other/.claude/settings.json', JSON.stringify({ env: { ANTHROPIC_VERTEX_PROJECT_ID: 'leaked' } }));
+    mkdirSync(path.join(f.workspace, 'alpha'), { recursive: true });
+    symlinkSync(path.join(f.workspace, 'alpha-other', '.claude'), path.join(f.workspace, 'alpha', '.claude'));
+    const dir = path.join(f.workspace, 'alpha');
+    expect(readOwnProvider(dir, dir)).toEqual({ named: false, nonVertex: false, env: {}, model: null });
+  });
 });
 
 describe('devcontainerProviderNames', () => {
