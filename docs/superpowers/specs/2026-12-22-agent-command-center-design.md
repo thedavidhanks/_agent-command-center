@@ -308,6 +308,12 @@ folder summary now keeps three sentences: which folder becomes which project,
 that ACC writes nothing in the folder, and which container runs the project's
 agents. Milestone M35 built this change.
 
+Dave's 2026-12-24 request for a model provider choice (section 6.14, item 5)
+added a fourth sentence to the folder summary. It added the same fourth
+sentence to the git origin summary. This fourth sentence states the provider
+choice. Milestone M36b built this addition. It is new work from Dave's
+request. It is not a reversal of the three-sentence decision above.
+
 1. The app container mounts the host's `~/workspace` at `/workspace`.
 2. The indexer walks `/workspace` to a depth of three folders. It skips
    `node_modules`, `.git`, `.venv`, and folders whose names start with
@@ -1038,6 +1044,18 @@ that the Settings page let him change the default provider later.
    Anthropic-compatible server with `ANTHROPIC_BASE_URL`,
    `ANTHROPIC_AUTH_TOKEN`, and a model name. Dave chose Vertex only for now,
    on 2026-12-24 at 03:51 UTC. ACC builds only the Vertex provider.
+5. Add project offers Dave this same three-way choice, in both its Folder tab
+   and its Git origin tab (section 6.2). ACC detects a folder's own setup
+   before Dave adds it, the same way it detects an added project's own setup
+   under item 3. ACC cannot detect a git origin's own setup before it clones
+   the repo. The Folder tab therefore starts at the project's own setup only
+   when detection already found a provider there. It otherwise starts at the
+   default provider. The Git origin tab always starts at the project's own
+   setup. Nothing is known about the repo yet in that tab. Dave can change
+   either tab's starting choice before he confirms the add. ACC stores the
+   confirmed choice on the new project's row in the same step that adds the
+   row. A re-add that would replace an earlier stored choice says so in its
+   preview.
 
 ### 6.15 Importing host conversations
 
