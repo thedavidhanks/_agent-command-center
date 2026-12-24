@@ -18,6 +18,12 @@
 		"dockerfile": "Dockerfile"
 	},
 
+	// Dave decided on 2026-12-24 (question Q6, answer A) that the container
+	// loads the repo root's .env file at start-up instead of reading values
+	// from the host's own environment. The container does not start when
+	// .env is missing. .env.example is the template for a new .env file.
+	"runArgs": ["--env-file", "${localWorkspaceFolder}/.env"],
+
 	// /workspace is the folder that holds this clone. With the clone at
 	// ~/workspace/_agent-command-center, /workspace is ~/workspace, so the app
 	// sees all of Dave's projects. The mount follows the clone, so the container
@@ -83,12 +89,16 @@
 
 	// These go in containerEnv, because the VS Code Claude extension does not read
 	// shell startup files. The values after the last colon are defaults that apply
-	// when the host variable is unset.
+	// when the host variable is unset. ANTHROPIC_VERTEX_PROJECT_ID is not listed
+	// here. The runArgs entry above loads it from .env instead. Docker tooling
+	// turns every containerEnv entry into a docker "-e" flag. A "-e" flag
+	// overrides "--env-file". A containerEnv entry for
+	// ANTHROPIC_VERTEX_PROJECT_ID would therefore blank out the value that
+	// "--env-file" loads from .env.
 	"containerEnv": {
 		// Keep .claude.json inside the claude-code-config volume too.
 		"CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
 		"CLAUDE_CODE_USE_VERTEX": "${localEnv:CLAUDE_CODE_USE_VERTEX:1}",
-		"ANTHROPIC_VERTEX_PROJECT_ID": "${localEnv:ANTHROPIC_VERTEX_PROJECT_ID:rice-tti-pocs}",
 		"CLOUD_ML_REGION": "${localEnv:CLOUD_ML_REGION:global}",
 		"ANTHROPIC_MODEL": "claude-opus-5-5",
 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
