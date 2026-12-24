@@ -28,9 +28,9 @@ the git email unchanged when `.env` does not set the matching key.
 accounts it signs in to. `ACC_GOOGLE_ACCOUNT` names the Google account it
 signs in to for gcloud and for Vertex AI's application-default credentials.
 `ANTHROPIC_VERTEX_PROJECT_ID` names the Google Cloud project it sets as the
-active gcloud project, unless the environment already carries that variable,
-in which case the environment variable wins. The script skips the step that
-needs a key and prints which key to set when `.env` does not set it.
+active gcloud project. An environment variable of the same name wins over the
+`.env` value when the process already has one. The script skips the step
+that needs a key and prints which key to set when `.env` does not set it.
 
 ## Installing
 

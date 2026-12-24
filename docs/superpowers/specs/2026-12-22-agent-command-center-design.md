@@ -2217,9 +2217,9 @@ which names the work that added it.
         wording instead of his real Windows user folder and his real project
         path. The file's comments now meet that decision. Its
         `ANTHROPIC_VERTEX_PROJECT_ID` default in `containerEnv` still holds
-        Dave's real Vertex project, because Dave has an open question about
-        that line. Dave owns this file, so only Dave can approve a further
-        change to it.
+        Dave's real Vertex project. Dave has an open question about that
+        line. Dave owns this file. Only Dave can approve a further change to
+        it.
      4. This sub-item is resolved. `deploy/.env.example` and
         `docs/spikes/scripts/devcontainer-up-host.mjs` now show a
         placeholder folder instead of Dave's real one.
@@ -2236,9 +2236,9 @@ which names the work that added it.
         also now shows a placeholder Vertex project, after Dave's
         2026-12-23 22:47 UTC instruction to update the README.
         `.devcontainer/login.sh` now reads the Vertex project from the
-        private `.env` file instead of naming it, and `CLAUDE.md` now points
-        to that same `.env` key instead of naming the project, following
-        Dave's 2026-12-24 decision. `.devcontainer/devcontainer.json`'s
+        private `.env` file instead of naming it. `CLAUDE.md` now points to
+        that same `.env` key instead of naming the project. Both changes
+        follow Dave's 2026-12-24 decision. `.devcontainer/devcontainer.json`'s
         `ANTHROPIC_VERTEX_PROJECT_ID` default, named in sub-item 3, still
         holds Dave's real Vertex project.
      8. This sub-item is partly resolved. `README.md` now shows placeholders
@@ -2248,8 +2248,8 @@ which names the work that added it.
         `.devcontainer/login.sh` now reads those accounts from the private
         `.env` file instead of naming them, following Dave's 2026-12-24
         decision. `.claude/settings.json` still names Dave's real GitHub
-        account in its marketplace line, because its marketplace repo owner
-        cannot read the private `.env` file. Dave owns that file.
+        account in its marketplace line. Its marketplace repo owner cannot
+        read the private `.env` file. Dave owns that file.
      9. Dave decided on 2026-12-23 that `.devcontainer/post-create.sh` must
         not hard-code his commit name and email. The script now reads
         `GIT_USER_NAME` and `GIT_USER_EMAIL` from the repo root's
@@ -2288,13 +2288,13 @@ which names the work that added it.
      details to private .env," that ACC should move the remaining real
      detail in sub-items 3, 7, 8, 10, and 11 into the private `.env` file or
      into generic wording. Milestone M37 carried out that decision. Two
-     lines still hold a real value, because Dave owns each of their files
-     and has not resolved them the same way.
+     lines still hold a real value. Dave owns each of their files and has
+     not resolved them the same way.
      `.devcontainer/devcontainer.json`'s `ANTHROPIC_VERTEX_PROJECT_ID`
-     default still holds Dave's real Vertex project, because Dave has an
-     open question about that line. `.claude/settings.json`'s marketplace
-     line still holds Dave's real GitHub account, because its marketplace
-     repo owner cannot read the private `.env` file.
+     default still holds Dave's real Vertex project. Dave has an open
+     question about that line. `.claude/settings.json`'s marketplace line
+     still holds Dave's real GitHub account. Its marketplace repo owner
+     cannot read the private `.env` file.
 136. Section 6.20, item 11, describes the order in which a session picks its
      lead model. That order, including a project's pin winning over the
      provider's model, is the builder's call. Dave has not decided on it.

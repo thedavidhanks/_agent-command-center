@@ -20,7 +20,7 @@
 # volumes. It then checks each login and prints what a normal run would do.
 # Tests use this mode.
 #
-# The repo is public, so Dave decided on 2026-12-24 that this script must not
+# The repo is public. Dave decided on 2026-12-24 that this script must not
 # hard-code his account names or his Vertex project. The script instead reads
 # ACC_GH_PERSONAL_ACCOUNT, ACC_GH_WORK_ACCOUNT, and ACC_GOOGLE_ACCOUNT from the
 # repo root's git-ignored .env file. .env.example lists those keys with
@@ -55,7 +55,7 @@ personal_account="$(read_env_value ACC_GH_PERSONAL_ACCOUNT)"
 work_account="$(read_env_value ACC_GH_WORK_ACCOUNT)"
 google_account="$(read_env_value ACC_GOOGLE_ACCOUNT)"
 # devcontainer.json's containerEnv already sets ANTHROPIC_VERTEX_PROJECT_ID
-# when the step runs inside this project's dev container, so that value wins
+# when the step runs inside this project's dev container. That value wins
 # here. This keeps the gcloud project equal to the Vertex project that Claude
 # Code actually uses. The script falls back to .env's copy of the same key
 # when the process has no such value.

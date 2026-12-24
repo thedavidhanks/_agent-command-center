@@ -161,7 +161,7 @@ one counts as failure even when the feature works.
    `devcontainer` inside a container.
 3. Claude runs on Vertex AI. The project comes from `ANTHROPIC_VERTEX_PROJECT_ID`
    in the private, git-ignored `.env` file at the repo root. The region is
-   `global`, and the default model is `claude-opus-5-5`.
+   `global`. The default model is `claude-opus-5-5`.
 4. Container users must be `vscode` with home `/home/vscode`. The shared
    `claude-code-config` volume stores plugin paths under that folder.
 

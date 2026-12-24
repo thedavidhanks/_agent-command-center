@@ -156,9 +156,12 @@ other folder instead of your projects.
    `GIT_USER_EMAIL` in your `.env` file. It also installs the devcontainer
    CLI.
 5. `login.sh` signs in to its owner's two GitHub accounts and one Google
-   account. The script hardcodes its owner's three account names. To reuse
-   the setup with other accounts, edit `.devcontainer/login.sh`. `login.sh`
-   asks for three sign-ins in the VS Code terminal:
+   account. The script reads those three account names from your `.env`
+   file instead of hard-coding them. `.env.example` lists the three keys:
+   `ACC_GH_PERSONAL_ACCOUNT`, `ACC_GH_WORK_ACCOUNT`, and
+   `ACC_GOOGLE_ACCOUNT`. To reuse the setup with other accounts, set those
+   keys in your `.env` file. `login.sh` asks for three sign-ins in the VS
+   Code terminal:
    1. It signs in to GitHub as the personal account. A browser opens. Enter
       the code that the terminal shows.
    2. It signs in to GitHub as the work account. Sign out of GitHub in the
@@ -167,7 +170,9 @@ other folder instead of your projects.
    3. It signs in to Google. This sign-in also gives Claude Code its Vertex
       AI credentials.
 6. `login.sh` makes the personal account the active GitHub account. It also
-   sets the gcloud project to the project ID that the script names.
+   sets the gcloud project to the value of `ANTHROPIC_VERTEX_PROJECT_ID`,
+   which it reads from your `.env` file, or from the environment when that
+   is already set.
 7. If `login.sh` can't prompt, it prints the commands that still need you. Open
    a terminal in VS Code and run `bash .devcontainer/login.sh`.
 8. The first `claude` run asks you to trust the folder. It also offers to
