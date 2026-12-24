@@ -2233,17 +2233,18 @@ which names the work that added it.
      6. This sub-item is resolved. The roughly 15 files under `test/` that
         showed Dave's real folder, among them `test/helpers/fixture.ts` and
         `test/paths.test.ts`, now show a placeholder folder instead.
-     7. This sub-item is resolved, apart from the one line that sub-item 3
-        already names. `docs/spikes/2026-12-23-phase2-spikes.md` now shows a
-        placeholder Vertex project instead of Dave's real one. `README.md`
-        also now shows a placeholder Vertex project, after Dave's
-        2026-12-23 22:47 UTC instruction to update the README.
+     7. This sub-item is resolved. `docs/spikes/2026-12-23-phase2-spikes.md`
+        now shows a placeholder Vertex project instead of Dave's real one.
+        `README.md` also now shows a placeholder Vertex project, after
+        Dave's 2026-12-23 22:47 UTC instruction to update the README.
         `.devcontainer/login.sh` now reads the Vertex project from the
         private `.env` file instead of naming it. `CLAUDE.md` now points to
         that same `.env` key instead of naming the project. Both changes
-        follow Dave's 2026-12-24 decision. `.devcontainer/devcontainer.json`'s
-        `ANTHROPIC_VERTEX_PROJECT_ID` default, named in sub-item 3, still
-        holds Dave's real Vertex project.
+        follow Dave's 2026-12-24 decision. Dave answered question Q6 on
+        2026-12-24 at 04:38 UTC. His answer, option A, was to load `.env`
+        into the container at start-up. Milestone M38 carried out that
+        decision and removed `.devcontainer/devcontainer.json`'s
+        `ANTHROPIC_VERTEX_PROJECT_ID` default, named in sub-item 3.
      8. This sub-item is partly resolved. `README.md` now shows placeholders
         instead of Dave's real GitHub and Google accounts, after Dave's
         2026-12-23 22:47 UTC instruction to update the README. It also shows
