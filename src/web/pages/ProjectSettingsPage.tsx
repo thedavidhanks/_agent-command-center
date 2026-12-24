@@ -28,6 +28,7 @@ import {
   withClaudeMd,
 } from '../lib/phase3-logic';
 import { catalogApi, HttpError, settingsApi, type ProviderInput } from '../phase3-api';
+import { ProviderField } from '../components/ProviderField';
 import { choiceToPin, pinLabel, pinToChoice, type ModelChoice } from '../lib/runtime-logic';
 import { reviewApi, type ProjectAgentFull } from '../review-api';
 import { Link } from '../router';
@@ -658,52 +659,25 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
 
       <div className="subsection">
         <h3>Model provider</h3>
-        <fieldset className="field">
-          <legend className="visually-hidden">Model provider</legend>
-          <div className="choice-row">
-            <label className="choice">
-              <input type="radio" name={`${id}-prov`} checked={kind === 'own'} onChange={() => setKind('own')} />
-              <span>The project&rsquo;s own setup</span>
-            </label>
-            <label className="choice">
-              <input type="radio" name={`${id}-prov`} checked={kind === 'default'} onChange={() => setKind('default')} />
-              <span>The default provider</span>
-            </label>
-            <label className="choice">
-              <input type="radio" name={`${id}-prov`} checked={kind === 'vertex'} onChange={() => setKind('vertex')} />
-              <span>Another Vertex setup</span>
-            </label>
-          </div>
-          {kind === 'own' && <p className="hint">{ownSetupHint(view)}</p>}
-          {kind === 'default' && (
-            <p className="hint">
-              ACC uses Vertex project {view.defaultProvider.projectId} in region {view.defaultProvider.region}. This choice wins over the project&rsquo;s own
-              files.
-            </p>
-          )}
-          {kind === 'vertex' && <p className="hint">ACC uses the Vertex project, region, and model below. This choice wins over the project&rsquo;s own files.</p>}
-          {kind === 'vertex' && (
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor={`${id}-pid`}>Vertex project</label>
-                <input id={`${id}-pid`} className="mono" value={prov.projectId} onChange={(e) => setProv({ ...prov, projectId: e.target.value })} placeholder="your-gcp-project" />
-              </div>
-              <div className="field">
-                <label htmlFor={`${id}-reg`}>Region</label>
-                <input id={`${id}-reg`} className="mono" value={prov.region} onChange={(e) => setProv({ ...prov, region: e.target.value })} placeholder="global" />
-              </div>
-              <div className="field">
-                <label htmlFor={`${id}-model`}>Model</label>
-                <input id={`${id}-model`} className="mono" value={prov.model} onChange={(e) => setProv({ ...prov, model: e.target.value })} placeholder="claude-opus-5-5" />
-              </div>
-            </div>
-          )}
-          <div className="actions">
-            <button type="button" className="btn btn-sm" onClick={saveProvider} disabled={provider.busy}>
-              Save the provider
-            </button>
-          </div>
-        </fieldset>
+        <ProviderField
+          name={`${id}-prov`}
+          legendHidden
+          value={{ kind, projectId: prov.projectId, region: prov.region, model: prov.model }}
+          onChange={(next) => {
+            setKind(next.kind);
+            setProv({ projectId: next.projectId, region: next.region, model: next.model });
+          }}
+          hints={{
+            own: ownSetupHint(view),
+            default: `ACC uses Vertex project ${view.defaultProvider.projectId} in region ${view.defaultProvider.region}. This choice wins over the project\u2019s own files.`,
+            vertex: "ACC uses the Vertex project, region, and model below. This choice wins over the project\u2019s own files.",
+          }}
+        />
+        <div className="actions">
+          <button type="button" className="btn btn-sm" onClick={saveProvider} disabled={provider.busy}>
+            Save the provider
+          </button>
+        </div>
         <SavedNote saved={provider.saved} />
       </div>
 
