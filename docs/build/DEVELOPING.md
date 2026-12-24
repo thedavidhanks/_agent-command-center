@@ -14,7 +14,7 @@ Run this line in every shell before `node` or `npm`:
 export PATH=/usr/local/share/nvm/versions/node/v22.24.0/bin:$PATH
 ```
 
-## Git identity in the dev container
+## Git identity and sign-in accounts in the dev container
 
 `.devcontainer/post-create.sh` sets the dev container's global git identity
 from `GIT_USER_NAME` and `GIT_USER_EMAIL` in the repo root's `.env` file.
@@ -22,6 +22,15 @@ Git ignores `.env`, so each machine keeps its own copy. `.env.example` at the
 repo root lists the keys that `.env` can set, with placeholder values. Copy
 it to `.env` and fill in the real values. The script leaves the git name or
 the git email unchanged when `.env` does not set the matching key.
+
+`.devcontainer/login.sh` reads four more keys from the same `.env` file.
+`ACC_GH_PERSONAL_ACCOUNT` and `ACC_GH_WORK_ACCOUNT` name the two GitHub
+accounts it signs in to. `ACC_GOOGLE_ACCOUNT` names the Google account it
+signs in to for gcloud and for Vertex AI's application-default credentials.
+`ANTHROPIC_VERTEX_PROJECT_ID` names the Google Cloud project it sets as the
+active gcloud project. An environment variable of the same name wins over the
+`.env` value when the process already has one. The script skips the step
+that needs a key and prints which key to set when `.env` does not set it.
 
 ## Installing
 
