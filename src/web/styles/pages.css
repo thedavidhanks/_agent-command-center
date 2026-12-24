@@ -907,6 +907,30 @@
 .preview-section > h3 {
   font-size: var(--fs-md);
 }
+/* The Add project page's "Show details" disclosure (milestone M32). It holds
+   the full preview: the facts list, the clone command, and the plan's
+   numbered actions. A problem or a warning never sits inside it. */
+.preview-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.preview-details > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: var(--s-1) var(--s-2);
+  margin: calc(var(--s-1) * -1) calc(var(--s-2) * -1);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  width: fit-content;
+}
+.preview-details > summary:hover {
+  color: var(--ink);
+  background: var(--panel-2);
+}
 .problems {
   display: grid;
   gap: var(--s-1);
