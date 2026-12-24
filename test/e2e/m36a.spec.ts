@@ -47,6 +47,9 @@ test('Dave sees the placeholder warning on the default provider, then saves a re
   const section = page.getByTestId('provider-section');
   await expect(section.getByRole('heading', { name: 'Model provider' })).toBeVisible();
   await expect(section).toContainText('placeholder');
+  // The placeholder tag sits next to the "Vertex project ID" label, not on its own row.
+  const pidLabelRow = section.locator('.field-label-row').filter({ hasText: 'Vertex project ID' });
+  await expect(pidLabelRow.getByText('placeholder', { exact: true })).toBeVisible();
   await shootSection(page, section, 'settings-model-provider-before');
 
   await section.getByLabel('Vertex project ID').fill('example-gcp-project');
@@ -54,6 +57,10 @@ test('Dave sees the placeholder warning on the default provider, then saves a re
   await section.getByTestId('provider-save').click();
   await expect(section.getByTestId('provider-message')).toContainText('ACC saved the default provider.');
   await expect(section).not.toContainText('placeholder');
+  // A real saved project ID hides the "Default: your-gcp-project" hint, which only ever named the placeholder.
+  await expect(section.getByText('Default: your-gcp-project')).toHaveCount(0);
+  // The region keeps its hint, because "global" is a real value, not a placeholder.
+  await expect(section.getByText('Default: global')).toBeVisible();
   await bothSchemes(page, 'The Settings page with the Model provider section');
   await shootSection(page, section, 'settings-model-provider-after');
 
@@ -77,6 +84,13 @@ test('A project with no provider of its own shows "own setup" on its settings pa
   const vertexRadio = section.getByRole('radio', { name: 'Another Vertex setup' });
   await expect(ownRadio).toBeChecked();
   await expect(section).toContainText('ACC found no provider named');
+
+  // The tightened stack still gives each choice at least a 24x24px target (WCAG 2.2, 2.5.8).
+  for (const radio of [ownRadio, defaultRadio, vertexRadio]) {
+    const box = await radio.locator('xpath=..').boundingBox();
+    expect(box!.width, 'A Model provider choice is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+    expect(box!.height, 'A Model provider choice is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  }
 
   await bothSchemes(page, 'The Project settings page with the Model provider choice');
   await shootSection(page, section, 'project-settings-provider');

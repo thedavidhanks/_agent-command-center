@@ -48,6 +48,13 @@ test('The Folder tab detects a provider the folder already names, and Dave can s
   const defaultRadio = form.getByRole('radio', { name: 'The default provider' });
   const vertexRadio = form.getByRole('radio', { name: 'Another Vertex setup' });
 
+  // The tightened stack still gives each choice at least a 24x24px target (WCAG 2.2, 2.5.8).
+  for (const radio of [ownRadio, defaultRadio, vertexRadio]) {
+    const box = await radio.locator('xpath=..').boundingBox();
+    expect(box!.width, 'A Model provider choice is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+    expect(box!.height, 'A Model provider choice is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  }
+
   await page.getByLabel('Folder path').fill('vertex-fixture-folder');
   await page.getByTestId('folder-preview').click();
 

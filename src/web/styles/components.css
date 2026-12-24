@@ -226,6 +226,20 @@ button.link {
 .field > legend {
   margin-bottom: var(--s-1);
 }
+/* A label row that also carries a tag, such as the placeholder tag next to
+   "Vertex project ID" (spec section 6.14, item 2, milestone M39). The label
+   keeps the same weight and size it has as a direct child of .field. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.field-label-row > label {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  padding: 0;
+}
 .field-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
@@ -288,11 +302,15 @@ input[type='checkbox'] {
   gap: var(--s-5) var(--s-6);
 }
 /* A stacked, single-column variant for a choice list that reads better top
-   to bottom, such as the Model provider choice (spec section 6.14, item 1). */
+   to bottom, such as the Model provider choice (spec section 6.14, item 1).
+   The gap uses the same small token as .subsection-head and .panel-head.
+   The three choices then read as one group (milestone M39). Each choice's
+   own 24x24px radio already meets the WCAG 2.2 target size on its own. A
+   tighter gap therefore does not trigger the target-spacing check. */
 .choice-row.choice-col {
   flex-direction: column;
   flex-wrap: nowrap;
-  gap: var(--s-5);
+  gap: var(--s-2);
 }
 .choice {
   display: inline-flex;
