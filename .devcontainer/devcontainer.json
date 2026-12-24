@@ -1,6 +1,6 @@
 // Dev container for Agent Command Center (ACC). Section 7 of
 // docs/superpowers/specs/2026-12-22-agent-command-center-design.md describes it.
-// It follows the pattern in ~/workspace/ML-Trading-System/ml-trader/.devcontainer/.
+// It follows the pattern in another of Dave's projects.
 //
 // It runs on a Windows host and on a macOS host, including Apple silicon.
 // README.md has the steps for a new machine.
@@ -97,10 +97,10 @@
 		// HOST_WORKSPACE_DIR is the host folder mounted at /workspace. It ends in
 		// "/..", so the app must normalize it first: path.win32 when it starts with
 		// a drive letter, and path.posix otherwise.
-		//   Windows: C:\Users\dave_\workspace\_agent-command-center/..
+		//   Windows: C:\Users\<your account>\workspace\_agent-command-center/..
 		//   macOS:   /Users/<name>/workspace/_agent-command-center/..
 		"HOST_WORKSPACE_DIR": "${localWorkspaceFolder}/..",
-		// The host's home folder: C:\Users\dave_ on Windows, /Users/<name> on macOS.
+		// The host's home folder: C:\Users\<your account> on Windows, /Users/<name> on macOS.
 		"HOST_USERPROFILE": "${localEnv:USERPROFILE:/Users/}${localEnv:USER}"
 	},
 

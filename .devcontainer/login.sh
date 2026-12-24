@@ -8,9 +8,9 @@
 # live in named Docker volumes, so a rebuild normally skips every sign-in.
 #
 # The gh and gcloud volumes are shared with Dave's other dev containers. Two
-# steps therefore change those containers too:
-#   1. Making thedavidhanks the active GitHub account.
-#   2. Setting the gcloud project to rice-tti-pocs.
+# steps therefore change those containers too.
+#   1. Making the personal GitHub account the active account.
+#   2. Setting the gcloud project to the Vertex project.
 # Each of the two steps runs only when the current value differs.
 #
 # Every sign-in needs a person at a browser. When the script has no terminal
@@ -19,13 +19,61 @@
 # ACC_SKIP_LOGIN=1 on the host makes this script read-only toward the shared
 # volumes. It then checks each login and prints what a normal run would do.
 # Tests use this mode.
+#
+# The repo is public, so Dave decided on 2026-12-24 that this script must not
+# hard-code his account names or his Vertex project. The script instead reads
+# ACC_GH_PERSONAL_ACCOUNT, ACC_GH_WORK_ACCOUNT, and ACC_GOOGLE_ACCOUNT from the
+# repo root's git-ignored .env file. .env.example lists those keys with
+# placeholder values. A key that .env does not set makes this script skip the
+# step that needs it and print which key to set.
 
 set -u
 
-personal_account="thedavidhanks"
-work_account="rice-dh55"
-google_account="dh55@rice.edu"
-gcp_project="rice-tti-pocs"
+env_file="$(dirname "$0")/../.env"
+
+read_env_value() {
+	# $1 is the key to read from env_file. Prints the value, or nothing when
+	# the file or the key is missing. Strips a trailing CR and one layer of
+	# surrounding single or double quotes.
+	local key="$1" line value
+	[ -f "$env_file" ] || return 0
+	line="$(grep -m1 "^${key}=" "$env_file" || true)"
+	[ -n "$line" ] || return 0
+	value="$(printf '%s' "$line" | cut -d '=' -f 2-)"
+	value="${value%$'\r'}"
+	if [[ "$value" == \"*\" && "$value" == *\" ]]; then
+		value="${value#\"}"
+		value="${value%\"}"
+	elif [[ "$value" == \'*\' && "$value" == *\' ]]; then
+		value="${value#\'}"
+		value="${value%\'}"
+	fi
+	printf '%s' "$value"
+}
+
+personal_account="$(read_env_value ACC_GH_PERSONAL_ACCOUNT)"
+work_account="$(read_env_value ACC_GH_WORK_ACCOUNT)"
+google_account="$(read_env_value ACC_GOOGLE_ACCOUNT)"
+# devcontainer.json's containerEnv already sets ANTHROPIC_VERTEX_PROJECT_ID
+# when the step runs inside this project's dev container, so that value wins
+# here. This keeps the gcloud project equal to the Vertex project that Claude
+# Code actually uses. The script falls back to .env's copy of the same key
+# when the process has no such value.
+gcp_project="${ANTHROPIC_VERTEX_PROJECT_ID:-$(read_env_value ANTHROPIC_VERTEX_PROJECT_ID)}"
+
+if [ -z "$personal_account" ]; then
+	echo "login: ACC_GH_PERSONAL_ACCOUNT is not set in .env, so the personal GitHub sign-in step is skipped."
+fi
+if [ -z "$work_account" ]; then
+	echo "login: ACC_GH_WORK_ACCOUNT is not set in .env, so the work GitHub sign-in step is skipped."
+fi
+if [ -z "$google_account" ]; then
+	echo "login: ACC_GOOGLE_ACCOUNT is not set in .env, so the gcloud sign-in step is skipped."
+fi
+if [ -z "$gcp_project" ]; then
+	echo "login: ANTHROPIC_VERTEX_PROJECT_ID is not set as an environment variable or in .env, so the gcloud project step is skipped."
+fi
+
 # The "project" scope lets the github-workflow skills read project boards.
 gh_login=(gh auth login --hostname github.com --git-protocol https --web --scopes project)
 gcloud_login=(gcloud auth login "$google_account" --update-adc)
@@ -83,21 +131,27 @@ gh_sign_in() {
 	fi
 }
 
-gh_sign_in "$personal_account"
-gh_sign_in "$work_account"
+if [ -n "$personal_account" ]; then
+	gh_sign_in "$personal_account"
+fi
+if [ -n "$work_account" ]; then
+	gh_sign_in "$work_account"
+fi
 
 # hosts.yml records the active account as the host's "user".
-active_account=$(gh config get user --host github.com 2>/dev/null || true)
-if [ "$active_account" = "$personal_account" ]; then
-	echo "gh: $personal_account is the active account."
-elif ! gh_has_account "$personal_account"; then
-	echo "gh: $personal_account can become the active account after it signs in."
-elif $read_only; then
-	echo "gh: the active account is ${active_account:-unknown}. A normal run would switch it to $personal_account."
-else
-	echo "gh: making $personal_account the active account. Dave's other containers share this setting."
-	gh auth switch --hostname github.com --user "$personal_account" \
-		|| pending+=("gh auth switch --hostname github.com --user $personal_account")
+if [ -n "$personal_account" ]; then
+	active_account=$(gh config get user --host github.com 2>/dev/null || true)
+	if [ "$active_account" = "$personal_account" ]; then
+		echo "gh: $personal_account is the active account."
+	elif ! gh_has_account "$personal_account"; then
+		echo "gh: $personal_account can become the active account after it signs in."
+	elif $read_only; then
+		echo "gh: the active account is ${active_account:-unknown}. A normal run would switch it to $personal_account."
+	else
+		echo "gh: making $personal_account the active account. Dave's other containers share this setting."
+		gh auth switch --hostname github.com --user "$personal_account" \
+			|| pending+=("gh auth switch --hostname github.com --user $personal_account")
+	fi
 fi
 
 if gh auth token --hostname github.com >/dev/null 2>&1; then
@@ -113,27 +167,31 @@ fi
 
 # --- gcloud ------------------------------------------------------------------
 # Claude Code reaches Vertex AI through application-default credentials.
-if gcloud auth application-default print-access-token >/dev/null 2>&1; then
-	echo "gcloud: application-default credentials work."
-else
-	echo "gcloud: application-default credentials do not work."
-	if $read_only || ! $interactive; then
-		pending+=("${gcloud_login[*]}")
+if [ -n "$google_account" ]; then
+	if gcloud auth application-default print-access-token >/dev/null 2>&1; then
+		echo "gcloud: application-default credentials work."
 	else
-		echo "gcloud: signing in as $google_account. This also renews application-default credentials."
-		"${gcloud_login[@]}" || pending+=("${gcloud_login[*]}")
+		echo "gcloud: application-default credentials do not work."
+		if $read_only || ! $interactive; then
+			pending+=("${gcloud_login[*]}")
+		else
+			echo "gcloud: signing in as $google_account. This also renews application-default credentials."
+			"${gcloud_login[@]}" || pending+=("${gcloud_login[*]}")
+		fi
 	fi
 fi
 
-current_project=$(gcloud config get-value project 2>/dev/null || true)
-if [ "$current_project" = "$gcp_project" ]; then
-	echo "gcloud: the project is $gcp_project."
-elif $read_only; then
-	echo "gcloud: the project is ${current_project:-unset}. A normal run would set it to $gcp_project."
-else
-	echo "gcloud: setting the project to $gcp_project. Dave's other containers share this setting."
-	gcloud config set project "$gcp_project" --quiet \
-		|| pending+=("gcloud config set project $gcp_project")
+if [ -n "$gcp_project" ]; then
+	current_project=$(gcloud config get-value project 2>/dev/null || true)
+	if [ "$current_project" = "$gcp_project" ]; then
+		echo "gcloud: the project is $gcp_project."
+	elif $read_only; then
+		echo "gcloud: the project is ${current_project:-unset}. A normal run would set it to $gcp_project."
+	else
+		echo "gcloud: setting the project to $gcp_project. Dave's other containers share this setting."
+		gcloud config set project "$gcp_project" --quiet \
+			|| pending+=("gcloud config set project $gcp_project")
+	fi
 fi
 
 # --- Report ------------------------------------------------------------------
