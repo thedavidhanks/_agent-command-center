@@ -54,11 +54,11 @@ read_env_value() {
 personal_account="$(read_env_value ACC_GH_PERSONAL_ACCOUNT)"
 work_account="$(read_env_value ACC_GH_WORK_ACCOUNT)"
 google_account="$(read_env_value ACC_GOOGLE_ACCOUNT)"
-# devcontainer.json's containerEnv already sets ANTHROPIC_VERTEX_PROJECT_ID
-# when the step runs inside this project's dev container. That value wins
-# here. This keeps the gcloud project equal to the Vertex project that Claude
-# Code actually uses. The script falls back to .env's copy of the same key
-# when the process has no such value.
+# devcontainer.json's runArgs loads ANTHROPIC_VERTEX_PROJECT_ID from .env when
+# the step runs inside this project's dev container. That value wins here.
+# This keeps the gcloud project equal to the Vertex project that Claude Code
+# actually uses. The script falls back to .env's copy of the same key when
+# the process has no such value.
 gcp_project="${ANTHROPIC_VERTEX_PROJECT_ID:-$(read_env_value ANTHROPIC_VERTEX_PROJECT_ID)}"
 
 if [ -z "$personal_account" ]; then
