@@ -75,7 +75,17 @@ function confidentlyNamesNothing(detected: DetectedProvider, devNames: Devcontai
   return !namesAProvider(detected, devNames) && !devNames.unknown;
 }
 
-function sentenceFor(kind: ProviderKind, resolved: ProviderSetting, defaultProvider: DefaultProvider, detected: DetectedProvider | null, devNames: DevcontainerProviderNames): string {
+/** "folder" for the Folder tab, "repo" for the Git origin tab. Only the wording differs; the logic is the same. */
+type Subject = 'folder' | 'repo';
+
+function sentenceFor(
+  kind: ProviderKind,
+  resolved: ProviderSetting,
+  defaultProvider: DefaultProvider,
+  detected: DetectedProvider | null,
+  devNames: DevcontainerProviderNames,
+  subject: Subject,
+): string {
   if (kind === 'default') return `Sessions use the default provider (Vertex project ${defaultProvider.projectId}).`;
   if (kind === 'vertex') {
     const projectId = resolved.env.ANTHROPIC_VERTEX_PROJECT_ID ?? defaultProvider.projectId;
@@ -88,38 +98,49 @@ function sentenceFor(kind: ProviderKind, resolved: ProviderSetting, defaultProvi
   }
   if (namesAProvider(detected, devNames)) return "Sessions use the project's own Vertex setup.";
   if (confidentlyNamesNothing(detected, devNames)) {
-    return `Sessions use the default provider (Vertex project ${defaultProvider.projectId}). The folder's own setup names none.`;
+    return `Sessions use the default provider (Vertex project ${defaultProvider.projectId}). The ${subject}'s own setup names none.`;
   }
   return "Sessions use the project's own setup, once ACC can read its dev container.";
 }
 
-function hintFor(kind: ProviderKind, defaultProvider: DefaultProvider, detected: DetectedProvider | null, devNames: DevcontainerProviderNames): string {
+function hintFor(
+  kind: ProviderKind,
+  defaultProvider: DefaultProvider,
+  detected: DetectedProvider | null,
+  devNames: DevcontainerProviderNames,
+  subject: Subject,
+): string {
   if (kind === 'default') {
-    return `ACC uses Vertex project ${defaultProvider.projectId} in region ${defaultProvider.region}. This choice wins over the folder's own files.`;
+    return `ACC uses Vertex project ${defaultProvider.projectId} in region ${defaultProvider.region}. This choice wins over the ${subject}'s own files.`;
   }
   if (kind === 'vertex') {
-    return "ACC uses the Vertex project, region, and model below. This choice wins over the folder's own files.";
+    return `ACC uses the Vertex project, region, and model below. This choice wins over the ${subject}'s own files.`;
   }
-  const base = "ACC uses the provider that the folder's dev container or Claude settings name. A folder that names none uses the default provider.";
+  const base = `ACC uses the provider that the ${subject}'s dev container or Claude settings name. A ${subject} that names none uses the default provider.`;
   if (!detected) return `${base} ACC can't detect this until after it clones the repo.`;
   if (detected.named) {
     const names = namesOf(detected);
     return names
-      ? `${base} ACC found ${names} named in this folder's own Claude settings.`
-      : `${base} ACC found a provider it does not build yet named in this folder's own Claude settings.`;
+      ? `${base} ACC found ${names} named in this ${subject}'s own Claude settings.`
+      : `${base} ACC found a provider it does not build yet named in this ${subject}'s own Claude settings.`;
   }
   const devKeys = Object.keys(devNames.names);
-  if (devKeys.length > 0) return `${base} ACC found ${devKeys.join(', ')} named in this folder's dev container config.`;
-  if (devNames.unknown) return `${base} ${devNames.reason ?? "ACC could not read the folder's dev container config."}`;
-  return `${base} ACC found no provider named in this folder's own setup.`;
+  if (devKeys.length > 0) return `${base} ACC found ${devKeys.join(', ')} named in this ${subject}'s dev container config.`;
+  if (devNames.unknown) return `${base} ${devNames.reason ?? `ACC could not read the ${subject}'s dev container config.`}`;
+  return `${base} ACC found no provider named in this ${subject}'s own setup.`;
 }
 
 /** All three choices' hints at once, so the shared ProviderField control can switch between them without another round trip. */
-function hintsFor(defaultProvider: DefaultProvider, detected: DetectedProvider | null, devNames: DevcontainerProviderNames): { own: string; default: string; vertex: string } {
+function hintsFor(
+  defaultProvider: DefaultProvider,
+  detected: DetectedProvider | null,
+  devNames: DevcontainerProviderNames,
+  subject: Subject,
+): { own: string; default: string; vertex: string } {
   return {
-    own: hintFor('own', defaultProvider, detected, devNames),
-    default: hintFor('default', defaultProvider, detected, devNames),
-    vertex: hintFor('vertex', defaultProvider, detected, devNames),
+    own: hintFor('own', defaultProvider, detected, devNames, subject),
+    default: hintFor('default', defaultProvider, detected, devNames, subject),
+    vertex: hintFor('vertex', defaultProvider, detected, devNames, subject),
   };
 }
 
@@ -162,16 +183,16 @@ export function buildFolderProviderPreview(
     detectedUnknown: detection.devNames.unknown,
     defaultProjectId: defaultProvider.projectId,
     defaultRegion: defaultProvider.region,
-    sentence: sentenceFor(choice.kind, resolved, defaultProvider, detection.own, detection.devNames),
-    hints: hintsFor(defaultProvider, detection.own, detection.devNames),
+    sentence: sentenceFor(choice.kind, resolved, defaultProvider, detection.own, detection.devNames, 'folder'),
+    hints: hintsFor(defaultProvider, detection.own, detection.devNames, 'folder'),
   };
   return { preview, problems, warnings, json, detection };
 }
 
 /**
  * Builds the git origin tab's provider preview. ACC can't read a repo before
- * it clones it, so the folder's own setup is never detected here (spec
- * section 6.14, item 3's security guard).
+ * it clones it. The folder's own setup is therefore never detected here
+ * (spec section 6.14, item 3's security guard).
  */
 export function buildCloneProviderPreview(input: ProviderChoice | undefined, defaultProvider: DefaultProvider): ProviderPreviewResult {
   const choice = input ?? { kind: 'own' as const };
@@ -188,8 +209,8 @@ export function buildCloneProviderPreview(input: ProviderChoice | undefined, def
     detectedUnknown: false,
     defaultProjectId: defaultProvider.projectId,
     defaultRegion: defaultProvider.region,
-    sentence: sentenceFor(choice.kind, resolved, defaultProvider, null, EMPTY_DEV_NAMES),
-    hints: hintsFor(defaultProvider, null, EMPTY_DEV_NAMES),
+    sentence: sentenceFor(choice.kind, resolved, defaultProvider, null, EMPTY_DEV_NAMES, 'repo'),
+    hints: hintsFor(defaultProvider, null, EMPTY_DEV_NAMES, 'repo'),
   };
   return { preview, problems, warnings, json };
 }

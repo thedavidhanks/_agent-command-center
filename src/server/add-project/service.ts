@@ -234,7 +234,12 @@ export class AddProjectService {
         if (facts.kind === 'topic') warnings.push('The folder has no CLAUDE.md, no .claude folder, and no git repo, so ACC adds it as a topic project.');
       }
     }
-    const material = { relPath: facts?.relPath ?? null, account, folder, problems, modelProvider: input.modelProvider ?? null, providerJson, detection };
+    // The plan key folds in `providerJson` and `detection`, which already carry every
+    // difference a provider choice can make. It leaves out the raw `input.modelProvider`
+    // field, because the client sometimes omits that field and sometimes echoes back the
+    // same effective choice explicitly; folding in the raw field made two preview calls
+    // that resolve to the same provider look like a changed plan.
+    const material = { relPath: facts?.relPath ?? null, account, folder, problems, providerJson, detection };
     return {
       preview: { folder, account, suggestedAccount: suggested, actions, warnings, problems, modelProvider: providerPreview, planKey: planKeyOf(material) },
       facts,
@@ -398,7 +403,9 @@ export class AddProjectService {
     warnings.push(...providerResult.warnings);
 
     const suggested = parsed ? this.suggestedAccount(parsed.provider, parsed.owner) : null;
-    const material = { url: parsed?.url ?? null, account, place, command, credentials, problems, modelProvider: input.modelProvider ?? null, providerJson: providerResult.json };
+    // See the folder plan's own comment above: the plan key uses the resolved
+    // `providerJson`, not the raw `input.modelProvider` field, for the same reason.
+    const material = { url: parsed?.url ?? null, account, place, command, credentials, problems, providerJson: providerResult.json };
     return {
       preview: {
         url: parsed?.url ?? null,
