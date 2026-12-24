@@ -170,9 +170,9 @@ other folder instead of your projects.
    3. It signs in to Google. This sign-in also gives Claude Code its Vertex
       AI credentials.
 6. `login.sh` makes the personal account the active GitHub account. It also
-   sets the gcloud project to the value of `ANTHROPIC_VERTEX_PROJECT_ID`,
-   which it reads from your `.env` file, or from the environment when that
-   is already set.
+   sets the gcloud project to the value of `ANTHROPIC_VERTEX_PROJECT_ID`.
+   An environment variable of that name wins over the `.env` value when the
+   process already has one.
 7. If `login.sh` can't prompt, it prints the commands that still need you. Open
    a terminal in VS Code and run `bash .devcontainer/login.sh`.
 8. The first `claude` run asks you to trust the folder. It also offers to
