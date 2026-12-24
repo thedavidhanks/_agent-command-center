@@ -299,8 +299,14 @@ to lead with a short summary of two to three sentences and put the full
 preview behind a "Show details" toggle (option B). He chose option B. The
 summary states the folder or the repo, the container, and whether any file
 outside `projects/` changes. A problem or a warning in the preview always
-stays visible outside the "Show details" disclosure, so a blocking problem
+stays visible outside the "Show details" disclosure. A blocking problem
 never hides. Milestone M32 built this change.
+
+Dave decided on 2026-12-24 at 03:19 UTC to drop one sentence from the folder
+summary. "It only adds a record to its own database." no longer appears. The
+folder summary now keeps three sentences: which folder becomes which project,
+that ACC writes nothing in the folder, and which container runs the project's
+agents. Milestone M35 built this change.
 
 1. The app container mounts the host's `~/workspace` at `/workspace`.
 2. The indexer walks `/workspace` to a depth of three folders. It skips

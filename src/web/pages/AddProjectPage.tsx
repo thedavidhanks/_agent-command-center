@@ -58,7 +58,7 @@ function folderPreviewSummary(f: FolderFactsView): string {
   const container = f.runtime === 'devcontainer' ? "the folder's own dev container" : 'an ACC container that mounts only this folder';
   return [
     `ACC will add the folder ${f.relPath} as the project ${f.name}.`,
-    'ACC writes nothing in the folder. It only adds a record to its own database.',
+    'ACC writes nothing in the folder.',
     `The project's agents will run in ${container}.`,
   ].join(' ');
 }
