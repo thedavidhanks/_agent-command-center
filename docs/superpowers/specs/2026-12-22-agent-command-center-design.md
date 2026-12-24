@@ -2260,14 +2260,17 @@ which names the work that added it.
      2. This sub-item is resolved. The comments in `src/server/paths.ts` and
         `src/server/history/vscode-links.ts` now show a placeholder folder
         instead of Dave's real one.
-     3. This sub-item is partly resolved. Dave decided on 2026-12-24 that the
+     3. This sub-item is resolved. Dave decided on 2026-12-24 that the
         comments in `.devcontainer/devcontainer.json` must use generic
         wording instead of his real Windows user folder and his real project
-        path. The file's comments now meet that decision. Its
-        `ANTHROPIC_VERTEX_PROJECT_ID` default in `containerEnv` still holds
-        Dave's real Vertex project. Dave has an open question about that
-        line. Dave owns this file. Only Dave can approve a further change to
-        it.
+        path. The file's comments now meet that decision. Dave answered
+        question Q6 on 2026-12-24 at 04:38 UTC. His answer, option A, was to
+        load `.env` into the container at start-up. Milestone M38 carried out
+        that decision and removed the `ANTHROPIC_VERTEX_PROJECT_ID` default
+        from `containerEnv`. Dave's real Vertex project no longer appears
+        anywhere in this file. `.claude/settings.json`'s marketplace line is
+        now the only line outside this spec's own narrative that still holds
+        a real value.
      4. This sub-item is resolved. `deploy/.env.example` and
         `docs/spikes/scripts/devcontainer-up-host.mjs` now show a
         placeholder folder instead of Dave's real one.
@@ -2278,17 +2281,18 @@ which names the work that added it.
      6. This sub-item is resolved. The roughly 15 files under `test/` that
         showed Dave's real folder, among them `test/helpers/fixture.ts` and
         `test/paths.test.ts`, now show a placeholder folder instead.
-     7. This sub-item is resolved, apart from the one line that sub-item 3
-        already names. `docs/spikes/2026-12-23-phase2-spikes.md` now shows a
-        placeholder Vertex project instead of Dave's real one. `README.md`
-        also now shows a placeholder Vertex project, after Dave's
-        2026-12-23 22:47 UTC instruction to update the README.
+     7. This sub-item is resolved. `docs/spikes/2026-12-23-phase2-spikes.md`
+        now shows a placeholder Vertex project instead of Dave's real one.
+        `README.md` also now shows a placeholder Vertex project, after
+        Dave's 2026-12-23 22:47 UTC instruction to update the README.
         `.devcontainer/login.sh` now reads the Vertex project from the
         private `.env` file instead of naming it. `CLAUDE.md` now points to
         that same `.env` key instead of naming the project. Both changes
-        follow Dave's 2026-12-24 decision. `.devcontainer/devcontainer.json`'s
-        `ANTHROPIC_VERTEX_PROJECT_ID` default, named in sub-item 3, still
-        holds Dave's real Vertex project.
+        follow Dave's 2026-12-24 decision. Dave answered question Q6 on
+        2026-12-24 at 04:38 UTC. His answer, option A, was to load `.env`
+        into the container at start-up. Milestone M38 carried out that
+        decision and removed `.devcontainer/devcontainer.json`'s
+        `ANTHROPIC_VERTEX_PROJECT_ID` default, named in sub-item 3.
      8. This sub-item is partly resolved. `README.md` now shows placeholders
         instead of Dave's real GitHub and Google accounts, after Dave's
         2026-12-23 22:47 UTC instruction to update the README. It also shows
@@ -2335,13 +2339,14 @@ which names the work that added it.
      Dave decided on 2026-12-24 at 04:13 UTC, with his answer "A: move real
      details to private .env," that ACC should move the remaining real
      detail in sub-items 3, 7, 8, 10, and 11 into the private `.env` file or
-     into generic wording. Milestone M37 carried out that decision. Two
-     lines still hold a real value. Dave owns each of their files and has
-     not resolved them the same way.
-     `.devcontainer/devcontainer.json`'s `ANTHROPIC_VERTEX_PROJECT_ID`
-     default still holds Dave's real Vertex project. Dave has an open
-     question about that line. `.claude/settings.json`'s marketplace line
-     still holds Dave's real GitHub account. Its marketplace repo owner
+     into generic wording. Milestone M37 carried out that decision. Dave then
+     answered question Q6 on 2026-12-24 at 04:38 UTC. His answer, option A,
+     was to load `.env` into the container at start-up. Milestone M38 carried
+     out that decision and removed Dave's real Vertex project from
+     `.devcontainer/devcontainer.json`. `.claude/settings.json`'s marketplace
+     line is now the only line outside this spec's own narrative that still
+     holds a real value. That line still holds Dave's real GitHub account.
+     Its marketplace repo owner
      cannot read the private `.env` file.
 136. Section 6.20, item 11, describes the order in which a session picks its
      lead model. That order, including a project's pin winning over the

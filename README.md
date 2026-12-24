@@ -101,7 +101,8 @@ seconds.
    git clone <this repository's clone URL, from its GitHub page>
    ```
 
-6. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+6. Copy `.env.example` to `.env` at the repo root. The dev container will not
+   start without this file. Set `GIT_USER_NAME` and
    `GIT_USER_EMAIL` to your own git identity. `.devcontainer/post-create.sh`
    reads these two keys when it sets the container's global git config. It
    leaves a key unchanged when `.env` does not set it. `.env.example` also
@@ -128,7 +129,8 @@ seconds.
 2. Install VS Code and the Dev Containers extension.
 3. Install Git for Windows.
 4. Clone the repo into `%USERPROFILE%\workspace\_agent-command-center`.
-5. Copy `.env.example` to `.env` at the repo root. Set `GIT_USER_NAME` and
+5. Copy `.env.example` to `.env` at the repo root. The dev container will not
+   start without this file. Set `GIT_USER_NAME` and
    `GIT_USER_EMAIL` to your own git identity, as the Mac steps above
    describe.
 6. Open the folder in VS Code.
@@ -152,10 +154,14 @@ other folder instead of your projects.
 3. Docker creates each named volume that doesn't exist yet. A new machine
    starts with five empty volumes: `gcloud-config`, `gh-config`,
    `claude-code-config`, `acc-data-dev`, and `acc-ssh`.
-4. `post-create.sh` sets your git identity from `GIT_USER_NAME` and
+4. Docker starts the container with `--env-file .env`. This loads every key
+   in your `.env` file into the container's own environment, including
+   `ANTHROPIC_VERTEX_PROJECT_ID`. A host environment variable of that name no
+   longer has this effect.
+5. `post-create.sh` sets your git identity from `GIT_USER_NAME` and
    `GIT_USER_EMAIL` in your `.env` file. It also installs the devcontainer
    CLI.
-5. `login.sh` signs in to its owner's two GitHub accounts and one Google
+6. `login.sh` signs in to its owner's two GitHub accounts and one Google
    account. The script reads those three account names from your `.env`
    file instead of hard-coding them. `.env.example` lists the three keys:
    `ACC_GH_PERSONAL_ACCOUNT`, `ACC_GH_WORK_ACCOUNT`, and
@@ -169,16 +175,17 @@ other folder instead of your projects.
       second time.
    3. It signs in to Google. This sign-in also gives Claude Code its Vertex
       AI credentials.
-6. `login.sh` makes the personal account the active GitHub account. It also
-   sets the gcloud project to the value of `ANTHROPIC_VERTEX_PROJECT_ID`.
-   An environment variable of that name wins over the `.env` value when the
-   process already has one.
-7. If `login.sh` can't prompt, it prints the commands that still need you. Open
+7. `login.sh` makes the personal account the active GitHub account. It also
+   sets the gcloud project to the value of `ANTHROPIC_VERTEX_PROJECT_ID`. The
+   container's own environment already holds this value from step 4.
+   `login.sh` reads the value from there directly, instead of reading `.env`
+   again.
+8. If `login.sh` can't prompt, it prints the commands that still need you. Open
    a terminal in VS Code and run `bash .devcontainer/login.sh`.
-8. The first `claude` run asks you to trust the folder. It also offers to
+9. The first `claude` run asks you to trust the folder. It also offers to
    install the `github-workflow` and `impeccable` plugins.
 
-The gh and gcloud volumes are shared with your other dev containers. Step 6
+The gh and gcloud volumes are shared with your other dev containers. Step 7
 therefore changes the active GitHub account and the gcloud project in those
 containers too.
 
