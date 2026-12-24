@@ -1,5 +1,5 @@
 // Opt-in live test of the Phase 2 search acceptance check (spec section 8):
-// the search "booking assistant" finds claude-convos/travel-assistant.
+// the search "booking assistant" finds sample-notes/trip-assistant.
 //
 // It runs only when ACC_LIVE=1. It reads the real workspace and host records
 // read-only, writes only to a temp database, and calls Claude Haiku on Vertex
@@ -26,14 +26,14 @@ describe.skipIf(!live)('live indexing of the real workspace', () => {
     if (dataDir) rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it('finds claude-convos/travel-assistant for "booking assistant"', async () => {
+  it('finds sample-notes/trip-assistant for "booking assistant"', async () => {
     dataDir = mkdtempSync(path.join(os.tmpdir(), 'acc-live-'));
     const config = loadConfig({ ...process.env, ACC_DATA_DIR: dataDir });
     expect(config.vertexProjectId, 'ANTHROPIC_VERTEX_PROJECT_ID must be set').toBeTruthy();
     expect(config.hostWorkspaceDir, 'HOST_WORKSPACE_DIR must be set').toBeTruthy();
     ctx = createContext(config, { log: (msg, extra) => console.warn(msg, extra) });
 
-    const rels = (process.env.ACC_LIVE_PROJECTS ?? 'claude-convos/travel-assistant,claude-convos/meal-planner')
+    const rels = (process.env.ACC_LIVE_PROJECTS ?? 'sample-notes/trip-assistant,sample-notes/chore-planner')
       .split(',')
       .map((r) => r.trim())
       .filter(Boolean);
@@ -49,10 +49,10 @@ describe.skipIf(!live)('live indexing of the real workspace', () => {
       'top results for "booking assistant"',
       results.slice(0, 5).map((r) => `${r.project.relPath} (${r.rank.toFixed(3)})`),
     );
-    const travel = ctx.store.getByRelPath('claude-convos/travel-assistant');
-    console.log('travel-assistant keywords', travel?.keywords);
+    const travel = ctx.store.getByRelPath('sample-notes/trip-assistant');
+    console.log('trip-assistant keywords', travel?.keywords);
 
     expect(stats.failed).toBe(0);
-    expect(results[0]?.project.relPath).toBe('claude-convos/travel-assistant');
+    expect(results[0]?.project.relPath).toBe('sample-notes/trip-assistant');
   }, 600_000);
 });

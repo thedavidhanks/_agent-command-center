@@ -298,14 +298,14 @@ describe('review', () => {
       const f = judgeFinding({ kind: 'global_claude_md', summary: 'Name changed files.', text });
       const preview = (await post(`/api/review/findings/${f.id}/preview`, {})).json().preview as ApplyPreview;
       expect(preview.acc).toBe(false);
-      expect(preview.manualChange).toMatchObject({ file: 'CLAUDE.md', action: 'append', text, hostPath: 'C:\\Users\\dave_\\.claude\\CLAUDE.md' });
+      expect(preview.manualChange).toMatchObject({ file: 'CLAUDE.md', action: 'append', text, hostPath: 'C:\\Users\\example\\.claude\\CLAUDE.md' });
       expect(preview.before).toBe(before);
       expect(preview.after).toContain(text);
 
       const applied = (await post(`/api/review/findings/${f.id}/apply`, { planKey: preview.planKey })).json() as ApplyResult;
       expect(applied.status).toBe('awaiting_check');
       expect(applied.manualChange!.text).toBe(text);
-      expect(applied.manualChange!.instructions[0]).toBe('Open C:\\Users\\dave_\\.claude\\CLAUDE.md on the host.');
+      expect(applied.manualChange!.instructions[0]).toBe('Open C:\\Users\\example\\.claude\\CLAUDE.md on the host.');
       // ACC did not write the file.
       expect(readFileSync(file, 'utf8')).toBe(before);
       expect(r.ctx.review.openCount()).toBe(1);
@@ -347,8 +347,8 @@ describe('review', () => {
            VALUES ('skill', 'github-workflow@github-workflows/skill/next-issue', 'next-issue', 'github-workflow@github-workflows', 'github-workflows', ?, ?, ?)`,
         )
         .run(t, t, t);
-      r.ctx.db.prepare("UPDATE projects SET git_remote = 'git@github.com:octo-personal/github-workflows.git' WHERE rel_path = 'claude-convos'").run();
-      const target = r.ctx.store.getByRelPath('claude-convos')!;
+      r.ctx.db.prepare("UPDATE projects SET git_remote = 'git@github.com:octo-personal/github-workflows.git' WHERE rel_path = 'sample-notes'").run();
+      const target = r.ctx.store.getByRelPath('sample-notes')!;
       const created: { projectId: number; input: unknown }[] = [];
       const applier = new ProposalApplier({
         db: r.ctx.db,
@@ -372,7 +372,7 @@ describe('review', () => {
       expect(created[0]).toMatchObject({ projectId: target.id, input: { planKey: 'task-key' } });
 
       // No matching project means no offer.
-      r.ctx.db.prepare("UPDATE projects SET git_remote = NULL WHERE rel_path = 'claude-convos'").run();
+      r.ctx.db.prepare("UPDATE projects SET git_remote = NULL WHERE rel_path = 'sample-notes'").run();
       expect((await applier.preview(f)).problems[0]).toContain('not a project in the workspace');
     });
 

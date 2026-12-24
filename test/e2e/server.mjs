@@ -111,11 +111,11 @@ git('acme-link-shortener', 'add', '-A');
 git('acme-link-shortener', 'commit', '-q', '-m', 'Initial commit');
 git('acme-link-shortener', 'remote', 'add', 'origin', 'https://github.com/example/acme-link-shortener.git');
 
-write('employee-portal/CLAUDE.md', '# Employee portal\n');
-write('employee-portal/.devcontainer/devcontainer.json', '{ "image": "mcr.microsoft.com/devcontainers/base:bookworm" }\n');
-write('claude-convos/CLAUDE.md', '# Topic conversations\n');
-write('claude-convos/travel-assistant/CLAUDE.md', '# Travel assistant\n');
-write('claude-convos/meal-planner/.claude/settings.json', '{}\n');
+write('demo-app/CLAUDE.md', '# Demo app\n');
+write('demo-app/.devcontainer/devcontainer.json', '{ "image": "mcr.microsoft.com/devcontainers/base:bookworm" }\n');
+write('sample-notes/CLAUDE.md', '# Topic conversations\n');
+write('sample-notes/trip-assistant/CLAUDE.md', '# Trip assistant\n');
+write('sample-notes/chore-planner/.claude/settings.json', '{}\n');
 
 // Milestone M19: a folder that the launcher does not add, for the Add project page.
 write('garden-planner/CLAUDE.md', '# Garden planner\n');
@@ -137,15 +137,15 @@ execFileSync('git', ['add', '-A'], { cwd: seedDir });
 execFileSync('git', ['commit', '-q', '-m', 'Start the seed notes'], { cwd: seedDir });
 execFileSync('git', ['clone', '-q', '--bare', seedDir, seedBare]);
 
-const ADDED_PROJECTS = ['climbing-log', 'acme-link-shortener', 'employee-portal', 'claude-convos', 'claude-convos/travel-assistant', 'claude-convos/meal-planner'];
+const ADDED_PROJECTS = ['climbing-log', 'acme-link-shortener', 'demo-app', 'sample-notes', 'sample-notes/trip-assistant', 'sample-notes/chore-planner'];
 
 const DESCRIPTIONS = {
   'climbing-log': ['A small web app that tracks climbing routes, grades, and gym sessions.', ['climbing', 'bouldering', 'routes', 'grades']],
   'acme-link-shortener': ['A URL shortener for Example University departments with click statistics.', ['links', 'urls', 'redirects', 'analytics']],
-  'employee-portal': ['The HR self-service portal where staff update records and request leave.', ['hr', 'staff', 'leave', 'salesforce']],
-  'claude-convos': ['Topic conversations that have no code of their own.', ['topics', 'notes']],
-  'claude-convos/travel-assistant': ['Plans trips, books trains, and prints itineraries.', ['travel', 'itinerary', 'trains', 'chicago']],
-  'claude-convos/meal-planner': ['Weekly meal plans and shopping lists for the family.', ['food', 'recipes', 'groceries']],
+  'demo-app': ['The HR self-service portal where staff update records and request leave.', ['hr', 'staff', 'leave', 'salesforce']],
+  'sample-notes': ['Topic conversations that have no code of their own.', ['topics', 'notes']],
+  'sample-notes/trip-assistant': ['Plans trips, books trains, and prints itineraries.', ['travel', 'itinerary', 'trains', 'chicago']],
+  'sample-notes/chore-planner': ['Weekly meal plans and shopping lists for the family.', ['food', 'recipes', 'groceries']],
 };
 
 // ---- Fixture Claude records and settings (milestone M15) -------------------------
@@ -430,7 +430,7 @@ const bbDocker = {
 // "ok" exits with code 0, and anything else exits with code 1.
 const { Duplex } = await import('node:stream');
 const terminalRuntimes = [
-  { name: 'acc-dev-meal-planner', containerId: 'e2e0'.repeat(16), user: 'vscode', cwd: '/workspaces/meal-planner', volumes: { gcloud: 'gcloud-config', gh: 'gh-config-personal' } },
+  { name: 'acc-dev-chore-planner', containerId: 'e2e0'.repeat(16), user: 'vscode', cwd: '/workspaces/chore-planner', volumes: { gcloud: 'gcloud-config', gh: 'gh-config-personal' } },
 ];
 const TERMINAL_BANNERS = {
   gcloud:

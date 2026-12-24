@@ -84,7 +84,7 @@ export async function reviewFixture(extra: { runtimeGlobalFiles?: RuntimeGlobalF
       review: {
         classifier: out.classifier,
         judge: out.judge,
-        globalFiles: { claudeMd: path.join(globalDir, 'CLAUDE.md'), styleExamples: path.join(globalDir, 'style-examples.md'), hostHome: 'C:\\Users\\dave_' },
+        globalFiles: { claudeMd: path.join(globalDir, 'CLAUDE.md'), styleExamples: path.join(globalDir, 'style-examples.md'), hostHome: 'C:\\Users\\example' },
         ...(extra.runtimeGlobalFiles ? { runtimeGlobalFiles: extra.runtimeGlobalFiles } : {}),
       },
     });

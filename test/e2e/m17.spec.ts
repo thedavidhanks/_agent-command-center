@@ -69,7 +69,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 test('A failed capability check names each failed item and offers an ACC container with a preview', async ({ page, request }) => {
-  const pid = await projectId(request, 'employee-portal');
+  const pid = await projectId(request, 'demo-app');
   await seedFailedCheck(request, pid);
   await page.goto(`/projects/${pid}`);
 
@@ -89,7 +89,7 @@ test('A failed capability check names each failed item and offers an ACC contain
   await expect(open).toHaveAttribute('aria-expanded', 'true');
   const preview = page.getByTestId('acc-switch-preview');
   await expect(preview).toContainText('ACC stores the choice in its own database. It changes no file in the repo.');
-  await expect(preview).toContainText('New conversations run in the container acc-dev-employee-portal.');
+  await expect(preview).toContainText('New conversations run in the container acc-dev-demo-app.');
   await expect(preview).toContainText('It mounts no GitHub login volume, because the project has the account "none".');
   await expect(preview).toContainText("The repo's dev container keeps running. ACC does not stop it or change it.");
   expect((await runtimeStatus(request, pid)).choice).toBe('devcontainer');
@@ -97,7 +97,7 @@ test('A failed capability check names each failed item and offers an ACC contain
   await shoot(page, 'm17-project-acc-offer');
 
   const confirm = page.getByTestId('confirm-acc');
-  await expect(confirm).toHaveText('Switch: run new conversations in acc-dev-employee-portal');
+  await expect(confirm).toHaveText('Switch: run new conversations in acc-dev-demo-app');
   await confirm.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('acc-offer')).toHaveCount(0);
@@ -106,7 +106,7 @@ test('A failed capability check names each failed item and offers an ACC contain
 });
 
 test('Project settings changes the runtime choice later, with what each switch does', async ({ page, request }) => {
-  const pid = await projectId(request, 'employee-portal');
+  const pid = await projectId(request, 'demo-app');
   await seedFailedCheck(request, pid);
   await page.goto(`/projects/${pid}/settings`);
   const section = page.getByTestId('runtime-choice-section');
@@ -133,7 +133,7 @@ test('Project settings changes the runtime choice later, with what each switch d
   expect((await runtimeStatus(request, pid)).choice).toBe('devcontainer');
 
   // A project without a dev container can't pick the repo's container.
-  const convos = await projectId(request, 'claude-convos');
+  const convos = await projectId(request, 'sample-notes');
   await page.goto(`/projects/${convos}/settings`);
   const repoRadio = page.getByTestId('runtime-choice-section').getByRole('radio', { name: /The repo's own dev container/ });
   await expect(repoRadio).toBeDisabled();
@@ -141,7 +141,7 @@ test('Project settings changes the runtime choice later, with what each switch d
 });
 
 test('The template and add-on picker keeps the work rules, previews first, and handles a stale preview', async ({ page, request, baseURL }) => {
-  const pid = await projectId(request, 'claude-convos');
+  const pid = await projectId(request, 'sample-notes');
   const before = ((await (await request.get(`/api/projects/${pid}`)).json()) as { project: { account: 'personal' | 'work' | 'none' } }).project.account;
   await setAccount(request, pid, 'personal');
   await page.goto(`/projects/${pid}`);
@@ -163,24 +163,24 @@ test('The template and add-on picker keeps the work rules, previews first, and h
   await picker.getByTestId('preview-definition').click();
   const preview = picker.getByTestId('definition-preview');
   await expect(preview).toBeFocused();
-  await expect(preview).toContainText('ACC creates containers/claude-convos/Dockerfile.');
+  await expect(preview).toContainText('ACC creates containers/sample-notes/Dockerfile.');
   await expect(preview).toContainText('The next start of the ACC container builds its image again.');
   const confirm = picker.getByTestId('confirm-definition');
-  await expect(confirm).toHaveText('Write containers/claude-convos/Dockerfile and containers/claude-convos/definition.json');
+  await expect(confirm).toHaveText('Write containers/sample-notes/Dockerfile and containers/sample-notes/definition.json');
   await bothSchemes(page, 'The definition preview');
   await shoot(page, 'm17-project-definition-preview');
 
   // A file that changes after the preview makes the key stale. ACC writes nothing and shows the new preview.
-  const folder = path.join(fixtureWorkspace(portOf(baseURL)), '_agent-command-center', 'containers', 'claude-convos');
+  const folder = path.join(fixtureWorkspace(portOf(baseURL)), '_agent-command-center', 'containers', 'sample-notes');
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, 'Dockerfile'), '# edited by hand\n');
   await confirm.click();
   await expect(picker.getByTestId('definition-stale')).toContainText('The definition changed after your preview, so ACC wrote nothing.');
-  await expect(preview).toContainText('ACC rewrites containers/claude-convos/Dockerfile.');
+  await expect(preview).toContainText('ACC rewrites containers/sample-notes/Dockerfile.');
   expect(readFileSync(path.join(folder, 'Dockerfile'), 'utf8')).toBe('# edited by hand\n');
   await confirm.focus();
   await page.keyboard.press('Enter');
-  await expect(picker.getByTestId('definition-written')).toContainText('ACC wrote containers/claude-convos/Dockerfile and containers/claude-convos/definition.json.');
+  await expect(picker.getByTestId('definition-written')).toContainText('ACC wrote containers/sample-notes/Dockerfile and containers/sample-notes/definition.json.');
   expect(readFileSync(path.join(folder, 'Dockerfile'), 'utf8')).toContain('Template: Node');
   expect(await runtimeStatus(request, pid)).toMatchObject({ template: 'node', addons: ['playwright'] });
   await expect(picker).toContainText('Node with the Playwright browser.');
@@ -194,9 +194,9 @@ test('The template and add-on picker keeps the work rules, previews first, and h
 });
 
 test('Project settings shows what the running runtime sees next to the files and marks the differences', async ({ page, request, baseURL }) => {
-  const pid = await projectId(request, 'employee-portal');
+  const pid = await projectId(request, 'demo-app');
   expect((await request.post('/api/catalog/scan')).ok()).toBeTruthy();
-  writeFixture(portOf(baseURL), 'employee-portal', {
+  writeFixture(portOf(baseURL), 'demo-app', {
     '.claude/settings.json': JSON.stringify({ enabledPlugins: { 'github-workflow@github-workflows': true, 'playwright@claude-plugins-official': true } }, null, 2),
     '.mcp.json': JSON.stringify({ mcpServers: { 'leave-calendar': { command: 'npx', args: ['leave-calendar-mcp'] } } }, null, 2),
     '.claude/skills/leave-policy/SKILL.md': '---\nname: leave-policy\n---\n',
@@ -210,7 +210,7 @@ test('Project settings shows what the running runtime sees next to the files and
 
   await request.post('/__e2e/runtime-running', { data: { projectId: pid } });
   await panel.getByTestId('read-runtime').click();
-  await expect(panel).toContainText('ACC read vsc-employee-portal as vscode');
+  await expect(panel).toContainText('ACC read vsc-demo-app as vscode');
   await expect(panel.getByTestId('setup-summary')).toContainText('2 items from the files are missing in the runtime.');
   const diffs = panel.getByTestId('setup-differences');
   await expect(diffs).toContainText('The files turn on the plugin playwright@claude-plugins-official, but the runtime has not installed it.');
@@ -239,7 +239,7 @@ test('Project settings shows what the running runtime sees next to the files and
 });
 
 test('Project settings edits the description and keywords, shows the lock, and unlocks', async ({ page, request }) => {
-  const pid = await projectId(request, 'claude-convos');
+  const pid = await projectId(request, 'sample-notes');
   await page.goto(`/projects/${pid}/settings`);
   const section = page.getByTestId('description-section');
   await expect(section.getByTestId('lock-state')).toContainText('Locked');
@@ -323,12 +323,12 @@ test('The task page edits the model pin with the model IDs from settings', async
 });
 
 test('The project page with the ACC offer and the picker fits 390px', async ({ page, request }) => {
-  const pid = await projectId(request, 'employee-portal');
+  const pid = await projectId(request, 'demo-app');
   await seedFailedCheck(request, pid);
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`/projects/${pid}`);
   await page.getByTestId('offer-acc').click();
-  await expect(page.getByTestId('acc-switch-preview')).toContainText('acc-dev-employee-portal');
+  await expect(page.getByTestId('acc-switch-preview')).toContainText('acc-dev-demo-app');
   await page.getByTestId('change-definition').click();
   await page.getByTestId('preview-definition').click();
   await expect(page.getByTestId('definition-preview')).toBeVisible();

@@ -3,14 +3,14 @@ import { hostPathsEqual, normalizeHostWorkspaceDir, PathTranslator } from '../sr
 
 describe('normalizeHostWorkspaceDir', () => {
   it('resolves the trailing /.. in the Windows dev container value', () => {
-    expect(normalizeHostWorkspaceDir('c:\\Users\\dave_\\workspace\\_agent-command-center/..')).toEqual({
+    expect(normalizeHostWorkspaceDir('c:\\Users\\example\\workspace\\_agent-command-center/..')).toEqual({
       flavor: 'win32',
-      root: 'c:\\Users\\dave_\\workspace',
+      root: 'c:\\Users\\example\\workspace',
     });
   });
 
   it('handles forward slashes and an uppercase drive', () => {
-    expect(normalizeHostWorkspaceDir('C:/Users/dave_/workspace/').root).toBe('C:\\Users\\dave_\\workspace');
+    expect(normalizeHostWorkspaceDir('C:/Users/example/workspace/').root).toBe('C:\\Users\\example\\workspace');
   });
 
   it('keeps a drive root', () => {
@@ -31,13 +31,13 @@ describe('normalizeHostWorkspaceDir', () => {
 });
 
 describe('PathTranslator on Windows', () => {
-  const t = new PathTranslator('/workspace', 'c:\\Users\\dave_\\workspace\\_agent-command-center/..');
+  const t = new PathTranslator('/workspace', 'c:\\Users\\example\\workspace\\_agent-command-center/..');
 
   it('translates a container path to a host path', () => {
-    expect(t.containerToHost('/workspace/claude-convos/travel-assistant')).toBe(
-      'c:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant',
+    expect(t.containerToHost('/workspace/sample-notes/trip-assistant')).toBe(
+      'c:\\Users\\example\\workspace\\sample-notes\\trip-assistant',
     );
-    expect(t.containerToHost('/workspace')).toBe('c:\\Users\\dave_\\workspace');
+    expect(t.containerToHost('/workspace')).toBe('c:\\Users\\example\\workspace');
   });
 
   it('refuses paths outside the workspace', () => {
@@ -48,22 +48,22 @@ describe('PathTranslator on Windows', () => {
   });
 
   it('translates a host path to a container path and ignores drive-letter case', () => {
-    expect(t.hostToContainer('C:\\Users\\dave_\\workspace\\claude-convos\\travel-assistant')).toBe(
-      '/workspace/claude-convos/travel-assistant',
+    expect(t.hostToContainer('C:\\Users\\example\\workspace\\sample-notes\\trip-assistant')).toBe(
+      '/workspace/sample-notes/trip-assistant',
     );
-    expect(t.hostToContainer('c:/Users/dave_/workspace/alpha/')).toBe('/workspace/alpha');
-    expect(t.hostToContainer('c:\\Users\\dave_\\workspace')).toBe('/workspace');
+    expect(t.hostToContainer('c:/Users/example/workspace/alpha/')).toBe('/workspace/alpha');
+    expect(t.hostToContainer('c:\\Users\\example\\workspace')).toBe('/workspace');
   });
 
   it('refuses host paths outside the workspace or on another drive', () => {
-    expect(t.hostToContainer('c:\\Users\\dave_\\Documents')).toBeNull();
-    expect(t.hostToContainer('d:\\Users\\dave_\\workspace\\alpha')).toBeNull();
-    expect(t.hostToContainer('c:\\Users\\dave_\\workspace2\\alpha')).toBeNull();
+    expect(t.hostToContainer('c:\\Users\\example\\Documents')).toBeNull();
+    expect(t.hostToContainer('d:\\Users\\example\\workspace\\alpha')).toBeNull();
+    expect(t.hostToContainer('c:\\Users\\example\\workspace2\\alpha')).toBeNull();
     expect(t.hostToContainer('/Users/dave/workspace/alpha')).toBeNull();
   });
 
   it('round-trips', () => {
-    const p = '/workspace/ML-Trading-System/ml-trader';
+    const p = '/workspace/sample-repo/sample-app';
     expect(t.hostToContainer(t.containerToHost(p)!)).toBe(p);
   });
 });
@@ -72,8 +72,8 @@ describe('PathTranslator on macOS', () => {
   const t = new PathTranslator('/workspace', '/Users/dave/workspace/_agent-command-center/..');
 
   it('translates both ways', () => {
-    expect(t.containerToHost('/workspace/claude-convos/meal-planner')).toBe('/Users/dave/workspace/claude-convos/meal-planner');
-    expect(t.hostToContainer('/Users/dave/workspace/claude-convos/meal-planner')).toBe('/workspace/claude-convos/meal-planner');
+    expect(t.containerToHost('/workspace/sample-notes/chore-planner')).toBe('/Users/dave/workspace/sample-notes/chore-planner');
+    expect(t.hostToContainer('/Users/dave/workspace/sample-notes/chore-planner')).toBe('/workspace/sample-notes/chore-planner');
   });
 
   it('refuses Windows paths and paths outside the workspace', () => {
@@ -93,7 +93,7 @@ describe('PathTranslator without HOST_WORKSPACE_DIR', () => {
 
 describe('hostPathsEqual', () => {
   it('ignores case and separators on Windows', () => {
-    expect(hostPathsEqual('c:\\Users\\dave_\\workspace\\x', 'C:/Users/dave_/workspace/x/')).toBe(true);
+    expect(hostPathsEqual('c:\\Users\\example\\workspace\\x', 'C:/Users/example/workspace/x/')).toBe(true);
   });
   it('respects case on posix', () => {
     expect(hostPathsEqual('/Users/dave/x', '/Users/Dave/x')).toBe(false);

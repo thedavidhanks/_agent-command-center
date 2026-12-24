@@ -27,7 +27,7 @@ export interface Project {
   /** Path relative to the workspace, with forward slashes. */
   relPath: string;
   kind: ProjectKind;
-  /** Path inside the app container, such as /workspace/claude-convos. */
+  /** Path inside the app container, such as /workspace/sample-notes. */
   containerPath: string;
   /** Path on the host, or null when HOST_WORKSPACE_DIR is unset. */
   hostPath: string | null;

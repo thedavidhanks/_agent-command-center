@@ -103,14 +103,14 @@ describe('vscode links (spike 8)', () => {
   };
 
   it('builds the dev container link from hex-encoded JSON with the host path', () => {
-    const l = devContainerLink({ hostPath: 'c:\\Users\\dave_\\workspace\\demo', folder: '/workspaces/demo/.claude/worktrees/fix 1', containerName: 'vsc-demo' });
+    const l = devContainerLink({ hostPath: 'c:\\Users\\example\\workspace\\demo', folder: '/workspaces/demo/.claude/worktrees/fix 1', containerName: 'vsc-demo' });
     const d = decode(l.url, 'vscode://vscode-remote/dev-container+');
     expect(JSON.parse(d.json)).toEqual({
-      hostPath: 'c:\\Users\\dave_\\workspace\\demo',
-      configFile: { $mid: 1, path: '/c:/Users/dave_/workspace/demo/.devcontainer/devcontainer.json', scheme: 'file' },
+      hostPath: 'c:\\Users\\example\\workspace\\demo',
+      configFile: { $mid: 1, path: '/c:/Users/example/workspace/demo/.devcontainer/devcontainer.json', scheme: 'file' },
     });
     expect(d.path).toBe('/workspaces/demo/.claude/worktrees/fix%201');
-    expect(decode(l.alternateUrl!, 'vscode://vscode-remote/dev-container+').json).toBe('c:\\Users\\dave_\\workspace\\demo');
+    expect(decode(l.alternateUrl!, 'vscode://vscode-remote/dev-container+').json).toBe('c:\\Users\\example\\workspace\\demo');
     expect(l.verified).toBe(false);
     expect(l.note).toBe('This link format has not been tested on your machines yet.');
   });
@@ -124,7 +124,7 @@ describe('vscode links (spike 8)', () => {
   });
 
   it('turns host paths into file URI paths', () => {
-    expect(hostPathToUriPath('C:\\Users\\dave_\\x\\')).toBe('/c:/Users/dave_/x');
+    expect(hostPathToUriPath('C:\\Users\\example\\x\\')).toBe('/c:/Users/example/x');
     expect(hostPathToUriPath('/Users/dave/workspace/x')).toBe('/Users/dave/workspace/x');
   });
 });
@@ -194,7 +194,7 @@ describe('history service', () => {
       writeHost(HOST_OLD_ID, 'older question', hours(48));
       writeHost(HOST_ID, 'newer question', hours(2));
       // A folder with the same name but another cwd is not confirmed (spec 6.2, item 4.3).
-      writeRecord(f.records, 'c--Users-dave--workspace-demo-other', { sessionId: SDK_ID, cwd: `${HOST_ROOT}\\demo-other`, turns: [{ user: 'x', assistant: 'y' }] });
+      writeRecord(f.records, 'c--Users-example-workspace-demo-other', { sessionId: SDK_ID, cwd: `${HOST_ROOT}\\demo-other`, turns: [{ user: 'x', assistant: 'y' }] });
       const l = await list();
       expect(l.hostAvailable).toBe(true);
       expect(l.conversations.map((c) => [c.source, c.sessionId, c.firstPrompt])).toEqual([

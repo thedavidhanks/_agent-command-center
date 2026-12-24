@@ -326,7 +326,7 @@ export interface HostInstructions {
   readable: { path: string; platform: 'windows' | 'mac'; diff: string; installed: boolean; error?: string } | null;
 }
 
-const DEFAULT_WINDOWS_HOME = 'C:\\Users\\dave_';
+const DEFAULT_WINDOWS_HOME = 'C:\\Users\\<your account>';
 const DEFAULT_MAC_HOME = '/Users/<your account>';
 
 function platformSteps(home: string): HostPlatformSteps {

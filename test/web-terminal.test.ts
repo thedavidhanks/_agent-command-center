@@ -26,7 +26,7 @@ const INFO: TerminalInfo = {
   purpose: 'google',
   signin: 'gcloud',
   title: 'Sign in to Google Cloud',
-  container: 'acc-dev-meal-planner',
+  container: 'acc-dev-chore-planner',
   containerKind: 'runtime',
   user: 'vscode',
   account: 'The sign-in changes the Google login.',
@@ -51,7 +51,7 @@ describe('terminal panel logic', () => {
   it('writes full sentences for the status line', () => {
     expect(phaseSentence({ kind: 'connecting' }, null)).toBe('ACC is preparing the terminal.');
     expect(phaseSentence({ kind: 'connected' }, INFO)).toBe(
-      'The terminal runs gcloud auth login --update-adc --no-launch-browser in acc-dev-meal-planner. ACC closes it after 10 minutes without activity.',
+      'The terminal runs gcloud auth login --update-adc --no-launch-browser in acc-dev-chore-planner. ACC closes it after 10 minutes without activity.',
     );
     expect(phaseSentence({ kind: 'ended', code: 0, signedIn: true, note: 'ACC recorded the time.' }, INFO)).toBe(
       'The sign-in finished with exit code 0. ACC recorded the time.',

@@ -27,7 +27,7 @@ function facts(p: Partial<CapabilityFacts> = {}): CapabilityFacts {
     remoteUser: 'vscode',
     probe: goodProbe,
     mounts: [
-      bind('c:\\Users\\dave_\\workspace\\proj', '/workspaces/proj'),
+      bind('c:\\Users\\example\\workspace\\proj', '/workspaces/proj'),
       vol('claude-code-config', '/home/vscode/.claude'),
       vol('gcloud-config', '/home/vscode/.config/gcloud'),
       vol('gh-config-work', '/home/vscode/.config/gh'),
@@ -112,29 +112,29 @@ describe('capability check (spec 6.4, five items plus two warnings)', () => {
   });
 
   it('warns and names exposed project folders', () => {
-    const r = status(facts({ exposedProjects: ['claude-convos/meal-planner'] }), 'nested-projects');
+    const r = status(facts({ exposedProjects: ['sample-notes/chore-planner'] }), 'nested-projects');
     expect(r.status).toBe('warn');
-    expect(r.reason).toContain('claude-convos/meal-planner');
+    expect(r.reason).toContain('sample-notes/chore-planner');
     expect(evaluateCapability(facts({ exposedProjects: ['x'] })).overall).toBe('warn');
   });
 });
 
 describe('exposed projects', () => {
   const others = [
-    { relPath: 'claude-convos/meal-planner', hostPath: 'c:\\w\\claude-convos\\meal-planner' },
-    { relPath: 'claude-convos/diet', hostPath: 'c:\\w\\claude-convos\\diet' },
-    { relPath: 'claude-convos', hostPath: 'c:\\w\\claude-convos' },
+    { relPath: 'sample-notes/chore-planner', hostPath: 'c:\\w\\sample-notes\\chore-planner' },
+    { relPath: 'sample-notes/diet', hostPath: 'c:\\w\\sample-notes\\diet' },
+    { relPath: 'sample-notes', hostPath: 'c:\\w\\sample-notes' },
     { relPath: 'other', hostPath: 'c:\\w\\other' },
   ];
 
   it('lists nested projects that no deeper mount hides', () => {
-    const mounts = [bind('C:/w/claude-convos', '/workspaces/claude-convos'), vol('anon', '/workspaces/claude-convos/diet')];
-    expect(findExposedProjects(mounts, 'c:\\w\\claude-convos', others)).toEqual(['claude-convos/meal-planner']);
+    const mounts = [bind('C:/w/sample-notes', '/workspaces/sample-notes'), vol('anon', '/workspaces/sample-notes/diet')];
+    expect(findExposedProjects(mounts, 'c:\\w\\sample-notes', others)).toEqual(['sample-notes/chore-planner']);
   });
 
   it('lists siblings when a parent folder is mounted, but never the project or its parents', () => {
     const mounts = [bind('c:\\w', '/workspace')];
-    expect(findExposedProjects(mounts, 'c:\\w\\claude-convos\\diet', others)).toEqual(['claude-convos/meal-planner', 'other']);
+    expect(findExposedProjects(mounts, 'c:\\w\\sample-notes\\diet', others)).toEqual(['other', 'sample-notes/chore-planner']);
   });
 });
 

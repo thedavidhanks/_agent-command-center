@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
-import { containerCommand, mergeSettings, removeFromSettings } from '../src/server/hook/install.js';
+import { containerCommand, hostInstructions, mergeSettings, removeFromSettings } from '../src/server/hook/install.js';
 import type { ContainerInfo } from '../src/server/runtime/docker.js';
 import { insertProject } from './helpers/alerts.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
@@ -18,7 +18,7 @@ import { permissionInput, placeHook, runHook, until } from './helpers/hook.js';
 function container(over: Partial<ContainerInfo>): ContainerInfo {
   return {
     id: 'abc123def456' + '0'.repeat(52),
-    name: 'meal-planner_devcontainer-app-1',
+    name: 'chore-planner_devcontainer-app-1',
     image: 'img',
     running: true,
     status: 'running',
@@ -69,7 +69,7 @@ describe('hook server', () => {
     location: 'host',
     hostname: 'desktop',
     sessionId: 's-1',
-    cwd: `${HOST_ROOT}\\meal-planner`,
+    cwd: `${HOST_ROOT}\\chore-planner`,
     transcriptPath: null,
     toolName: 'Bash',
     toolInput: { command: 'npm test' },
@@ -128,9 +128,9 @@ describe('hook server', () => {
     let meal: number;
     let nested: number;
     beforeEach(() => {
-      meal = insertProject(ctx.db, 'meal-planner');
-      nested = insertProject(ctx.db, 'claude-convos/travel-assistant');
-      insertProject(ctx.db, 'claude-convos');
+      meal = insertProject(ctx.db, 'chore-planner');
+      nested = insertProject(ctx.db, 'sample-notes/trip-assistant');
+      insertProject(ctx.db, 'sample-notes');
     });
     const projectOf = async (over: Record<string, unknown>) => {
       const res = await open(over);
@@ -139,36 +139,36 @@ describe('hook server', () => {
     };
 
     it('maps a host folder through HOST_WORKSPACE_DIR, including worktrees and nested projects', async () => {
-      expect(await projectOf({ cwd: `${HOST_ROOT}\\meal-planner` })).toBe(meal);
-      expect(await projectOf({ cwd: `C:/Users/dave_/workspace/meal-planner/.claude/worktrees/fix-1` })).toBe(meal);
-      expect(await projectOf({ cwd: `${HOST_ROOT}\\claude-convos\\travel-assistant\\src` })).toBe(nested);
+      expect(await projectOf({ cwd: `${HOST_ROOT}\\chore-planner` })).toBe(meal);
+      expect(await projectOf({ cwd: `C:/Users/example/workspace/chore-planner/.claude/worktrees/fix-1` })).toBe(meal);
+      expect(await projectOf({ cwd: `${HOST_ROOT}\\sample-notes\\trip-assistant\\src` })).toBe(nested);
       expect(await projectOf({ cwd: 'D:\\elsewhere' })).toBeNull();
       expect(await projectOf({ cwd: null })).toBeNull();
     });
 
     it('maps a container folder through devcontainer.local_folder and its bind mount', async () => {
       containers.abc123def456 = container({
-        labels: { 'devcontainer.local_folder': `${HOST_ROOT}\\meal-planner` },
-        mounts: [{ type: 'bind', source: `${HOST_ROOT}\\meal-planner`, destination: '/workspaces/meal-planner', name: null, rw: true }],
+        labels: { 'devcontainer.local_folder': `${HOST_ROOT}\\chore-planner` },
+        mounts: [{ type: 'bind', source: `${HOST_ROOT}\\chore-planner`, destination: '/workspaces/chore-planner', name: null, rw: true }],
       });
-      expect(await projectOf({ location: 'container', hostname: 'abc123def456', cwd: '/workspaces/meal-planner/web' })).toBe(meal);
+      expect(await projectOf({ location: 'container', hostname: 'abc123def456', cwd: '/workspaces/chore-planner/web' })).toBe(meal);
       const res = await open({ location: 'container', hostname: 'abc123def456', cwd: '/tmp' });
       const prompt = ctx.broker.get(res.json().promptId)!;
       expect(prompt.projectId).toBe(meal);
-      expect(prompt.outside).toMatchObject({ location: 'container', container: 'meal-planner_devcontainer-app-1', cwd: '/tmp', sessionId: 's-1' });
+      expect(prompt.outside).toMatchObject({ location: 'container', container: 'chore-planner_devcontainer-app-1', cwd: '/tmp', sessionId: 's-1' });
     });
 
     it('follows a workspace-wide mount to the nested project', async () => {
       containers.wide = container({
         name: 'convos',
-        labels: { 'devcontainer.local_folder': `${HOST_ROOT}\\claude-convos` },
+        labels: { 'devcontainer.local_folder': `${HOST_ROOT}\\sample-notes` },
         mounts: [{ type: 'bind', source: HOST_ROOT, destination: '/workspace', name: null, rw: true }],
       });
-      expect(await projectOf({ location: 'container', hostname: 'wide', cwd: '/workspace/claude-convos/travel-assistant' })).toBe(nested);
+      expect(await projectOf({ location: 'container', hostname: 'wide', cwd: '/workspace/sample-notes/trip-assistant' })).toBe(nested);
     });
 
     it('maps an ACC container through its project label', async () => {
-      containers.accbox = container({ name: 'acc-dev-meal-planner', labels: { 'acc.project-id': String(meal) } });
+      containers.accbox = container({ name: 'acc-dev-chore-planner', labels: { 'acc.project-id': String(meal) } });
       expect(await projectOf({ location: 'container', hostname: 'accbox', cwd: '/workspaces/x' })).toBe(meal);
     });
 
@@ -232,7 +232,7 @@ describe('hook server', () => {
     });
 
     it('makes "allow always" a session rule and stores no ACC project rule', async () => {
-      const meal = insertProject(ctx.db, 'meal-planner');
+      const meal = insertProject(ctx.db, 'chore-planner');
       const id = (await open()).json().promptId;
       expect(ctx.broker.get(id)!.projectId).toBe(meal);
       await answer(id, { decision: 'allow_always' });
@@ -415,9 +415,9 @@ describe('hook server', () => {
     it('shows the exact change with Windows and macOS paths', async () => {
       const res = (await app.inject({ method: 'GET', url: '/api/hook/install/host' })).json();
       expect(res.url).toBe('http://127.0.0.1:4318');
-      expect(res.windows.settingsPath).toBe('C:\\Users\\dave_\\.claude\\settings.json');
-      expect(res.windows.command).toBe('node "C:/Users/dave_/.claude/acc-hook/permission-hook.cjs"');
-      expect(res.windows.checkCommand).toBe('node "C:/Users/dave_/.claude/acc-hook/permission-hook.cjs" --check');
+      expect(res.windows.settingsPath).toBe('C:\\Users\\<your account>\\.claude\\settings.json');
+      expect(res.windows.command).toBe('node "C:/Users/<your account>/.claude/acc-hook/permission-hook.cjs"');
+      expect(res.windows.checkCommand).toBe('node "C:/Users/<your account>/.claude/acc-hook/permission-hook.cjs" --check');
       expect(res.mac.settingsPath).toBe('/Users/<your account>/.claude/settings.json');
       expect(JSON.parse(res.settingsFragment.windows)).toEqual({
         hooks: { PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: res.windows.command, timeout: 259200 }] }] },
@@ -428,6 +428,18 @@ describe('hook server', () => {
       expect(file.headers['content-disposition']).toContain('permission-hook.cjs');
       expect(file.body).toContain('PermissionRequest');
       expect((await app.inject({ method: 'GET', url: '/api/hook/install/host/files/other.txt' })).statusCode).toBe(404);
+    });
+
+    it('falls back to a marked placeholder for Windows when HOST_USERPROFILE is unset, and honors it when set (spec 7.3)', () => {
+      const config = { url: 'http://127.0.0.1:4318', secret: 's', location: 'host' as const, instance: 'dev' };
+      const noProfile = hostInstructions({ hostUserProfile: null, hookSource: 'src', config });
+      expect(noProfile.windows.settingsPath).toBe('C:\\Users\\<your account>\\.claude\\settings.json');
+      expect(noProfile.windows.command).toBe('node "C:/Users/<your account>/.claude/acc-hook/permission-hook.cjs"');
+
+      // A real Windows HOST_USERPROFILE, such as Dave's, replaces the placeholder entirely.
+      const withProfile = hostInstructions({ hostUserProfile: 'C:\\Users\\realaccount', hookSource: 'src', config });
+      expect(withProfile.windows.settingsPath).toBe('C:\\Users\\realaccount\\.claude\\settings.json');
+      expect(withProfile.windows.command).toBe('node "C:/Users/realaccount/.claude/acc-hook/permission-hook.cjs"');
     });
 
     it('checks the host by a test request from the host hook', async () => {
@@ -447,12 +459,12 @@ describe('hook server', () => {
       const hostSettings = path.join(f.root, 'host-settings.json');
       writeFileSync(hostSettings, '{"theme":"dark"}\n');
       const other = makeFixture();
-      const ctx2 = createContext({ ...other.config, hostUserProfile: 'C:\\Users\\dave_' }, { describer: new FakeDescriber(), hook: { hostSettingsPath: hostSettings } });
+      const ctx2 = createContext({ ...other.config, hostUserProfile: 'C:\\Users\\example' }, { describer: new FakeDescriber(), hook: { hostSettingsPath: hostSettings } });
       try {
         const before = ctx2.hook.hostInstructions().readable!;
         expect(before).toMatchObject({ platform: 'windows', installed: false });
         expect(before.diff).toContain('+  "hooks": {');
-        writeFileSync(hostSettings, mergeSettings('{"theme":"dark"}', 'node "C:/Users/dave_/.claude/acc-hook/permission-hook.cjs"'));
+        writeFileSync(hostSettings, mergeSettings('{"theme":"dark"}', 'node "C:/Users/example/.claude/acc-hook/permission-hook.cjs"'));
         expect(ctx2.hook.hostCheck().settings).toMatchObject({ installed: true });
       } finally {
         await ctx2.close();
@@ -488,8 +500,8 @@ describe('hook round trip against a real server', () => {
   const openPrompt = () => ctx.broker.list({ status: 'open' }).find((p) => p.source === 'outside');
 
   it('carries Dave\'s answer from the browser API to the hook\'s output', async () => {
-    const meal = insertProject(ctx.db, 'meal-planner');
-    const run = runHook(dir, JSON.stringify(permissionInput({ cwd: `${HOST_ROOT}\\meal-planner\\web` })));
+    const meal = insertProject(ctx.db, 'chore-planner');
+    const run = runHook(dir, JSON.stringify(permissionInput({ cwd: `${HOST_ROOT}\\chore-planner\\web` })));
     await until(() => openPrompt() !== undefined);
     const prompt = openPrompt()!;
     expect(prompt).toMatchObject({ projectId: meal, toolName: 'Bash', input: { command: 'touch allowed.txt' } });

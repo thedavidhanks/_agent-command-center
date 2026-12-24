@@ -19,13 +19,13 @@ export interface ExecOptions {
 /** A project that a runtime serves. */
 export interface RuntimeProject {
   projectId: number;
-  /** The project's folder inside the runtime, such as /workspaces/meal-planner. */
+  /** The project's folder inside the runtime, such as /workspaces/chore-planner. */
   cwd: string;
 }
 
 /** A running runtime, as the auth monitor needs to know it. */
 export interface MonitoredRuntime {
-  /** The container name, such as acc-meal-planner. */
+  /** The container name, such as acc-chore-planner. */
   id: string;
   /** A name to show Dave. Defaults to the ID. */
   label?: string;

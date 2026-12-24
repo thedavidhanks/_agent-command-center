@@ -35,7 +35,7 @@ Do these steps once on each machine.
    The command changes nothing when the volume already exists.
 3. Copy `deploy/.env.example` to `deploy/.env`.
 4. Edit `deploy/.env` for the machine.
-   1. On the Windows desktop, keep `HOST_WORKSPACE_DIR=C:\Users\dave_\workspace` and `HOST_USERPROFILE=C:\Users\dave_`.
+   1. On the Windows desktop, keep `HOST_WORKSPACE_DIR=C:\Users\example\workspace` and `HOST_USERPROFILE=C:\Users\example`.
    2. On the MacBook, use `HOST_WORKSPACE_DIR=/Users/<account>/workspace` and `HOST_USERPROFILE=/Users/<account>`.
    3. Set `TZ` to the zone for the sign-in reminders, such as `America/Chicago`.
    4. Write each value without quotes or in single quotes.

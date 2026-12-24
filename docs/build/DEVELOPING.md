@@ -538,7 +538,7 @@ A missing session ends with "No conversation found", and a found session reaches
 1. Claude Code found a session by its ID in any record folder under `~/.claude/projects`.
    It found a record in `-workspaces-other` while it ran in `/workspaces/demo`.
 2. It did not need the `cwd` inside the record to match.
-   A record whose lines named the Windows path `c:\Users\dave_\workspace\demo` resumed in `/workspaces/demo`.
+   A record whose lines named the Windows path `c:\Users\example\workspace\demo` resumed in `/workspaces/demo`.
 3. It appended the new turn to the same file and linked the new prompt to the last earlier message.
 
 ACC therefore copies a host record without changes.

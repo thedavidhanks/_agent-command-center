@@ -30,18 +30,18 @@ function info(p: Partial<ContainerInfo> & { labels?: Record<string, string> }): 
 }
 
 describe('label matching (spec 6.4, first list, item 1)', () => {
-  const host = 'C:\\Users\\dave_\\workspace\\employee-portal';
+  const host = 'C:\\Users\\example\\workspace\\demo-app';
 
   it('matches a lowercase drive letter and forward slashes', () => {
-    const a = info({ id: 'a', labels: { 'devcontainer.local_folder': 'c:\\Users\\dave_\\workspace\\employee-portal' } });
-    const b = info({ id: 'b', labels: { 'devcontainer.local_folder': 'c:/users/DAVE_/workspace/employee-portal/' } });
+    const a = info({ id: 'a', labels: { 'devcontainer.local_folder': 'c:\\Users\\example\\workspace\\demo-app' } });
+    const b = info({ id: 'b', labels: { 'devcontainer.local_folder': 'c:/users/EXAMPLE/workspace/demo-app/' } });
     expect(pickDevcontainer([a], host)?.id).toBe('a');
     expect(pickDevcontainer([b], host)?.id).toBe('b');
   });
 
   it('ignores other folders, prefixes, and containers without the label', () => {
-    const other = info({ id: 'x', labels: { 'devcontainer.local_folder': 'c:\\Users\\dave_\\workspace\\employee-portal-2' } });
-    const parent = info({ id: 'y', labels: { 'devcontainer.local_folder': 'c:\\Users\\dave_\\workspace' } });
+    const other = info({ id: 'x', labels: { 'devcontainer.local_folder': 'c:\\Users\\example\\workspace\\demo-app-2' } });
+    const parent = info({ id: 'y', labels: { 'devcontainer.local_folder': 'c:\\Users\\example\\workspace' } });
     const none = info({ id: 'z' });
     expect(pickDevcontainer([other, parent, none], host)).toBeNull();
   });
@@ -95,17 +95,17 @@ describe('folders inside a repo dev container', () => {
   const bind = (source: string, destination: string): MountInfo => ({ type: 'bind', source, name: null, destination, rw: true });
 
   it('uses the bind of the project folder', () => {
-    const r = resolveFolders([bind('c:\\Users\\dave_\\workspace\\alpha', '/workspaces/alpha')], 'C:\\Users\\dave_\\workspace\\alpha', meta);
+    const r = resolveFolders([bind('c:\\Users\\example\\workspace\\alpha', '/workspaces/alpha')], 'C:\\Users\\example\\workspace\\alpha', meta);
     expect(r).toEqual({ workspaceFolder: '/workspaces/alpha', projectFolder: '/workspaces/alpha' });
   });
 
   it('finds the project below a bind of a parent folder', () => {
-    const r = resolveFolders([bind('c:\\Users\\dave_\\workspace\\ML', '/workspaces/ML')], 'C:\\Users\\dave_\\workspace\\ML\\ml-trader', meta);
-    expect(r.projectFolder).toBe('/workspaces/ML/ml-trader');
+    const r = resolveFolders([bind('c:\\Users\\example\\workspace\\Acme', '/workspaces/Acme')], 'C:\\Users\\example\\workspace\\Acme\\acme-app', meta);
+    expect(r.projectFolder).toBe('/workspaces/Acme/acme-app');
   });
 
   it('falls back to /workspaces/<name>', () => {
-    expect(resolveFolders([], 'C:\\Users\\dave_\\workspace\\beta', meta).projectFolder).toBe('/workspaces/beta');
+    expect(resolveFolders([], 'C:\\Users\\example\\workspace\\beta', meta).projectFolder).toBe('/workspaces/beta');
   });
 
   it('computes host-relative paths', () => {
@@ -120,8 +120,8 @@ describe('folders inside a repo dev container', () => {
 describe('building a missing dev container (spec 6.5, spike 1)', () => {
   const winInput = {
     projectContainerPath: '/workspace/alpha',
-    projectHostPath: 'c:\\Users\\dave_\\workspace\\alpha',
-    hostEnv: hostEnvFor('C:\\Users\\dave_'),
+    projectHostPath: 'c:\\Users\\example\\workspace\\alpha',
+    hostEnv: hostEnvFor('C:\\Users\\example'),
     configPath: '/workspace/alpha/.devcontainer/devcontainer.json',
   };
 
@@ -145,21 +145,21 @@ describe('building a missing dev container (spec 6.5, spike 1)', () => {
       }),
     });
     const mounts = plan.config.mounts as string[];
-    expect(mounts[0]).toBe('source=c:\\Users\\dave_\\workspace\\alpha/data,target=/data,type=bind');
-    expect(mounts[1]).toBe('source=C:\\Users\\dave_/.claude/CLAUDE.md,target=/x,type=bind');
+    expect(mounts[0]).toBe('source=c:\\Users\\example\\workspace\\alpha/data,target=/data,type=bind');
+    expect(mounts[1]).toBe('source=C:\\Users\\example/.claude/CLAUDE.md,target=/x,type=bind');
     expect(mounts[2]).toContain('${devcontainerId}');
     expect(plan.config.containerEnv).toEqual({ NAME: 'alpha', MISSING: 'dflt', C: '${containerEnv:PATH}' });
     expect(plan.config.build).toEqual({ dockerfile: '/workspace/alpha/.devcontainer/Dockerfile', context: '/workspace/alpha/.devcontainer' });
     expect(Object.keys(plan.config.features as object)).toEqual(['/workspace/alpha/.devcontainer/features/x']);
-    expect(plan.config.workspaceMount).toBe('source=c:\\Users\\dave_\\workspace\\alpha,target=/workspaces/alpha,type=bind,consistency=cached');
+    expect(plan.config.workspaceMount).toBe('source=c:\\Users\\example\\workspace\\alpha,target=/workspaces/alpha,type=bind,consistency=cached');
     expect(plan.unsetEnv).toContain('USER');
   });
 
   it('passes both VS Code labels as --id-label', () => {
     const plan = planOverride({ ...winInput, configText: '{"image":"x"}' });
     const args = plan.cliArgs('/tmp/o.json');
-    expect(args).toContain('devcontainer.local_folder=c:\\Users\\dave_\\workspace\\alpha');
-    expect(args).toContain('devcontainer.config_file=c:\\Users\\dave_\\workspace\\alpha\\.devcontainer\\devcontainer.json');
+    expect(args).toContain('devcontainer.local_folder=c:\\Users\\example\\workspace\\alpha');
+    expect(args).toContain('devcontainer.config_file=c:\\Users\\example\\workspace\\alpha\\.devcontainer\\devcontainer.json');
     expect(args.slice(args.indexOf('--mount-workspace-git-root'), args.indexOf('--mount-workspace-git-root') + 2)).toEqual([
       '--mount-workspace-git-root',
       'false',
@@ -212,12 +212,12 @@ describe('building a missing dev container (spec 6.5, spike 1)', () => {
           },
         },
         projectContainerPath: dir,
-        projectHostPath: 'c:\\Users\\dave_\\workspace\\alpha',
-        hostUserProfile: 'C:\\Users\\dave_',
+        projectHostPath: 'c:\\Users\\example\\workspace\\alpha',
+        hostUserProfile: 'C:\\Users\\example',
       });
       expect(up.containerId).toBe('cid');
       expect(seen!.opts?.unsetEnv).toContain('USER');
-      expect((seen!.override as { workspaceMount: string }).workspaceMount).toContain('c:\\Users\\dave_\\workspace\\alpha');
+      expect((seen!.override as { workspaceMount: string }).workspaceMount).toContain('c:\\Users\\example\\workspace\\alpha');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

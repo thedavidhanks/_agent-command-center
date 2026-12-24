@@ -42,10 +42,10 @@ describe('Indexer', () => {
     expect(types.at(-1)).toBe('index.finished');
     expect(types.filter((t) => t === 'project.updated')).toHaveLength(7);
 
-    const travel = ctx.store.getByRelPath('claude-convos/travel-assistant')!;
+    const travel = ctx.store.getByRelPath('sample-notes/trip-assistant')!;
     expect(travel.kind).toBe('topic');
-    expect(travel.description).toBe('Fake description of claude-convos/travel-assistant.');
-    expect(ctx.store.search('flights')[0]!.project.relPath).toBe('claude-convos/travel-assistant');
+    expect(travel.description).toBe('Fake description of sample-notes/trip-assistant.');
+    expect(ctx.store.search('flights')[0]!.project.relPath).toBe('sample-notes/trip-assistant');
 
     const alpha = ctx.store.getByRelPath('alpha')!;
     expect(alpha.account).toBe('personal');
@@ -58,7 +58,7 @@ describe('Indexer', () => {
 
   it('sends the travel project its first prompt from the host records', async () => {
     await ctx.indexer.run('test');
-    const call = fake.calls.find((c) => c.relPath === 'claude-convos/travel-assistant')!;
+    const call = fake.calls.find((c) => c.relPath === 'sample-notes/trip-assistant')!;
     expect(call.text).toContain('find me cheap flights to Chicago');
     const alpha = fake.calls.find((c) => c.relPath === 'alpha')!;
     expect(alpha.text).toContain('A tool that tracks climbing routes.');
@@ -171,7 +171,7 @@ describe('Indexer', () => {
     expect(stats.described).toBe(1);
     expect(fake.calls.map((c) => c.relPath)).toEqual(['alpha']);
     expect(ctx.store.get(alpha.id)!.indexedAt).not.toBeNull();
-    expect(ctx.store.getByRelPath('claude-convos/meal-planner')!.indexedAt).toBeNull();
+    expect(ctx.store.getByRelPath('sample-notes/chore-planner')!.indexedAt).toBeNull();
   });
 
   it('starts a run for named projects after the run in progress', async () => {

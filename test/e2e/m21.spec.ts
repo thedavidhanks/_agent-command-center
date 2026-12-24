@@ -8,9 +8,9 @@ import { clearAlerts, expectAccessible, seedAlert } from './helpers.js';
 import { AUTOCLOSE_SECONDS, countdownAnnouncement, countdownLabel } from '../../src/web/lib/terminal-logic.js';
 
 const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
-const RUNTIME = 'acc-dev-meal-planner';
+const RUNTIME = 'acc-dev-chore-planner';
 const DEFAULT_RUNTIMES = [
-  { name: RUNTIME, containerId: 'e2e0'.repeat(16), user: 'vscode', cwd: '/workspaces/meal-planner', volumes: { gcloud: 'gcloud-config', gh: 'gh-config-personal' } },
+  { name: RUNTIME, containerId: 'e2e0'.repeat(16), user: 'vscode', cwd: '/workspaces/chore-planner', volumes: { gcloud: 'gcloud-config', gh: 'gh-config-personal' } },
 ];
 
 interface FakeCall {

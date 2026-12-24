@@ -59,7 +59,7 @@ web
 
 ## Evidence on Hand
 
-1. Project names come from the folders and git origins that Dave adds, such as `claude-convos/travel-assistant`. ACC never scans `~/workspace` (milestone M19).
+1. Project names come from the folders and git origins that Dave adds, such as `sample-notes/trip-assistant`. ACC never scans `~/workspace` (milestone M19).
 2. No screenshots, logos, or brand assets exist.
 
 ## Product Principles

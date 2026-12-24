@@ -330,7 +330,7 @@ test('A handoff refuses while a prompt is open and offers to stop the reply', as
 // ---- Went wrong (spec section 6.19, item 6) ---------------------------------------------------
 
 test('Dave flags a message as gone wrong, and the flag waits on the Review page', async ({ page, request }) => {
-  const portal = await projectId(request, 'employee-portal');
+  const portal = await projectId(request, 'demo-app');
   const c = await newConversation(request, portal);
   await page.goto(`/projects/${portal}?conversation=${c.id}`);
   const entry = page.locator('.chat-entry--dave').first();
@@ -353,7 +353,7 @@ test('Dave flags a message as gone wrong, and the flag waits on the Review page'
 // ---- The Review page (spec sections 6.19 and 6.20) ------------------------------------------
 
 test('Dave applies a project rule from a finding, and a stale preview changes nothing', async ({ page, request }) => {
-  const portal = await projectId(request, 'employee-portal');
+  const portal = await projectId(request, 'demo-app');
   const t = tag();
   const summary = `The agent ran every test instead of one file ${t}`;
   const rule = `Run only the tests for the changed files ${t}.`;
@@ -361,7 +361,7 @@ test('Dave applies a project rule from a finding, and a stale preview changes no
 
   await page.goto('/review');
   await expect(page.getByTestId('review-count')).not.toHaveText('0');
-  const group = page.getByTestId('finding-group').filter({ hasText: 'employee-portal' });
+  const group = page.getByTestId('finding-group').filter({ hasText: 'demo-app' });
   const strip = findingStrip(page, summary);
   await expect(group).toContainText(summary);
   await expect(strip.locator('.strip-kind')).toHaveText('Proposed');
@@ -386,12 +386,12 @@ test('Dave applies a project rule from a finding, and a stale preview changes no
   expect(after.rules.map((r) => r.text)).toContain(rule);
 
   // The applied change has too few later conversations to judge.
-  const applied = page.getByTestId('applied-change').filter({ hasText: 'employee-portal' }).first();
+  const applied = page.getByTestId('applied-change').filter({ hasText: 'demo-app' }).first();
   await expect(applied).toContainText('too few conversations to tell');
 });
 
 test('A global CLAUDE.md change shows the exact text, and Check confirms it', async ({ page, request }) => {
-  const meal = await projectId(request, 'claude-convos/meal-planner');
+  const meal = await projectId(request, 'sample-notes/chore-planner');
   const p = await paths(request);
   const t = tag();
   const summary = `The summary ran long ${t}`;
@@ -418,7 +418,7 @@ test('A global CLAUDE.md change shows the exact text, and Check confirms it', as
 });
 
 test('Dave dismisses one finding with a reason and moves another to later', async ({ page, request }) => {
-  const meal = await projectId(request, 'claude-convos/meal-planner');
+  const meal = await projectId(request, 'sample-notes/chore-planner');
   const t = tag();
   const dismissMe = `The agent misread the recipe file ${t}`;
   const laterMe = `The agent asked twice about the store ${t}`;
@@ -447,7 +447,7 @@ test('Dave dismisses one finding with a reason and moves another to later', asyn
 });
 
 test('Five one-time approvals produce an "Always allow" proposal', async ({ page, request }) => {
-  const travel = await projectId(request, 'claude-convos/travel-assistant');
+  const travel = await projectId(request, 'sample-notes/trip-assistant');
   for (let i = 0; i < 5; i++) {
     const r = await request.post('/__e2e/prompt', { data: { projectId: travel, kind: 'permission', toolName: 'Bash', input: { command: `npm run itinerary -- day${i}` } } });
     const { promptId } = (await r.json()) as { promptId: number };
@@ -492,7 +492,7 @@ test('The Review page shows the main number, the judge, and passes axe and a nar
 // ---- ACC project agents (spec section 6.19, item 15) ------------------------------------------
 
 test('Dave adds and deletes an ACC project agent', async ({ page, request }) => {
-  const meal = await projectId(request, 'claude-convos/meal-planner');
+  const meal = await projectId(request, 'sample-notes/chore-planner');
   await page.goto(`/projects/${meal}/settings`);
   const section = page.getByTestId('agents-section');
   await section.getByRole('button', { name: 'Add an agent or skill' }).click();
