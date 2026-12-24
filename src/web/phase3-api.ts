@@ -70,7 +70,7 @@ export interface RuleCheck {
 }
 
 export interface ProviderInput {
-  kind: 'vertex';
+  kind: 'own' | 'default' | 'vertex';
   projectId?: string | null;
   region?: string | null;
   model?: string | null;
@@ -140,7 +140,7 @@ export const settingsApi = {
   setAccount: (id: number, account: Account) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/account`, { account }),
   setPhoneAlerts: (id: number, enabled: boolean) =>
     call<{ phoneAlertsEnabled: boolean; changes: FieldChange[] }>('PUT', `${base(id)}/phone-alerts`, { enabled }),
-  setProvider: (id: number, provider: ProviderInput | null) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/provider`, { provider }),
+  setProvider: (id: number, provider: ProviderInput) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/provider`, { provider }),
   setLeadModel: (id: number, leadModel: string | null) =>
     call<{ leadModel: string | null; changes: FieldChange[] }>('PUT', `${base(id)}/lead-model`, { leadModel }),
   setTargets: (id: number, targets: ProductionTarget[]) =>

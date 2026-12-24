@@ -231,8 +231,9 @@ function quote(text: unknown): string {
 }
 
 function providerText(p: unknown): string {
-  if (!p || typeof p !== 'object') return 'the default provider';
+  if (!p || typeof p !== 'object') return "the project's own setup";
   const o = p as { kind?: string; env?: Record<string, string>; projectId?: string | null; region?: string | null; model?: string | null };
+  if (o.kind === 'own') return "the project's own setup";
   if (o.kind !== 'vertex') return 'the default provider';
   const project = o.projectId ?? o.env?.ANTHROPIC_VERTEX_PROJECT_ID ?? null;
   const region = o.region ?? o.env?.CLOUD_ML_REGION ?? null;
