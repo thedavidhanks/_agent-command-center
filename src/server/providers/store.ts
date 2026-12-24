@@ -15,7 +15,8 @@
 import { PROVIDER_VARS, type ProviderSetting } from '../../shared/providers.js';
 import { InvalidInputError } from '../git/errors.js';
 
-export const GCP_PROJECT = /^[a-z][a-z0-9-]{4,61}[a-z0-9]$/;
+// A real GCP project ID is 6 to 30 characters.
+export const GCP_PROJECT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 export const REGION = /^[a-z0-9-]{2,40}$/;
 export const MODEL = /^[A-Za-z0-9._@:/[\]-]{1,100}$/;
 

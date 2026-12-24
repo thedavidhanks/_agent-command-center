@@ -2,7 +2,7 @@
 // settings files (spec section 6.14, item 3). Every function here only reads
 // files that already exist; it starts no container and runs no command, so
 // it is safe to call before a project's own runtime exists.
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { ALL_PROVIDER_MARKERS, PROVIDER_VARS, SECRET_PROVIDER_VARS, type DetectedProvider, type ProviderVar } from '../../shared/providers.js';
 import { parseJsonc } from '../runtime/devcontainer-build.js';
@@ -100,20 +100,30 @@ type GuardedRead = { text: string | null; unknown: boolean };
 
 /**
  * Reads one file inside a project folder, refusing a file larger than
- * MAX_PROVIDER_FILE_BYTES and a symlink whose real path leaves `rootPath`
- * (spec section 6.14, item 3, and 10, item 1: one project must not read
- * another project's files). A missing file is normal and not "unknown".
+ * MAX_PROVIDER_FILE_BYTES and any path whose real location leaves
+ * `rootPath` (spec section 6.14, item 3, and 10, item 1: one project must
+ * not read another project's files). `realpathSync` resolves every symlink
+ * in the whole path, not just a symlink at the leaf, so this also catches a
+ * symlinked `.claude` directory or any other symlinked ancestor between
+ * `containerPath` and the file. The real-path check runs whether or not
+ * `lstat` reports the leaf itself as a symlink. The comparison appends
+ * `path.posix.sep` to the resolved root before testing a prefix, so a
+ * sibling folder that merely starts with the same characters (such as
+ * `root` and `root-other`) cannot pass as "inside". A symlink that stays
+ * inside `rootPath` is allowed to resolve there: ACC only refuses a path
+ * that resolves outside the project's own folder, not every symlink. A
+ * missing or dangling target, a resolution failure, and an escaping real
+ * path all fail closed the same way, as a missing file, not as `unknown`
+ * reported differently from absent: `readOwnProvider` already treats both
+ * alike, since it only threads `.text` through.
  */
 function guardedRead(containerPath: string, rootPath: string, rel: string): GuardedRead {
   const abs = path.posix.join(containerPath, ...rel.split('/'));
   if (!existsSync(abs)) return { text: null, unknown: false };
   try {
-    const lst = lstatSync(abs);
-    if (lst.isSymbolicLink()) {
-      const real = realpathSync(abs);
-      const root = path.posix.resolve(rootPath);
-      if (real !== root && !real.startsWith(root + path.posix.sep)) return { text: null, unknown: true };
-    }
+    const root = realpathSync(rootPath);
+    const real = realpathSync(abs);
+    if (real !== root && !real.startsWith(root + path.posix.sep)) return { text: null, unknown: true };
     const size = statSync(abs).size;
     if (size > MAX_PROVIDER_FILE_BYTES) return { text: null, unknown: true };
     return { text: readFileSync(abs, 'utf8'), unknown: false };
@@ -170,7 +180,10 @@ function describeValue(raw: string): string {
  * container exists (spec section 6.14, item 3). It never starts a container,
  * never runs `docker inspect`, and never resolves `${localEnv:...}` to a
  * real value; it only describes what the config names. A Docker Compose
- * config or a parse failure is reported as "ACC could not read it."
+ * config or a parse failure is reported as "ACC could not read it." This
+ * function takes the config's already-read text, not a path, so it does no
+ * file I/O of its own and has no symlink-escape surface; a caller that reads
+ * the file from disk is the one that must apply `guardedRead`'s guards.
  */
 export function devcontainerProviderNames(configText: string): DevcontainerProviderNames {
   let raw: unknown;

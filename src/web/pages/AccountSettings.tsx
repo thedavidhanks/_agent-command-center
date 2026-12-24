@@ -292,10 +292,7 @@ export function ProviderSection() {
           </div>
           <div className="scope-note form-grid-wide" id={`${id}-scope`}>
             <p>A change applies to new sessions. A conversation that already runs keeps its provider until its Claude process restarts.</p>
-            <p>
-              A project with its own setup keeps it. A project that ACC created names its Vertex project in its own Claude settings, so it keeps that
-              project too.
-            </p>
+            <p>A project with its own setup keeps it. A project that ACC created keeps its own Vertex project too. It already names that project in its own Claude settings.</p>
             <p>ACC rebuilds each idle ACC container with the new values.</p>
             <p>ACC&rsquo;s own calls, such as the indexer and the judge, still use the Vertex project from ACC&rsquo;s own container.</p>
           </div>

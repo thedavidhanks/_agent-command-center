@@ -45,6 +45,14 @@ describe('provider settings route', () => {
     expect((await put({ kind: 'vertex', projectId: 'example-project', region: 'Not A Region!' })).statusCode).toBe(400);
   });
 
+  it('refuses a project ID over GCP\u2019s real 30-character limit', async () => {
+    const tooLong = 'a' + 'b'.repeat(29) + 'c'; // 31 characters, otherwise shaped like a valid ID
+    expect(tooLong).toHaveLength(31);
+    const res = await put({ kind: 'vertex', projectId: tooLong, region: 'global' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toContain('not valid');
+  });
+
   it('saves a real project ID and region, which then wins as "saved"', async () => {
     const res = await put({ kind: 'vertex', projectId: 'example-project', region: 'us-east5' });
     expect(res.statusCode).toBe(200);

@@ -2904,7 +2904,7 @@ unreliable.
 1. The session layer's `RuntimeHandle.inheritedEnv` was never filled, even
    when a repo dev container carried its own provider.
 2. A repo dev container's `remoteEnv` provider variables never reached the
-   session, because `docker exec` does not inherit `remoteEnv` on its own.
+   session. `docker exec` does not inherit `remoteEnv` on its own.
 3. A repo dev container that named no provider at all got none, instead of
    falling back to ACC's default.
 4. A provider Dave forced in ACC could silently lose to a project's own
@@ -2934,9 +2934,9 @@ for a later kind (spec section 6.14, item 4).
    `src/server/project-settings/service.ts` are gone.
 2. `src/shared/providers.ts` holds the types both the server and the web
    client import: `PROVIDER_VARS`, `ProviderKind`, `ProviderSetting`,
-   `Provider`, and `DetectedProvider`. `NON_VERTEX_MARKERS` and
-   `SECRET_PROVIDER_VARS` exist so the data model already recognizes a
-   non-Vertex provider's markers without building one.
+   `Provider`, and `DetectedProvider`. The data model already recognizes a
+   non-Vertex provider's markers, without building one. `NON_VERTEX_MARKERS`
+   and `SECRET_PROVIDER_VARS` are what let it.
 3. `src/server/providers/detect.ts`'s `detectOwnProvider` combines a dev
    container's resolved environment, its devcontainer metadata's
    `remoteEnv`, and the parsed `.claude/settings.json` and
@@ -2963,10 +2963,10 @@ for a later kind (spec section 6.14, item 4).
    silently overriding a provider Dave forced in ACC.
 5. `src/server/sessions/runtime-port.ts`'s `adaptRuntimeManager` now passes
    a repo dev container's `providerEnv` through as `inheritedEnv` on the
-   session-layer `RuntimeHandle`. Before this milestone it called
-   `adaptRuntimeHandle(h)` with no second argument, so `inheritedEnv` was
-   always empty and a dev container's own provider never reached the
-   session. `src/server/runtime/manager.ts`'s `providerEnvFromContainer`
+   session-layer `RuntimeHandle`. Before this milestone, `inheritedEnv` was
+   always empty, and a dev container's own provider never reached the
+   session. The old code called `adaptRuntimeHandle(h)` with no second
+   argument. `src/server/runtime/manager.ts`'s `providerEnvFromContainer`
    builds that value from `docker inspect`'s reported environment and the
    devcontainer metadata's `remoteEnv`, skipping any value that still holds
    an unresolved `${...}` substitution.
@@ -3007,10 +3007,10 @@ for a later kind (spec section 6.14, item 4).
 4. `test/claude-env-precedence.test.ts` is gated behind `ACC_HOOK_E2E=1`. It
    runs the real Linux Claude Code CLI ACC ships
    (`@anthropic-ai/claude-agent-sdk-linux-x64`) with a deliberately closed
-   `ANTHROPIC_BASE_URL`, so the first network request fails fast, well after
-   a `SessionStart` command hook already ran and wrote the env it saw to a
-   file. It checks that the local settings file's env wins over the project
-   settings file's env, and that flag-tier settings
+   `ANTHROPIC_BASE_URL`. The first network request then fails fast, well
+   after a `SessionStart` command hook already ran and wrote the env it saw
+   to a file. It checks that the local settings file's env wins over the
+   project settings file's env, and that flag-tier settings
    (`Options.settings.env`) win over both files, in the actual environment a
    real CLI resolves. It starts no Docker container and needs no Vertex
    call to succeed.
