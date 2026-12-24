@@ -568,7 +568,7 @@ function ownSetupHint(view: ProjectSettingsView): string {
   if (!own) return `${base} ACC can't show what it would detect yet. It can't read this project's files from outside its own container.`;
   if (!own.named) return `${base} ACC found no provider named in this project's own Claude settings.`;
   const names = Object.keys(own.env);
-  if (names.length === 0 && own.nonVertex) return `${base} ACC found a provider it does not build yet named in this project's own Claude settings.`;
+  if (names.length === 0 && own.nonVertex) return `${base} ACC found a provider that it does not build yet named in this project's own Claude settings.`;
   return `${base} ACC found ${names.join(', ')} named in this project's own Claude settings.`;
 }
 

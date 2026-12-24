@@ -5,8 +5,8 @@
 // setup, ACC's default provider, or a specific Vertex setup.
 //
 // Detection only reads files. It never starts a container and never runs
-// docker exec or docker inspect, because a folder is not a project yet and a
-// repo can't be read before ACC clones it (spec section 6.14, item 3, and the
+// docker exec or docker inspect. A folder is not a project yet. ACC also
+// can't read a repo before it clones it (spec section 6.14, item 3, and the
 // "Rules that code must enforce" section).
 import type { DetectedProvider, ProviderKind, ProviderSetting } from '../../shared/providers.js';
 import type { ProviderChoice, ProviderPreview } from '../../shared/add-project.js';
@@ -46,7 +46,7 @@ function namesAProvider(detected: DetectedProvider, devNames: DevcontainerProvid
  * Reads a folder's `.devcontainer` config and its own Claude settings files,
  * before any project row or container exists for it (spec section 6.14, item
  * 3). `rootPath` is the folder a symlink must not leave. Add project passes
- * the whole workspace mount, because the folder is not its own project yet.
+ * the whole workspace mount. The folder is not its own project yet.
  */
 export function detectFolderProvider(containerPath: string, rootPath: string, hasDevcontainer: boolean): { own: DetectedProvider; devNames: DevcontainerProviderNames } {
   const own = readOwnProvider(containerPath, rootPath);
@@ -94,7 +94,7 @@ function sentenceFor(
   // kind === 'own'
   if (!detected) return "Sessions use the project's own setup, once ACC can read it.";
   if (detected.named && Object.keys(detected.env).length === 0 && detected.nonVertex) {
-    return "Sessions use the project's own setup, which names a provider ACC does not build yet.";
+    return "Sessions use the project's own setup, which names a provider that ACC does not build yet.";
   }
   if (namesAProvider(detected, devNames)) return "Sessions use the project's own Vertex setup.";
   if (confidentlyNamesNothing(detected, devNames)) {
@@ -122,7 +122,7 @@ function hintFor(
     const names = namesOf(detected);
     return names
       ? `${base} ACC found ${names} named in this ${subject}'s own Claude settings.`
-      : `${base} ACC found a provider it does not build yet named in this ${subject}'s own Claude settings.`;
+      : `${base} ACC found a provider that it does not build yet named in this ${subject}'s own Claude settings.`;
   }
   const devKeys = Object.keys(devNames.names);
   if (devKeys.length > 0) return `${base} ACC found ${devKeys.join(', ')} named in this ${subject}'s dev container config.`;
@@ -130,7 +130,7 @@ function hintFor(
   return `${base} ACC found no provider named in this ${subject}'s own setup.`;
 }
 
-/** All three choices' hints at once, so the shared ProviderField control can switch between them without another round trip. */
+/** All three choices' hints at once. The shared ProviderField control can then switch between them without another round trip. */
 function hintsFor(
   defaultProvider: DefaultProvider,
   detected: DetectedProvider | null,
