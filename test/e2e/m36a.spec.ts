@@ -85,6 +85,13 @@ test('A project with no provider of its own shows "own setup" on its settings pa
   await expect(ownRadio).toBeChecked();
   await expect(section).toContainText('ACC found no provider named');
 
+  // The tightened stack still gives each choice at least a 24x24px target (WCAG 2.2, 2.5.8).
+  for (const radio of [ownRadio, defaultRadio, vertexRadio]) {
+    const box = await radio.locator('xpath=..').boundingBox();
+    expect(box!.width, 'A Model provider choice is narrower than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+    expect(box!.height, 'A Model provider choice is shorter than the 24px WCAG 2.2 target size').toBeGreaterThanOrEqual(24);
+  }
+
   await bothSchemes(page, 'The Project settings page with the Model provider choice');
   await shootSection(page, section, 'project-settings-provider');
 

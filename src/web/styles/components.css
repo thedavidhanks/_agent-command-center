@@ -302,11 +302,15 @@ input[type='checkbox'] {
   gap: var(--s-5) var(--s-6);
 }
 /* A stacked, single-column variant for a choice list that reads better top
-   to bottom, such as the Model provider choice (spec section 6.14, item 1). */
+   to bottom, such as the Model provider choice (spec section 6.14, item 1).
+   The gap uses the same small token as .subsection-head and .panel-head.
+   The three choices then read as one group (milestone M39). Each choice's
+   own 24x24px radio already meets the WCAG 2.2 target size on its own. A
+   tighter gap therefore does not trigger the target-spacing check. */
 .choice-row.choice-col {
   flex-direction: column;
   flex-wrap: nowrap;
-  gap: var(--s-5);
+  gap: var(--s-2);
 }
 .choice {
   display: inline-flex;
