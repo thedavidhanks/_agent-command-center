@@ -130,6 +130,45 @@ describe('session manager', () => {
     expect(o.env!.HOME).toBeUndefined();
   });
 
+  it('forces a provider choice through Options.settings.env too, so the project\u2019s own settings.json can\u2019t silently override it (spec section 6.14, item 3)', async () => {
+    ctx.projectSettings.setProvider(alphaId, { kind: 'default' });
+    const { q } = await start();
+    expect(q.options.settings).toEqual({ env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global' } });
+    expect(q.options.env).toMatchObject({ ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project' });
+  });
+
+  it('merges a custom Vertex provider over the default\u2019s env for a field it leaves out, and forces both through settings', async () => {
+    ctx.projectSettings.setProvider(alphaId, { kind: 'vertex', region: 'us-east5' });
+    const { q } = await start();
+    expect(q.options.settings).toEqual({ env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'us-east5' } });
+  });
+
+  it('sends no Options.settings and no own provider env for an "own setup" project, trusting the project\u2019s own files', async () => {
+    const { q } = await start();
+    expect(q.options.settings).toBeUndefined();
+  });
+
+  it('lets a repo dev container\u2019s own provider and model win, passing no --model of its own', async () => {
+    runtime = new StaticRuntimeProvider({ ...HANDLE, kind: 'devcontainer', inheritedEnv: { ANTHROPIC_VERTEX_PROJECT_ID: 'example-project', ANTHROPIC_MODEL: 'claude-own-model' } });
+    await app.close();
+    await ctx.close();
+    await open();
+    const { q } = await start();
+    expect(q.options.model).toBe('claude-own-model');
+    expect(q.options.settings).toBeUndefined();
+    expect(q.options.env!.CLAUDE_CODE_USE_VERTEX).toBeUndefined();
+  });
+
+  it('falls back to the default provider, with a real --model, when a repo dev container names no provider', async () => {
+    runtime = new StaticRuntimeProvider({ ...HANDLE, kind: 'devcontainer' });
+    await app.close();
+    await ctx.close();
+    await open();
+    const { q } = await start();
+    expect(q.options.model).toBe('claude-opus-5-5');
+    expect(q.options.env!.CLAUDE_CODE_USE_VERTEX).toBe('1');
+  });
+
   it('omits the commit identity and notes why while the account still has the placeholder (milestone M23, upgrade safety)', async () => {
     ctx.settings.set('accounts.identities', {
       ...ctx.settings.get('accounts.identities'),

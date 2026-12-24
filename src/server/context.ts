@@ -237,7 +237,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       : process.env.VITEST
         ? null
         : loadPrivateDefaults(privateDefaultsPath(config.dataDir), opts.log);
-  const settings = new Settings(db, privateDefaults);
+  // The default Vertex project ID and region fall back to ACC's own
+  // environment when neither a saved setting nor the private defaults file
+  // names one (spec section 6.14, item 2, and section 12). Tests skip this,
+  // like the private defaults file above, so a Vitest run never picks up a
+  // real value from the environment it runs in.
+  const providerEnvFallback = process.env.VITEST ? null : { vertexProjectId: config.vertexProjectId, vertexRegion: config.vertexRegion };
+  const settings = new Settings(db, privateDefaults, providerEnvFallback);
   const store = new ProjectsStore(db);
   const bus = new EventBus();
   const translator = new PathTranslator(config.workspaceDir, config.hostWorkspaceDir);

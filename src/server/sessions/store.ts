@@ -80,6 +80,8 @@ export interface ProjectFacts {
   modelPin: string | null;
   productionTargets: string[];
   hasGit: boolean;
+  /** "volume" projects live in an ACC Docker volume, which ACC can't read from outside yet (spec section 6.14, item 3). */
+  storage: 'workspace' | 'volume';
 }
 
 /** The task facts that a session needs. */
@@ -400,7 +402,7 @@ export class ConversationsStore {
 
   project(id: number): ProjectFacts | null {
     const r = this.db
-      .prepare('SELECT id, name, container_path, account, provider_json, model_pin, production_targets_json, has_git FROM projects WHERE id = ?')
+      .prepare('SELECT id, name, container_path, account, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
       .get(id) as
       | {
           id: number;
@@ -411,6 +413,7 @@ export class ConversationsStore {
           model_pin: string | null;
           production_targets_json: string;
           has_git: number;
+          storage: 'workspace' | 'volume' | null;
         }
       | undefined;
     if (!r) return null;
@@ -425,6 +428,7 @@ export class ConversationsStore {
       modelPin: r.model_pin,
       productionTargets: targets,
       hasGit: r.has_git === 1,
+      storage: r.storage ?? 'workspace',
     };
   }
 

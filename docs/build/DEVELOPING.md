@@ -2892,3 +2892,125 @@ from the alert's kind and the project's name.
    reads Dave's real ntfy topic.
 3. `test/project-settings.test.ts` covers the phone-alerts route alongside
    the other database-only settings.
+
+## Model providers, the default on Settings (milestone M36a, spec section 6.14)
+
+Dave asked on 2026-12-24 at 03:49 UTC for a default model provider that a
+project can override, and for an existing project to keep using whatever its
+own dev container or its own Claude settings already name. Phase 2 had
+already given each project a `provider_json` column, but six bugs made it
+unreliable.
+
+1. The session layer's `RuntimeHandle.inheritedEnv` was never filled, even
+   when a repo dev container carried its own provider.
+2. A repo dev container's `remoteEnv` provider variables never reached the
+   session. `docker exec` does not inherit `remoteEnv` on its own.
+3. A repo dev container that named no provider at all got none, instead of
+   falling back to ACC's default.
+4. A provider Dave forced in ACC could silently lose to a project's own
+   `.claude/settings.json` or `.claude/settings.local.json`, since nothing
+   stopped the project's own files from naming a different one.
+5. A custom Vertex project that left its project ID blank lost the
+   default's project ID entirely, instead of falling back to it.
+6. The default Vertex project ID had three disagreeing sources: ACC's own
+   environment, the private defaults file, and a hard-coded placeholder,
+   with no single order among them.
+
+This milestone fixes all six and gives the Settings page its own "Model
+provider" section for the default. Dave decided on 2026-12-24 at 03:51 UTC
+that ACC builds the Vertex provider only; the data model still leaves room
+for a later kind (spec section 6.14, item 4).
+
+1. A project's `provider_json` column now holds one of three shapes. `null`
+   means "own setup": the project's own dev container or its own Claude
+   settings decide, which is a change from Phase 2, where `null` meant the
+   default. `{"kind":"default"}` forces ACC's default provider even over the
+   project's own files. `{"kind":"vertex","env":{...},"model"?}` forces a
+   specific Vertex project and region, merged over the default's env for any
+   field it leaves out. `src/server/providers/store.ts`'s
+   `parseProviderJson` and `providerJsonFor` are the only places that read or
+   build this column now; the duplicate parsers that used to live in
+   `src/server/sessions/environment.ts` and
+   `src/server/project-settings/service.ts` are gone.
+2. `src/shared/providers.ts` holds the types both the server and the web
+   client import: `PROVIDER_VARS`, `ProviderKind`, `ProviderSetting`,
+   `Provider`, and `DetectedProvider`. The data model already recognizes a
+   non-Vertex provider's markers, without building one. `NON_VERTEX_MARKERS`
+   and `SECRET_PROVIDER_VARS` are what let it.
+3. `src/server/providers/detect.ts`'s `detectOwnProvider` combines a dev
+   container's resolved environment, its devcontainer metadata's
+   `remoteEnv`, and the parsed `.claude/settings.json` and
+   `.claude/settings.local.json` files into one `DetectedProvider`, with the
+   local settings file winning over the project settings file, which wins
+   over `remoteEnv`, which wins over the container's own environment, for
+   the same variable. `readOwnProvider` does the same from disk, with a
+   symlink-escape guard and a 256 KB file-size cap, for the Project settings
+   page's static view. `devcontainerProviderNames` reads a devcontainer.json
+   file's text for a future Add Project preview (milestone M36b): it reports
+   only variable names, not dev container's actual values, describes
+   `${localEnv:NAME:default}` instead of resolving it, names a Docker
+   Compose dev container's provider as unknown, and redacts a secret
+   variable's value.
+4. `src/server/sessions/environment.ts`'s `buildSessionEnv` now also returns
+   `forcedEnv`. `src/server/sessions/manager.ts` passes `forcedEnv` as
+   `Options.settings.env`, the SDK's flag-tier settings, whenever ACC forces
+   the default provider or a specific Vertex project. The SDK's own
+   documentation for `Options.settings` states that the flag tier has "the
+   highest priority among user-controlled settings," ahead of the project's
+   own settings files; `test/claude-env-precedence.test.ts` (below) checks
+   this against a real Claude Code CLI rather than trusting the comment
+   alone. This is what stops a project's own `.claude/settings.json` from
+   silently overriding a provider Dave forced in ACC.
+5. `src/server/sessions/runtime-port.ts`'s `adaptRuntimeManager` now passes
+   a repo dev container's `providerEnv` through as `inheritedEnv` on the
+   session-layer `RuntimeHandle`. Before this milestone, `inheritedEnv` was
+   always empty. As a result, a dev container's own provider never reached
+   the session. The old code called `adaptRuntimeHandle(h)` with no second
+   argument. `src/server/runtime/manager.ts`'s `providerEnvFromContainer`
+   builds that value from `docker inspect`'s reported environment and the
+   devcontainer metadata's `remoteEnv`, skipping any value that still holds
+   an unresolved `${...}` substitution.
+6. `src/server/accounts/provider-settings.ts` is the Settings page's "Model
+   provider" section: `GET /api/settings/provider` and
+   `PUT /api/settings/provider` (`src/server/accounts/routes.ts`). The view
+   reports a `source` of `saved`, `private-defaults`, `acc-environment`, or
+   `placeholder` (`Settings.defaultProviderSource`,
+   `src/server/settings.ts`), matching the fallback order in spec section
+   6.14, item 2. Saving refuses the placeholder project ID
+   `your-gcp-project` by name, the same refusal the NAS and account sections
+   already use for their own placeholders. `src/web/pages/AccountSettings.tsx`'s
+   `ProviderSection` is the page's React half.
+7. The Project settings page's own "Account, provider, and remote" section
+   (`src/web/pages/ProjectSettingsPage.tsx`) now offers three radio options
+   instead of two: the project's own setup, the default provider, and
+   another Vertex project. The "own setup" option's hint names what ACC
+   actually detected, through `ownSetupHint`, instead of describing the
+   mechanism in the abstract.
+
+### Tests
+
+1. `test/provider-detect.test.ts` covers `detectOwnProvider`'s merge and
+   model precedence, `readOwnProvider`'s file reads, its symlink-escape and
+   oversized-file refusals, and `devcontainerProviderNames`'s JSONC parsing,
+   `${localEnv:...}` description, Compose detection, and secret redaction.
+2. `test/provider-settings.test.ts` covers the Settings page's provider
+   routes: the placeholder refusal, a real save, the `source` field through
+   all four fallback layers, and that Fastify's `additionalProperties:false`
+   schema silently strips an unrecognized field rather than rejecting the
+   request, the same as every other PUT route in this codebase.
+3. `test/session-parts.test.ts` and `test/sessions.test.ts` cover
+   `buildSessionEnv` and the full session manager: a forced provider riding
+   `Options.settings.env`, a repo dev container's own provider and model
+   winning with no forced settings, a repo dev container that names nothing
+   falling back to the default, and an ACC container's own Claude settings
+   files naming a provider without ACC forcing one.
+4. `test/claude-env-precedence.test.ts` is gated behind `ACC_HOOK_E2E=1`. It
+   runs the real Linux Claude Code CLI ACC ships
+   (`@anthropic-ai/claude-agent-sdk-linux-x64`) with a deliberately closed
+   `ANTHROPIC_BASE_URL`. The first network request then fails fast, well
+   after a `SessionStart` command hook already ran and wrote the env it saw
+   to a file. It checks that the local settings file's env wins over the
+   project settings file's env, and that flag-tier settings
+   (`Options.settings.env`) win over both files, in the actual environment a
+   real CLI resolves. It starts no Docker container and needs no Vertex
+   call to succeed.

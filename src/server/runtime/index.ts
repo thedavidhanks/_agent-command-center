@@ -71,13 +71,19 @@ export function createRuntimeManager(o: CreateRuntimeOptions): RuntimeManager {
     definitionsDir: env.ACC_DEFINITIONS_DIR || path.join(o.config.accRepoDir, 'containers'),
     runnerContextDir: path.join(root, 'containers', 'acc-runner'),
     baseImage: env.ACC_RUNNER_IMAGE || 'acc-runner:latest',
-    // Spec sections 2 and 6.14, item 2.
-    providerDefaults: () => ({
-      CLAUDE_CODE_USE_VERTEX: '1',
-      ANTHROPIC_VERTEX_PROJECT_ID: o.config.vertexProjectId ?? o.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
-      CLOUD_ML_REGION: o.config.vertexRegion,
-      ANTHROPIC_MODEL: o.settings.get('models.opus'),
-    }),
+    // Spec sections 2 and 6.14, item 2. Settings already resolves the default
+    // Vertex project ID and region in order: a saved value, the private
+    // defaults file, ACC's own environment, then the placeholder, so this
+    // reads only the settings value instead of ACC's environment directly.
+    providerDefaults: () => {
+      const env = o.settings.get('sessions.defaultProvider').env;
+      return {
+        CLAUDE_CODE_USE_VERTEX: '1',
+        ANTHROPIC_VERTEX_PROJECT_ID: env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
+        CLOUD_ML_REGION: env.CLOUD_ML_REGION ?? 'global',
+        ANTHROPIC_MODEL: o.settings.get('models.opus'),
+      };
+    },
     // The GitHub login and commit identity of each account (milestone M23). The repo
     // ships no real one; Dave's come from Settings, which a private defaults file
     // or a saved setting can fill in (spec section 12, item 70).

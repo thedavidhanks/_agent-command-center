@@ -5,19 +5,12 @@
 // would leak unrelated variables into the project's container (spike
 // section 3).
 import type { Account } from '../../shared/types.js';
+import { PROVIDER_VARS, type DetectedProvider, type Provider, type ProviderSetting } from '../../shared/providers.js';
 import { isPlaceholderLogin } from '../settings.js';
 import type { RuntimeHandle } from './runtime-port.js';
 
-/** A project's model provider (spec section 6.14, item 1). */
-export interface Provider {
-  /** Provider variables, such as CLAUDE_CODE_USE_VERTEX. */
-  env: Record<string, string>;
-  /** The lead agent's model, or null to use the model rules. */
-  model?: string | null;
-}
-
-/** The provider variables named in spec section 6.14, item 3. */
-export const PROVIDER_VARS = ['CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_VERTEX_PROJECT_ID', 'CLOUD_ML_REGION', 'ANTHROPIC_MODEL'];
+export type { Provider } from '../../shared/providers.js';
+export { PROVIDER_VARS } from '../../shared/providers.js';
 
 export interface GitIdentity {
   /** The GitHub login, such as `your-personal-login`. */
@@ -34,10 +27,16 @@ export interface ModelIds {
 
 export interface SessionEnvInput {
   handle: RuntimeHandle;
-  /** The project's own provider, or null when it has none. */
-  projectProvider: Provider | null;
+  /** The project's stored provider choice: own, default, or vertex (spec section 6.14, item 3). */
+  projectProvider: ProviderSetting;
   /** The default provider from settings (spec section 6.14, item 2). */
   defaultProvider: Provider;
+  /**
+   * What ACC detected in the project's own dev container and Claude settings
+   * files, for a "own" choice. Null when ACC did not read them, such as for
+   * a project stored in an ACC volume (spec section 6.14, item 3).
+   */
+  ownFiles: DetectedProvider | null;
   models: ModelIds;
   /** `CLAUDE_CODE_SUBAGENT_MODEL`. An alias such as `sonnet` maps to the Sonnet ID. */
   subagentModel: string;
@@ -50,10 +49,25 @@ export interface SessionEnvInput {
 export interface SessionEnv {
   /** Variables for the Claude process in the container. */
   env: Record<string, string>;
+  /**
+   * The subset of `env` that must also ride in `Options.settings.env`, the
+   * SDK's flag-tier settings, so it beats the project's own
+   * `.claude/settings.json` and `.claude/settings.local.json` env (spec
+   * section 6.14, item 3, bug fix: a provider Dave forces in ACC used to lose
+   * silently to the project's own settings files). Empty when ACC forces
+   * nothing, which is the normal "own setup" case.
+   */
+  forcedEnv: Record<string, string>;
   /** The provider's model, when the provider names one. */
   providerModel: string | null;
-  /** Where the provider came from, for the conversation's record. */
-  providerSource: 'project' | 'container' | 'default';
+  /**
+   * Where the provider came from, for the conversation's record. "project"
+   * and "default-forced" are forced choices Dave made in ACC. "container" and
+   * "project-files" are an "own setup" project whose dev container or Claude
+   * settings name a provider. "default" is an "own setup" project where
+   * nothing names one, so ACC uses the default provider.
+   */
+  providerSource: 'project' | 'default-forced' | 'container' | 'project-files' | 'default';
   /**
    * True when ACC left out the commit identity because the account's
    * identity is still the ship-time placeholder (milestone M23, upgrade
@@ -72,27 +86,50 @@ export function resolveModelAlias(model: string, models: ModelIds): string {
 
 export function buildSessionEnv(input: SessionEnvInput): SessionEnv {
   const env: Record<string, string> = {};
+  const forcedEnv: Record<string, string> = {};
   let providerModel: string | null = null;
   let providerSource: SessionEnv['providerSource'];
 
-  if (input.projectProvider) {
-    Object.assign(env, input.projectProvider.env);
-    providerModel = input.projectProvider.model ?? null;
+  if (input.projectProvider.kind === 'vertex') {
+    // A custom Vertex provider Dave set on the project, merged over the
+    // default's env so a field it leaves out (such as a blank project ID)
+    // still gets the default's value (spec section 6.14, item 3).
+    const merged = { ...input.defaultProvider.env, ...input.projectProvider.env };
+    Object.assign(env, merged);
+    Object.assign(forcedEnv, merged);
+    providerModel = input.projectProvider.model ?? input.defaultProvider.model ?? null;
     providerSource = 'project';
-  } else if ((input.handle.kind ?? 'acc') === 'devcontainer') {
-    // A repo dev container keeps its own provider (spec section 6.14, item 3).
-    // Variables in the container's own environment reach the process through
-    // docker exec. Values from remoteEnv come through inheritedEnv.
-    for (const k of PROVIDER_VARS) {
-      const v = input.handle.inheritedEnv?.[k];
-      if (v !== undefined) env[k] = v;
-    }
-    providerModel = input.handle.inheritedEnv?.ANTHROPIC_MODEL ?? null;
-    providerSource = 'container';
-  } else {
+  } else if (input.projectProvider.kind === 'default') {
+    // The default provider, forced even over the project's own dev container
+    // or Claude settings (spec section 6.14, item 3).
     Object.assign(env, input.defaultProvider.env);
+    Object.assign(forcedEnv, input.defaultProvider.env);
     providerModel = input.defaultProvider.model ?? null;
-    providerSource = 'default';
+    providerSource = 'default-forced';
+  } else {
+    // "own": the project's own dev container or Claude settings decide. ACC
+    // forces nothing, so the project's own files win naturally through the
+    // SDK's settingSources. A repo dev container's remoteEnv is the one
+    // exception: docker exec does not inherit it on its own, so ACC still
+    // passes along what the container already names (inheritedEnv).
+    const own = input.ownFiles;
+    if (own?.named) {
+      providerModel = own.model;
+      providerSource = (input.handle.kind ?? 'acc') === 'devcontainer' ? 'container' : 'project-files';
+      if ((input.handle.kind ?? 'acc') === 'devcontainer') {
+        for (const k of PROVIDER_VARS) {
+          const v = input.handle.inheritedEnv?.[k];
+          if (v !== undefined) env[k] = v;
+        }
+      }
+    } else {
+      // Nothing names a provider, including a repo dev container that names
+      // none, so ACC falls back to the default provider (spec section 6.14,
+      // item 3, bug fix: this case used to get no provider at all).
+      Object.assign(env, input.defaultProvider.env);
+      providerModel = input.defaultProvider.model ?? null;
+      providerSource = 'default';
+    }
   }
 
   // The model rules apply to every session, even in a repo dev container
@@ -123,25 +160,7 @@ export function buildSessionEnv(input: SessionEnvInput): SessionEnv {
     }
   }
 
-  return { env, providerModel, providerSource, identityOmitted };
-}
-
-/** Parses a project's provider_json column. Returns null when it is empty or malformed. */
-export function parseProvider(json: string | null): Provider | null {
-  if (!json) return null;
-  try {
-    const v = JSON.parse(json) as { env?: unknown; model?: unknown };
-    if (!v || typeof v !== 'object') return null;
-    const env: Record<string, string> = {};
-    if (v.env && typeof v.env === 'object') {
-      for (const [k, val] of Object.entries(v.env as Record<string, unknown>)) {
-        if (typeof val === 'string' && /^[A-Z_][A-Z0-9_]*$/.test(k)) env[k] = val;
-      }
-    }
-    return { env, model: typeof v.model === 'string' ? v.model : null };
-  } catch {
-    return null;
-  }
+  return { env, forcedEnv, providerModel, providerSource, identityOmitted };
 }
 
 /** Names whose values must never reach logs or the database. */

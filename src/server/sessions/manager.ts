@@ -26,9 +26,11 @@ import type { Db } from '../db/index.js';
 import type { Settings } from '../settings.js';
 import { baselineDenyRules, checkBaseline } from '../prompts/baseline.js';
 import type { PromptBroker } from '../prompts/broker.js';
+import { parseProviderJson } from '../providers/store.js';
+import { readOwnProvider } from '../providers/detect.js';
 import { BinaryDelivery } from './binary.js';
 import { CliDockerClient, type DockerClient } from './docker.js';
-import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type GitIdentity } from './environment.js';
+import { buildSessionEnv, redactEnv, resolveModelAlias, type GitIdentity } from './environment.js';
 import { HelperTracker } from './helpers.js';
 import { AsyncQueue } from './message-queue.js';
 import { dockerRepoStateReader, EMPTY_REPO_STATE, type RepoState, type RepoStateReader } from './repo-state.js';
@@ -448,10 +450,22 @@ export class SessionManager {
     }
 
     const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+    const providerSetting = parseProviderJson(project.providerJson);
+    // "own setup" reads the project's own dev container and Claude settings
+    // files, so ACC can tell one that names a provider from one that names
+    // none (spec section 6.14, item 3). ACC can't read a volume project's
+    // files from outside its container yet, a known gap.
+    const ownFiles =
+      providerSetting.kind === 'own' && project.storage !== 'volume'
+        ? readOwnProvider(project.containerPath, project.containerPath, {
+            containerEnv: (handle.kind ?? 'acc') === 'devcontainer' ? handle.inheritedEnv : undefined,
+          })
+        : null;
     const envResult = buildSessionEnv({
       handle,
-      projectProvider: parseProvider(project.providerJson),
+      projectProvider: providerSetting,
       defaultProvider: settings.get('sessions.defaultProvider'),
+      ownFiles,
       models,
       subagentModel: settings.get('sessions.subagentModel'),
       account: project.account,
@@ -465,9 +479,11 @@ export class SessionManager {
       );
     }
 
-    // A pin overrides the model rules (spec section 6.20, item 11).
-    const chosen =
-      row.model ?? task?.modelPin ?? project.modelPin ?? envResult.providerModel ?? (envResult.providerSource === 'container' ? null : models.opus);
+    // A pin overrides the model rules (spec section 6.20, item 11). An "own
+    // setup" project with no pin and no named model stays on Claude Code's
+    // own choice, instead of ACC forcing Opus onto it.
+    const ownSetupNoPin = envResult.providerSource === 'container' || envResult.providerSource === 'project-files';
+    const chosen = row.model ?? task?.modelPin ?? project.modelPin ?? envResult.providerModel ?? (ownSetupNoPin ? null : models.opus);
     const model = chosen ? resolveModelAlias(chosen, models) : undefined;
 
     const repo = project.hasGit ? await this.repoState(handle, cwd) : EMPTY_REPO_STATE;
@@ -508,6 +524,11 @@ export class SessionManager {
       cwd,
       ...(model ? { model } : {}),
       env: envResult.env,
+      // A forced provider (Dave's "default" or "vertex" choice) rides in the
+      // flag-tier settings too, so it beats the project's own
+      // .claude/settings.json and .claude/settings.local.json env instead of
+      // silently losing to them (spec section 6.14, item 3, bug fix).
+      ...(Object.keys(envResult.forcedEnv).length > 0 ? { settings: { env: envResult.forcedEnv } } : {}),
       // Spec section 6.7, item 16, and section 6.6, item 4.
       permissionMode: 'acceptEdits',
       settingSources: ['user', 'project', 'local'],

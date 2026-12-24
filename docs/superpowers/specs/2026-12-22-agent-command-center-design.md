@@ -991,21 +991,53 @@ for them. They would apply to every project, whether or not it uses git.
 
 ### 6.14 Model providers
 
-1. Each project stores a provider. The provider is a set of environment
-   variables and a model name.
-2. The default provider is Vertex: `CLAUDE_CODE_USE_VERTEX=1`,
-   `ANTHROPIC_VERTEX_PROJECT_ID=rice-tti-pocs`, `CLOUD_ML_REGION=global`, and
-   the model `claude-opus-5-5`.
-3. A project with its own dev container inherits that container's provider
-   variables, unless Dave sets a provider on the project. The provider
-   variables are `CLAUDE_CODE_USE_VERTEX`, `ANTHROPIC_VERTEX_PROJECT_ID`,
-   `CLOUD_ML_REGION`, and `ANTHROPIC_MODEL`.
+Dave asked on 2026-12-24 at 03:49 UTC for a default model provider that a
+project can override. He also asked that an existing project keep using
+whatever its own dev container or its own Claude settings already name, and
+that the Settings page let him change the default provider later.
+
+1. A project's provider is one of three choices. The first choice is the
+   project's own setup. Under this choice, the project's own dev container
+   or its own Claude settings files name a provider, and ACC leaves that
+   provider alone. The second choice is ACC's default provider, forced even
+   over the project's own files. The third choice is a specific Vertex
+   project and region, forced over the project's own files and merged over
+   the default provider's environment variables for any field the project
+   leaves out. A project with no provider recorded in ACC's database uses
+   the first choice, its own setup. This is a change from Phase 2: a project
+   with no provider recorded used to mean the default provider.
+2. ACC's default provider is Vertex. It sets `CLAUDE_CODE_USE_VERTEX=1`, a
+   Vertex project ID, a region, and the model `claude-opus-5-5`. The project
+   ID and the region each come from the first of these sources that supplies
+   one. The first source is a value Dave saved on the Settings page. The
+   second source is the private defaults file, which `ACC_PRIVATE_DEFAULTS`
+   names. The third source is ACC's own environment, through the
+   `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` variables the app
+   itself was started with. The fourth source is a placeholder, either
+   `your-gcp-project` for the project ID or `global` for the region.
+3. When a project's provider is its own setup, ACC detects what that setup
+   names instead of guessing. For a project running in its own dev
+   container, ACC reads the container's own resolved environment and the
+   `remoteEnv` entries from its devcontainer metadata. For any project, ACC
+   also reads its `.claude/settings.json` and `.claude/settings.local.json`
+   files. When more than one of these sources names the same variable, the
+   local settings file wins over the project settings file, which wins over
+   the container's `remoteEnv`, which wins over the container's own
+   environment. A project whose own setup names no provider at all falls
+   back to ACC's default provider. As a result, a repo dev container or a
+   set of Claude settings that never names a provider still gets one. When
+   ACC forces the default provider or a specific Vertex project, ACC sends
+   that choice both as plain environment variables and as the Claude Code
+   CLI's flag-tier settings. Claude Code resolves the flag-tier settings
+   after the project's own settings files. As a result, the project's own
+   files cannot override a provider ACC forces this way.
 3a. ACC always passes its model-rule variables from section 6.20, even to a
    repo dev container. Those variables are `CLAUDE_CODE_SUBAGENT_MODEL` and
    the three `ANTHROPIC_DEFAULT_*_MODEL` variables.
-4. The data model supports a later "Anthropic-compatible server" provider with
-   `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, and a model name. Phase 2
-   builds only the Vertex provider.
+4. The data model supports a later provider kind, such as an
+   Anthropic-compatible server with `ANTHROPIC_BASE_URL`,
+   `ANTHROPIC_AUTH_TOKEN`, and a model name. Dave chose Vertex only for now,
+   on 2026-12-24 at 03:51 UTC. ACC builds only the Vertex provider.
 
 ### 6.15 Importing host conversations
 
@@ -1076,7 +1108,10 @@ builder runs that skill when building the front end.
 6. **Catalog.** Described in section 6.12.
 7. **Settings.** Holds the NAS details, the GitHub account status, the login
    status of each runtime, the sign-in reminder hours, and the daily limit on
-   judge runs.
+   judge runs. Its **Model provider** section holds the default provider's
+   Vertex project ID and region (section 6.14, item 2). A project's own
+   provider choice lives on that project's settings page instead (section
+   6.12, item 4), not here.
 8. **Review.** Shows warning signs, findings, and proposed changes. Section
    6.19 describes it.
 
@@ -1304,16 +1339,20 @@ Dave chose these fixed rules on 2026-12-22 as the starting framework.
     2. Otherwise ACC uses the task's pin, when there is one.
     3. Otherwise ACC uses the project's pin, when there is one.
     4. Otherwise ACC uses the model that the session's provider sets, when
-       one is set. ACC picks the provider from three sources, in this
-       order:
-       1. ACC uses the project's own provider, when the project has one.
-       2. Otherwise, when the project runs in its repository's own dev
-          container, ACC uses that container's `ANTHROPIC_MODEL` setting.
-       3. Otherwise, ACC uses its default provider.
-    5. Otherwise ACC uses the default lead model, Opus, unless the session's
-       provider came from sub-item 2 above, the project's own dev container.
-       In that case ACC passes no model, and the container's own setting
-       decides.
+       one is set. The provider comes from the project's three choices in
+       section 6.14, item 1.
+       1. When the project forces a specific Vertex project, ACC uses the
+          model that choice names, or the default provider's model when
+          that choice names none.
+       2. When the project forces ACC's default provider, ACC uses the
+          default provider's model.
+       3. When the project uses its own setup, ACC uses the model its dev
+          container or its own Claude settings name, when they name one.
+    5. Otherwise ACC uses the default lead model, Opus, unless the
+       session's provider came from sub-item 3 above and the project's own
+       setup named a provider but no model. In that case ACC passes no
+       model, and the project's own dev container or Claude settings decide
+       it on their own.
 
 #### Usage records
 
@@ -1747,6 +1786,15 @@ An agent built and tested the dev container on the Windows desktop.
    instead. Dave also decided on 2026-12-23 that ACC does not rewrite the
    git history that carries his earlier, real personal data. He chose to
    leave that history as it is.
+
+   Section 6.14, item 2, gives the default Vertex project ID and region a
+   third source besides a saved value and the private defaults file: the
+   `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` variables that ACC
+   itself was started with. On Dave's own daily instance, that variable
+   already carries his real project ID. As a result, a newly added project
+   can pick up his real value without his typing it into either the settings
+   page or the private defaults file. This still ends at the placeholder in
+   the public repository. Nothing sets that variable there.
 
 ## 11. Left to the builder
 
@@ -2303,3 +2351,19 @@ which names the work that added it.
 136. Section 6.20, item 11, describes the order in which a session picks its
      lead model. That order, including a project's pin winning over the
      provider's model, is the builder's call. Dave has not decided on it.
+137. Section 6.14, item 3, describes ACC sending a forced provider through
+     both plain environment variables and the Claude Code CLI's flag-tier
+     settings. As a result, a project's own settings files cannot override
+     it. Using the flag-tier settings for this is the builder's call. Dave
+     has not decided on it.
+138. Section 6.14, item 3, describes ACC detecting a project's own provider
+     only from its dev container's resolved environment and its own
+     `.claude/settings.json` and `.claude/settings.local.json` files, never
+     from a running session's actual network traffic or its model's
+     answers. This file-only detection is the builder's call. Dave has not
+     decided on it.
+139. Section 6.14, item 2, describes the order in which ACC picks the
+     default Vertex project ID and region: a value Dave saved, then the
+     private defaults file, then ACC's own environment, then the
+     placeholder. That order is the builder's call. Dave has not decided on
+     it.

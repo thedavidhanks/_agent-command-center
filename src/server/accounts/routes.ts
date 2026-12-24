@@ -8,6 +8,7 @@ import type { Settings } from '../settings.js';
 import type { GhVolumeService } from './gh-volumes.js';
 import { identitySettingsView, placeholderWarnings, updateIdentity, updateOwnerMap, type IdentityPatch } from './identity-settings.js';
 import { MAX_GUIDANCE, modelSettingsView, updateModelSettings } from './model-settings.js';
+import { providerSettingsView, updateProviderSettings, type ProviderSettingsInput } from './provider-settings.js';
 
 export interface AccountRoutesOptions {
   settings: Settings;
@@ -85,6 +86,30 @@ export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (ap
 
   // The upgrade-safety warning for Settings and Home (milestone M23, spec section 12, item 70).
   app.get('/api/settings/placeholders', async () => placeholderWarnings(settings, store));
+
+  // The default model provider (spec sections 6.14 and 6.16). A value Dave
+  // saves here always wins over the private defaults file and ACC's own
+  // environment. Only Vertex is built; Dave chose Vertex only for now on
+  // 2026-12-24, 03:51 UTC (spec section 6.14, item 4).
+  app.get('/api/settings/provider', async () => providerSettingsView(settings));
+  app.put<{ Body: ProviderSettingsInput }>(
+    '/api/settings/provider',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['kind', 'projectId', 'region'],
+          properties: {
+            kind: { type: 'string', enum: ['vertex'] },
+            projectId: { type: 'string', maxLength: 63 },
+            region: { type: 'string', maxLength: 40 },
+          },
+        },
+      },
+    },
+    async (req) => updateProviderSettings(settings, req.body),
+  );
 
   if (!ghVolumes) return;
 

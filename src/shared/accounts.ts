@@ -50,6 +50,22 @@ export interface IdentitySettingsView {
   placeholders: { personal: boolean; work: boolean };
 }
 
+// ---- The default model provider (spec sections 6.14 and 6.16) ----------------------------
+
+/**
+ * The "Model provider" section's view. `source` says where the current
+ * project ID and region come from, before any value Dave saves wins over
+ * everything else (spec section 6.14, item 2).
+ */
+export interface ProviderSettingsView {
+  kind: 'vertex';
+  projectId: string;
+  region: string;
+  source: 'saved' | 'private-defaults' | 'acc-environment' | 'placeholder';
+  /** Whether the project ID is still the ship-time placeholder `your-gcp-project`. */
+  isPlaceholder: boolean;
+}
+
 /**
  * The upgrade-safety warning for Settings and Home (milestone M23, spec
  * section 12, item 70). `messages` is ready to show as-is; `hasWarning` is a

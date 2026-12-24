@@ -7,7 +7,8 @@ import path from 'node:path';
 import type { spawn } from 'node:child_process';
 import { BinaryDelivery, locateBinary, platformFor, readSdkManifest } from '../src/server/sessions/binary.js';
 import type { DockerClient, ExecOptions, ExecResult } from '../src/server/sessions/docker.js';
-import { buildSessionEnv, parseProvider, redactEnv, resolveModelAlias, type SessionEnvInput } from '../src/server/sessions/environment.js';
+import { buildSessionEnv, redactEnv, resolveModelAlias, type SessionEnvInput } from '../src/server/sessions/environment.js';
+import { parseProviderJson } from '../src/server/providers/store.js';
 import { AsyncQueue } from '../src/server/sessions/message-queue.js';
 import { parseRepoState } from '../src/server/sessions/repo-state.js';
 import { adaptRuntimeHandle, adaptRuntimeManager, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
@@ -49,8 +50,9 @@ describe('AsyncQueue', () => {
 describe('buildSessionEnv', () => {
   const base: SessionEnvInput = {
     handle: HANDLE,
-    projectProvider: null,
+    projectProvider: { kind: 'own', env: {}, model: null },
     defaultProvider: { env: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global' }, model: null },
+    ownFiles: null,
     models: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5' },
     subagentModel: 'sonnet',
     account: 'work',
@@ -58,9 +60,10 @@ describe('buildSessionEnv', () => {
     ghToken: 'tok',
   };
 
-  it('uses the default Vertex provider in an ACC container', () => {
+  it('uses the default Vertex provider in an ACC container with no own setup named', () => {
     const r = buildSessionEnv(base);
     expect(r.providerSource).toBe('default');
+    expect(r.forcedEnv).toEqual({});
     expect(r.env).toMatchObject({
       CLAUDE_CODE_USE_VERTEX: '1',
       ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
@@ -73,8 +76,13 @@ describe('buildSessionEnv', () => {
   });
 
   it('lets a repo dev container keep its own provider but still passes the model rules', () => {
-    const r = buildSessionEnv({ ...base, handle: { ...HANDLE, kind: 'devcontainer', inheritedEnv: { CLOUD_ML_REGION: 'us-east5', ANTHROPIC_MODEL: 'claude-x', OTHER: 'no' } } });
+    const r = buildSessionEnv({
+      ...base,
+      handle: { ...HANDLE, kind: 'devcontainer', inheritedEnv: { CLOUD_ML_REGION: 'us-east5', ANTHROPIC_MODEL: 'claude-x', OTHER: 'no' } },
+      ownFiles: { named: true, nonVertex: false, env: { CLOUD_ML_REGION: 'us-east5', ANTHROPIC_MODEL: 'claude-x' }, model: 'claude-x' },
+    });
     expect(r.providerSource).toBe('container');
+    expect(r.forcedEnv).toEqual({});
     expect(r.env.CLAUDE_CODE_USE_VERTEX).toBeUndefined();
     expect(r.env.CLOUD_ML_REGION).toBe('us-east5');
     expect(r.env.OTHER).toBeUndefined();
@@ -82,14 +90,44 @@ describe('buildSessionEnv', () => {
     expect(r.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-4-5');
   });
 
-  it('prefers the project provider', () => {
-    const provider = parseProvider('{"env":{"CLAUDE_CODE_USE_VERTEX":"1","CLOUD_ML_REGION":"europe-west1","bad key":"x"},"model":"claude-sonnet-5-6"}');
+  it('falls back to the default provider when a repo dev container names no provider', () => {
+    const r = buildSessionEnv({ ...base, handle: { ...HANDLE, kind: 'devcontainer' }, ownFiles: { named: false, nonVertex: false, env: {}, model: null } });
+    expect(r.providerSource).toBe('default');
+    expect(r.env.CLAUDE_CODE_USE_VERTEX).toBe('1');
+    expect(r.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
+  });
+
+  it('uses an ACC container project\u2019s own Claude settings when they name a provider', () => {
+    const r = buildSessionEnv({ ...base, ownFiles: { named: true, nonVertex: false, env: { ANTHROPIC_VERTEX_PROJECT_ID: 'example-project' }, model: 'claude-x' } });
+    expect(r.providerSource).toBe('project-files');
+    expect(r.providerModel).toBe('claude-x');
+    expect(r.forcedEnv).toEqual({});
+    // ACC forces nothing of its own, trusting the project's own settings.json to win through settingSources.
+    expect(r.env.CLAUDE_CODE_USE_VERTEX).toBeUndefined();
+  });
+
+  it('forces the default provider over the project\u2019s own files, and puts it in forcedEnv too', () => {
+    const r = buildSessionEnv({
+      ...base,
+      handle: { ...HANDLE, kind: 'devcontainer', inheritedEnv: { ANTHROPIC_VERTEX_PROJECT_ID: 'other-project' } },
+      projectProvider: { kind: 'default', env: {}, model: null },
+    });
+    expect(r.providerSource).toBe('default-forced');
+    expect(r.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
+    expect(r.forcedEnv.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
+  });
+
+  it('prefers a custom project provider, merged over the default\u2019s env for a field it leaves out', () => {
+    const provider = parseProviderJson('{"kind":"vertex","env":{"CLAUDE_CODE_USE_VERTEX":"1","CLOUD_ML_REGION":"europe-west1","bad key":"x"},"model":"claude-sonnet-5-6"}');
     const r = buildSessionEnv({ ...base, handle: { ...HANDLE, kind: 'devcontainer' }, projectProvider: provider });
     expect(r.providerSource).toBe('project');
     expect(r.env.CLOUD_ML_REGION).toBe('europe-west1');
+    // The custom provider leaves out the project ID, so the default's wins instead of being dropped (bug fix).
+    expect(r.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
+    expect(r.forcedEnv.ANTHROPIC_VERTEX_PROJECT_ID).toBe('your-gcp-project');
     expect(r.env['bad key']).toBeUndefined();
     expect(r.providerModel).toBe('claude-sonnet-5-6');
-    expect(parseProvider('not json')).toBeNull();
+    expect(parseProviderJson('not json')).toEqual({ kind: 'own', env: {}, model: null });
   });
 
   it('gives a project with no account no token and no identity', () => {

@@ -24,17 +24,19 @@ import type {
   ProjectPermissionRule,
   ProjectRule,
   ProjectSettingsView,
-  ProviderSetting,
   SettingsChangePreview,
   SettingsFileChange,
   SettingsFileView,
 } from '../../shared/creation.js';
 import type { EventBus } from '../../shared/events.js';
+import type { ProviderSetting } from '../../shared/providers.js';
 import type { Account, Project } from '../../shared/types.js';
 import type { CatalogService } from '../catalog/service.js';
 import { mergeBundles, normalizeRules, validateRule, validateRules } from '../catalog/rules.js';
 import type { Db } from '../db/index.js';
 import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
+import { readOwnProvider } from '../providers/detect.js';
+import { parseProviderJson, providerJsonFor, type ProviderInput } from '../providers/store.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { resolveSelection } from '../creation/selection.js';
 import type { Settings } from '../settings.js';
@@ -55,8 +57,6 @@ const CLAUDE_MD = 'CLAUDE.md';
 const MAX_FILE = 1024 * 1024;
 const TARGET_VALUE = /^[A-Za-z0-9._@:/-]{1,100}$/;
 const MODEL = /^[A-Za-z0-9._@:/[\]-]{1,100}$/;
-const GCP_PROJECT = /^[a-z][a-z0-9-]{4,61}[a-z0-9]$/;
-const REGION = /^[a-z0-9-]{2,40}$/;
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -177,7 +177,13 @@ export class ProjectSettingsService {
         ask: stringList(perms.ask),
         defaultMode: typeof perms.defaultMode === 'string' ? perms.defaultMode : null,
       },
-      provider: parseProvider(row.provider_json),
+      provider: parseProviderJson(row.provider_json),
+      // ACC can't read a volume project's files from outside its container yet (spec section 6.14, item 3, known gap).
+      ownProvider: isVolumeProject(project) ? null : readOwnProvider(project.containerPath, project.containerPath),
+      defaultProvider: {
+        projectId: this.deps.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
+        region: this.deps.settings.get('sessions.defaultProvider').env.CLOUD_ML_REGION ?? 'global',
+      },
       account: project.account,
       githubLogin: project.account === 'none' ? null : this.deps.settings.get('accounts.identities')[project.account].login,
       remote: project.gitRemote,
@@ -536,30 +542,18 @@ export class ProjectSettingsService {
     return { phoneAlertsEnabled: enabled, changes: before === enabled ? [] : [{ field: 'phoneAlertsEnabled', before, after: enabled }] };
   }
 
-  /** Sets the project's provider, or null for the default (spec section 6.14). Only Vertex is built now. */
-  setProvider(
-    projectId: number,
-    provider: { kind: 'vertex'; projectId?: string | null; region?: string | null; model?: string | null } | null,
-  ): { provider: ProviderSetting; changes: FieldChange[] } {
+  /**
+   * Sets the project's provider choice: "own" (the project's own dev
+   * container or Claude settings decide), "default" (ACC's default provider,
+   * forced), or "vertex" (a specific Vertex project, forced). Dave chose
+   * Vertex only for now on 2026-12-24, 03:51 UTC (spec section 6.14, item 4).
+   */
+  setProvider(projectId: number, provider: ProviderInput): { provider: ProviderSetting; changes: FieldChange[] } {
     this.project(projectId);
-    const before = parseProvider(this.row(projectId).provider_json);
-    let raw: string | null = null;
-    if (provider !== null) {
-      if (provider.kind !== 'vertex') throw new InvalidInputError('Only the Vertex provider is built now (spec section 6.14, item 4).');
-      const env: Record<string, string> = { CLAUDE_CODE_USE_VERTEX: '1' };
-      if (provider.projectId) {
-        if (!GCP_PROJECT.test(provider.projectId)) throw new InvalidInputError('The Vertex project ID is not valid.');
-        env.ANTHROPIC_VERTEX_PROJECT_ID = provider.projectId;
-      }
-      if (provider.region) {
-        if (!REGION.test(provider.region)) throw new InvalidInputError('The Vertex region is not valid.');
-        env.CLOUD_ML_REGION = provider.region;
-      }
-      if (provider.model && !MODEL.test(provider.model)) throw new InvalidInputError('The model name has a character that is not allowed.');
-      raw = JSON.stringify({ kind: 'vertex', env, ...(provider.model ? { model: provider.model } : {}) });
-    }
+    const before = parseProviderJson(this.row(projectId).provider_json);
+    const raw = providerJsonFor(provider);
     this.deps.db.prepare('UPDATE projects SET provider_json = ?, updated_at = ? WHERE id = ?').run(raw, new Date().toISOString(), projectId);
-    const after = parseProvider(raw);
+    const after = parseProviderJson(raw);
     this.changed(projectId, ['provider']);
     return { provider: after, changes: JSON.stringify(before) === JSON.stringify(after) ? [] : [{ field: 'provider', before, after }] };
   }
@@ -610,14 +604,3 @@ export function parseTargets(raw: string | null): ProductionTarget[] {
   }
 }
 
-function parseProvider(raw: string | null): ProviderSetting {
-  if (!raw) return { kind: 'default', env: {}, model: null };
-  try {
-    const p = JSON.parse(raw) as { env?: Record<string, unknown>; model?: unknown };
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === 'string') env[k] = v;
-    return { kind: 'vertex', env, model: typeof p.model === 'string' ? p.model : null };
-  } catch {
-    return { kind: 'default', env: {}, model: null };
-  }
-}

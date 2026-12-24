@@ -14,7 +14,7 @@ import { TrialSettingsSection } from './TrialSettings';
 import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
 import { BitbucketSection } from './BitbucketSettings';
 import { PushSection } from './PushSettings';
-import { AccountsSection, ModelsSection } from './AccountSettings';
+import { AccountsSection, ModelsSection, ProviderSection } from './AccountSettings';
 import { PlaceholderWarning } from './PlaceholderWarning';
 import { TerminalIcon } from '../components/icons';
 import { useTerminal } from '../terminal-store';
@@ -225,6 +225,7 @@ export function SettingsPage() {
           <HookSection />
           <GitHubSection />
           <AccountsSection />
+          <ProviderSection />
           <ModelsSection />
         </div>
         <div className="settings-side">

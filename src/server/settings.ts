@@ -184,10 +184,38 @@ export function privateDefaultsPath(dataDir: string, env: NodeJS.ProcessEnv = pr
   return env.ACC_PRIVATE_DEFAULTS?.trim() || path.join(dataDir, 'private-defaults.json');
 }
 
-/** Overlays a private defaults file onto the placeholder defaults. A missing file changes nothing. */
-function mergeDefaults(file: PrivateDefaultsFile | null): typeof DEFAULT_SETTINGS {
-  if (!file) return DEFAULT_SETTINGS;
+/**
+ * ACC's own environment, as a fallback for the default Vertex project ID and
+ * region when neither a saved setting nor the private defaults file names one
+ * (spec section 6.14, item 2, and section 12). context.ts passes ACC's own
+ * ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION here, outside Vitest.
+ */
+export interface ProviderEnvFallback {
+  vertexProjectId?: string | null;
+  vertexRegion?: string | null;
+}
+
+/**
+ * Overlays ACC's own environment and then a private defaults file onto the
+ * placeholder defaults, so the order for the default Vertex project ID is:
+ * a value Dave saved (handled in Settings.get), then the private defaults
+ * file, then ACC's own environment, then the ship-time placeholder.
+ */
+function mergeDefaults(file: PrivateDefaultsFile | null, envFallback: ProviderEnvFallback | null = null): typeof DEFAULT_SETTINGS {
+  if (!file && !envFallback?.vertexProjectId && !envFallback?.vertexRegion) return DEFAULT_SETTINGS;
   const out = { ...DEFAULT_SETTINGS };
+
+  if (envFallback?.vertexProjectId || envFallback?.vertexRegion) {
+    out['sessions.defaultProvider'] = {
+      ...DEFAULT_SETTINGS['sessions.defaultProvider'],
+      env: {
+        ...DEFAULT_SETTINGS['sessions.defaultProvider'].env,
+        ...(envFallback.vertexProjectId ? { ANTHROPIC_VERTEX_PROJECT_ID: envFallback.vertexProjectId } : {}),
+        ...(envFallback.vertexRegion ? { CLOUD_ML_REGION: envFallback.vertexRegion } : {}),
+      },
+    };
+  }
+  if (!file) return out;
 
   if (file.accounts) {
     const identities = { ...DEFAULT_SETTINGS['accounts.identities'] };
@@ -211,22 +239,29 @@ function mergeDefaults(file: PrivateDefaultsFile | null): typeof DEFAULT_SETTING
 
   if (file.vertexProjectId) {
     out['sessions.defaultProvider'] = {
-      ...DEFAULT_SETTINGS['sessions.defaultProvider'],
-      env: { ...DEFAULT_SETTINGS['sessions.defaultProvider'].env, ANTHROPIC_VERTEX_PROJECT_ID: file.vertexProjectId },
+      ...out['sessions.defaultProvider'],
+      env: { ...out['sessions.defaultProvider'].env, ANTHROPIC_VERTEX_PROJECT_ID: file.vertexProjectId },
     };
   }
 
   return out;
 }
 
+/** Where the default Vertex project ID comes from, when nothing Dave saved overrides it (spec section 6.14, item 2). */
+export type DefaultProviderSource = 'private-defaults' | 'acc-environment' | 'placeholder';
+
 export class Settings {
   private readonly defaults: typeof DEFAULT_SETTINGS;
+  /** Where the default provider's project ID comes from before any saved value (spec section 6.14, item 2). */
+  readonly defaultProviderSource: DefaultProviderSource;
 
   constructor(
     private readonly db: Db,
     privateDefaults: PrivateDefaultsFile | null = null,
+    envFallback: ProviderEnvFallback | null = null,
   ) {
-    this.defaults = mergeDefaults(privateDefaults);
+    this.defaults = mergeDefaults(privateDefaults, envFallback);
+    this.defaultProviderSource = privateDefaults?.vertexProjectId ? 'private-defaults' : envFallback?.vertexProjectId ? 'acc-environment' : 'placeholder';
   }
 
   get<K extends SettingKey>(key: K): SettingValue<K> {
@@ -239,6 +274,12 @@ export class Settings {
     } catch {
       return this.defaults[key];
     }
+  }
+
+  /** Whether Dave has saved a value for this key, as opposed to it coming from a default. */
+  hasSaved<K extends SettingKey>(key: K): boolean {
+    const row = this.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key);
+    return row !== undefined;
   }
 
   set<K extends SettingKey>(key: K, value: SettingValue<K>): void {
@@ -273,9 +314,7 @@ export class Settings {
       workIdentity: isPlaceholderLogin(identities.work.login),
       nasHost: this.get('nas.host') === DEFAULT_SETTINGS['nas.host'],
       nasUser: this.get('nas.user') === DEFAULT_SETTINGS['nas.user'],
-      vertexProjectId:
-        this.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ===
-        DEFAULT_SETTINGS['sessions.defaultProvider'].env.ANTHROPIC_VERTEX_PROJECT_ID,
+      vertexProjectId: isPlaceholderVertexProject(this.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID),
     };
   }
 }
@@ -291,4 +330,14 @@ export interface PlaceholderStatus {
 /** Whether a GitHub login is still one of the two ship-time placeholders. */
 export function isPlaceholderLogin(login: string): boolean {
   return login === DEFAULT_SETTINGS['accounts.identities'].personal.login || login === DEFAULT_SETTINGS['accounts.identities'].work.login;
+}
+
+/**
+ * Whether a Vertex project ID is still the ship-time placeholder
+ * `your-gcp-project` (spec section 6.14, item 2, and milestone M23). The
+ * Settings page's provider refusal and the upgrade-safety warning both use
+ * this, so the placeholder is refused and flagged the same way everywhere.
+ */
+export function isPlaceholderVertexProject(projectId: string | undefined): boolean {
+  return projectId === DEFAULT_SETTINGS['sessions.defaultProvider'].env.ANTHROPIC_VERTEX_PROJECT_ID;
 }

@@ -557,9 +557,23 @@ function ChangePanel({
 
 // ---- Database-only sections ----------------------------------------------------
 
+/**
+ * Describes what ACC detected in the project's own dev container and Claude
+ * settings files, for the "own setup" choice (spec section 6.14, item 3).
+ */
+function ownSetupHint(view: ProjectSettingsView): string {
+  const base = "ACC uses the provider that the project's dev container or Claude settings name. A project that names none uses the default provider.";
+  const own = view.ownProvider;
+  if (!own) return `${base} ACC can't show what it would detect yet. It can't read this project's files from outside its own container.`;
+  if (!own.named) return `${base} ACC found no provider named in this project's own Claude settings.`;
+  const names = Object.keys(own.env);
+  if (names.length === 0 && own.nonVertex) return `${base} ACC found a provider it does not build yet named in this project's own Claude settings.`;
+  return `${base} ACC found ${names.join(', ')} named in this project's own Claude settings.`;
+}
+
 function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
   const [account, setAccount] = useState<Account>(view.account);
-  const [kind, setKind] = useState<'default' | 'vertex'>(view.provider.kind);
+  const [kind, setKind] = useState<'own' | 'default' | 'vertex'>(view.provider.kind);
   const [prov, setProv] = useState({
     projectId: view.provider.env.ANTHROPIC_VERTEX_PROJECT_ID ?? '',
     region: view.provider.env.CLOUD_ML_REGION ?? '',
@@ -588,8 +602,10 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveProvider = () => {
-    const input: ProviderInput | null =
-      kind === 'default' ? null : { kind: 'vertex', projectId: prov.projectId.trim() || null, region: prov.region.trim() || null, model: prov.model.trim() || null };
+    const input: ProviderInput =
+      kind === 'vertex'
+        ? { kind: 'vertex', projectId: prov.projectId.trim() || null, region: prov.region.trim() || null, model: prov.model.trim() || null }
+        : { kind };
     provider.run(settingsApi.setProvider(view.projectId, input));
   };
 
@@ -646,14 +662,26 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
           <legend className="visually-hidden">Model provider</legend>
           <div className="choice-row">
             <label className="choice">
+              <input type="radio" name={`${id}-prov`} checked={kind === 'own'} onChange={() => setKind('own')} />
+              <span>The project&rsquo;s own setup</span>
+            </label>
+            <label className="choice">
               <input type="radio" name={`${id}-prov`} checked={kind === 'default'} onChange={() => setKind('default')} />
               <span>The default provider</span>
             </label>
             <label className="choice">
               <input type="radio" name={`${id}-prov`} checked={kind === 'vertex'} onChange={() => setKind('vertex')} />
-              <span>A Vertex project of its own</span>
+              <span>Another Vertex setup</span>
             </label>
           </div>
+          {kind === 'own' && <p className="hint">{ownSetupHint(view)}</p>}
+          {kind === 'default' && (
+            <p className="hint">
+              ACC uses Vertex project {view.defaultProvider.projectId} in region {view.defaultProvider.region}. This choice wins over the project&rsquo;s own
+              files.
+            </p>
+          )}
+          {kind === 'vertex' && <p className="hint">ACC uses the Vertex project, region, and model below. This choice wins over the project&rsquo;s own files.</p>}
           {kind === 'vertex' && (
             <div className="field-row">
               <div className="field">
