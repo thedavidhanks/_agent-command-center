@@ -457,6 +457,33 @@ The build agent adds its own defaults from section 8.5 below them.
 8. The build agent's message log lives at
    `docs/build/phase-8-messages.md`.
 
+The build agent made these calls during the build.
+
+9. Q3: a project whose remote is not on GitHub, Bitbucket, or a known NAS can
+   use any version-control account or none, like a folder with no remote. The
+   migration keeps such a project's old account.
+10. Step 0 has one more check. ACC builds its container image, `acc-runner`,
+    in the background when it is missing, because sign-in terminals and
+    account checks run from it.
+11. The development instance needs the Claude binary only for its own
+    processor type. The daily instance needs both.
+12. The Bitbucket form also asks for the Atlassian email, because Bitbucket's
+    API needs it. ACC reads the username from the API.
+13. An account that the migration made keeps its login volume or key files
+    when Dave removes it, because the development and daily instances share
+    them. ACC deletes only a volume or folder that it named for that account.
+14. Before the migration changes anything, ACC backs up the database and the
+    token files in its data folder. It refuses to start when a project's old
+    account can't be found, instead of dropping it.
+15. Changing a project's version-control account is refused while an agent
+    works in the project or its container is starting.
+16. Creating a new project needs a version-control account, because its
+    commits need an identity.
+17. ACC hands out no login for a project whose remote no longer fits its
+    account. The project page says so.
+18. A "personal" project with a Bitbucket remote migrates to no account,
+    because the old Bitbucket login was the work one.
+
 ## 11. Phase 8 acceptance
 
 Phase 8 is done when all of these pass.
