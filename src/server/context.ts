@@ -8,7 +8,7 @@ import { createAuthModule, type AuthModule } from './auth/index.js';
 import type { RuntimeExec, RuntimeSource } from './auth/runtime-exec.js';
 import type { Config } from './config.js';
 import { openDatabase, type Db } from './db/index.js';
-import { UnconfiguredDescriber, VertexDescriber, type ProjectDescriber } from './indexing/describer.js';
+import { VertexDescriber, type ProjectDescriber } from './indexing/describer.js';
 import { Indexer } from './indexing/indexer.js';
 import { PathTranslator } from './paths.js';
 import { ProjectsStore } from './projects-store.js';
@@ -65,6 +65,7 @@ import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 import { PushService } from './push/service.js';
 import { connectPushEvents } from './push/wiring.js';
+import { vertexTarget } from './vertex-target.js';
 import { createSetup, type SetupOptions, type SetupService } from './setup/index.js';
 
 export interface AppContext {
@@ -268,14 +269,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
 
   const describer =
     opts.describer ??
-    (config.vertexProjectId
-      ? new VertexDescriber({
-          projectId: config.vertexProjectId,
-          region: config.vertexRegion,
-          model: () => settings.get('models.haiku'),
-        })
-      : new UnconfiguredDescriber());
-
+    // The target follows the saved provider, and it is null under Vitest without ACC_LIVE=1.
+    new VertexDescriber({ target: () => vertexTarget(settings), model: () => settings.get('models.haiku') });
 
   // Tests never reach the real Docker daemon unless they inject a runner or
   // opt in with ACC_DOCKER_TESTS=1 (milestone M2).
@@ -587,7 +582,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       translator,
       dockerEnabled,
       // Outcomes wait for the correction classifier only when it can run (spec section 6.20, item 12.4).
-      classifierOn: () => review.settings().enabled && (opts.review?.classifier !== undefined || (!underTest && Boolean(config.vertexProjectId))),
+      classifierOn: () => review.settings().enabled && (opts.review?.classifier !== undefined || (!underTest && vertexTarget(settings) !== null)),
       network: opts.runtime?.network ?? null,
       log: opts.log,
     },

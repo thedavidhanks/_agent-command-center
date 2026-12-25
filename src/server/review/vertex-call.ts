@@ -10,7 +10,8 @@
 //      as structured outputs, and the Vertex project's organization policy
 //      rejects structured outputs for claude-opus-5-5 with a 400 (found by
 //      the live test on 2026-12-23). ACC checks the tool input itself instead.
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import type { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { VertexClients, type VertexTarget } from '../vertex-target.js';
 
 export interface StructuredTool {
   name: string;
@@ -37,26 +38,19 @@ export interface StructuredCallOutput {
   cacheCreationTokens: number;
 }
 
-export interface VertexTarget {
-  projectId: string;
-  region: string;
-}
-
 export class StructuredCaller {
-  private client: AnthropicVertex | null;
+  private readonly clients: VertexClients;
 
+  /** @param target A fixed target, or a function that names the current one at each call. */
   constructor(
-    private readonly target: VertexTarget | null,
-    client?: AnthropicVertex,
+    target: VertexTarget | null | (() => VertexTarget | null),
+    private readonly client?: AnthropicVertex,
   ) {
-    this.client = client ?? null;
+    this.clients = new VertexClients(typeof target === 'function' ? target : () => target);
   }
 
   private getClient(): AnthropicVertex {
-    if (this.client) return this.client;
-    if (!this.target) throw new Error('No Vertex project is set. Set ANTHROPIC_VERTEX_PROJECT_ID.');
-    this.client = new AnthropicVertex({ projectId: this.target.projectId, region: this.target.region });
-    return this.client;
+    return this.client ?? this.clients.get();
   }
 
   async call(input: StructuredCallInput): Promise<StructuredCallOutput> {

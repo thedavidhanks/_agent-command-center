@@ -77,7 +77,7 @@ export class VertexCorrectionClassifier implements CorrectionClassifier {
   }
 }
 
-/** Used under Vitest and when no Vertex project is set. Every call fails, so nothing is cached. */
+/** Used under Vitest. Every call fails, so nothing is cached. */
 export class UnavailableClassifier implements CorrectionClassifier {
   constructor(private readonly why: string) {}
   async classify(): Promise<ClassifyOutput> {
