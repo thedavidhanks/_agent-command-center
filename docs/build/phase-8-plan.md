@@ -43,6 +43,8 @@ Account routes:
     and `POST /api/accounts/image` builds it.
 14. `DELETE /api/accounts/:id/host-key` forgets a NAS account's trusted host
     key.
+15. `POST /api/remote-account` takes `{ remote }` and returns
+    `RemoteAccountMatch`. It is a POST so that a URL never lands in a log.
 
 Setup routes:
 

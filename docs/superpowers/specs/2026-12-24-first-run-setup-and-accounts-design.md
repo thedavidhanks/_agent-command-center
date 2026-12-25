@@ -59,6 +59,13 @@ Dave made these decisions on 2026-12-24 while this spec was written.
     GitHub, Bitbucket, or a known NAS can use any version-control account or
     none, like a folder with no remote. The migration keeps such a project's
     old account.
+14. Dave decided on 2026-12-25, in his R1 review, that the clone URL picks
+    the version-control account when he adds a project by git origin. For
+    example, `https://github.com/<login>/<repo>` picks the GitHub account
+    with that login. ACC picks it as soon as Dave types the URL. The owner
+    map still wins (section 5.5), and Dave can pick another account
+    afterwards. When no account matches the owner, the form says so and
+    fills in that login for a new account.
 
 ## 3. Concepts
 

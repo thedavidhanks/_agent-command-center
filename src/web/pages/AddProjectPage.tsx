@@ -23,7 +23,8 @@ import type {
   ProviderChoice,
   ProviderPreview,
 } from '../../shared/add-project';
-import type { AccountView, RemoteKind } from '../../shared/account-model';
+import type { AccountView, RemoteAccountMatch, RemoteKind } from '../../shared/account-model';
+import { accountsApi } from '../accounts-api';
 import { useAccounts } from '../accounts-store';
 import { addApi } from '../add-api';
 import { AccountPicker } from '../components/AccountPicker';
@@ -82,6 +83,8 @@ function useFormAccounts() {
   const [vc, setVc] = useState<string | null>(null);
   const [asana, setAsana] = useState<string | null>(null);
   const touched = useRef(false);
+  /** True while the URL, and not Dave, chose the account. */
+  const fromUrl = useRef(false);
 
   /** Runs a preview. When the suggestion changes the account, it runs the preview once more with it. */
   const previewWith = async <P extends { suggestedVcAccountId: string | null; remoteKind: RemoteKind }>(
@@ -97,15 +100,31 @@ function useFormAccounts() {
       accounts: latest.current ?? [],
     });
     if (fitted === current) return first;
+    fromUrl.current = fitted !== null;
     setVc(fitted);
     return run(fitted);
   };
 
   const pickVc = (id: string | null) => {
     touched.current = true;
+    fromUrl.current = false;
     setVc(id);
   };
-  return { accounts, vc, asana, pickVc, setAsana, previewWith };
+
+  /** A new URL decides the account again. An account that the old URL chose goes away at once. */
+  const urlChanged = () => {
+    touched.current = false;
+    if (fromUrl.current) setVc(null);
+    fromUrl.current = false;
+  };
+
+  /** Uses the account that fits the URL, unless Dave picked one after he typed the URL. */
+  const urlMatched = (id: string | null) => {
+    if (touched.current || id === null) return;
+    fromUrl.current = true;
+    setVc(id);
+  };
+  return { accounts, vc, asana, pickVc, setAsana, previewWith, urlChanged, urlMatched };
 }
 
 function accountsText(accounts: AccountView[] | null, vc: string | null, asana: string | null): string {
@@ -475,7 +494,7 @@ export function FolderTab({ status, onUseOrigin, onFinish }: { status: AddProjec
 export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFinish?: () => void }) {
   const [url, setUrl] = useState('');
   const [slug, setSlug] = useState('');
-  const { accounts, vc, asana, pickVc, setAsana, previewWith } = useFormAccounts();
+  const { accounts, vc, asana, pickVc, setAsana, previewWith, urlChanged, urlMatched } = useFormAccounts();
   const [provider, setProvider] = useState<ProviderFieldValue>(DEFAULT_PROVIDER_VALUE);
   const [providerSet, setProviderSet] = useState(false);
   const [preview, setPreview] = useState<AddClonePreview | null>(null);
@@ -489,8 +508,35 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
 
   // Until the server answers for this URL, the browser narrows the picker for the hosts that it knows.
   const current = preview && shownUrl === url.trim() ? preview : null;
+  const [match, setMatch] = useState<(RemoteAccountMatch & { url: string }) | null>(null);
+  const matched = match && match.url === url.trim() ? match : null;
   const guess = remoteKindOf(url, accounts ?? []);
-  const remote = current?.remoteKind ?? (guess.kind ? guess : ANY_REMOTE);
+  const remote = current?.remoteKind ?? matched?.remoteKind ?? (guess.kind ? guess : ANY_REMOTE);
+
+  // The URL picks the account as soon as Dave types it (Phase 8 spec section 2, item 14).
+  const applyMatch = useRef(urlMatched);
+  applyMatch.current = urlMatched;
+  const previewed = current !== null;
+  useEffect(() => {
+    const text = url.trim();
+    if (!text || previewed) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      accountsApi.match(text).then(
+        (m) => {
+          if (!live) return;
+          setMatch({ ...m, url: text });
+          applyMatch.current(m.suggestedVcAccountId);
+        },
+        // The preview matches the account again, so a failure here needs no message.
+        () => undefined,
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [url, previewed, accounts]);
 
   const input = (vcAccountId: string | null, asanaAccountId: string | null, prov: ProviderFieldValue | null) => ({
     url: url.trim(),
@@ -612,7 +658,10 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
             id={`${id}-url`}
             className="mono"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              urlChanged();
+            }}
             required
             maxLength={500}
             autoComplete="off"
@@ -640,7 +689,7 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
             Lowercase letters, digits, and dashes. The name also names the volume.
           </p>
         </div>
-        <AccountPicker group="vc" nested value={vc} onChange={useVc} remote={remote} suggestedId={current?.suggestedVcAccountId ?? null} />
+        <AccountPicker group="vc" nested value={vc} onChange={useVc} remote={remote} suggestedId={(current ?? matched)?.suggestedVcAccountId ?? null} owner={matched?.owner ?? null} />
         <AccountPicker group="asana" nested value={asana} onChange={useAsana} />
         <ProviderField
           name={`${id}-prov`}

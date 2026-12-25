@@ -706,6 +706,24 @@ test.describe('On a fresh instance', () => {
     await page.goto('/projects/add?tab=origin');
     await page.getByLabel('Clone URL').fill('https://git.example.invalid/team/tool.git');
     await expect(picker.locator('option')).toHaveText(['None', 'octo-office (GitHub)', 'Personal (GitHub)', 'Team repos (Bitbucket)']);
+
+    // The owner in the URL picks the account at once, before any preview (section 2, item 14).
+    const url = page.getByLabel('Clone URL');
+    await url.fill('https://github.com/Octo-Office/tool');
+    await expect(picker).toHaveValue(office.id);
+    // Another owner drops that choice, and the form offers to add an account for the owner.
+    await url.fill('https://github.com/octo-nobody/tool');
+    await expect(picker).toHaveValue('');
+    await expect(page.getByTestId('missing-account')).toContainText('octo-nobody');
+    await page.getByRole('button', { name: 'Add an account for version control' }).click();
+    await expect(page.getByTestId('vc-picker-add').getByLabel('GitHub login')).toHaveValue('octo-nobody');
+    // An account that Dave picks after the URL stays through the preview.
+    await url.fill('https://github.com/octo-office/tool');
+    await expect(picker).toHaveValue(office.id);
+    await picker.selectOption('');
+    await page.getByTestId('clone-preview').click();
+    await expect(page.getByTestId('clone-summary')).toBeVisible();
+    await expect(picker).toHaveValue('');
   });
 
   test('A sign-in that fails later shows the banner on every page and blocks a new project until it works again', async ({ page, request }) => {

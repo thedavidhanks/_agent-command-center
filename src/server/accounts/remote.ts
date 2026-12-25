@@ -23,13 +23,18 @@ export function remoteKind(remote: string | null, nasHosts: readonly string[]): 
   return { kind: null, supported: false };
 }
 
-/** The owner part of a GitHub or Bitbucket remote in lowercase, or null. */
-export function remoteOwner(remote: string | null): string | null {
+/** The owner part of a GitHub or Bitbucket remote as written, or null. */
+export function remoteOwnerText(remote: string | null): string | null {
   const kind = remoteKind(remote, []).kind;
   if (!remote || !kind) return null;
   const path = remote.trim().replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i, '').replace(/^[^/]*:\/?/, '');
   const owner = path.split('/')[0];
-  return owner && path.includes('/') ? owner.toLowerCase() : null;
+  return owner && path.includes('/') ? owner : null;
+}
+
+/** The owner part of a GitHub or Bitbucket remote in lowercase, or null. */
+export function remoteOwner(remote: string | null): string | null {
+  return remoteOwnerText(remote)?.toLowerCase() ?? null;
 }
 
 /**

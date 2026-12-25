@@ -14,6 +14,7 @@ export function AccountPicker({
   onChange,
   remote = ANY_REMOTE,
   suggestedId = null,
+  owner = null,
   nested = false,
   hint,
   problem = null,
@@ -25,6 +26,8 @@ export function AccountPicker({
   remote?: RemoteKind;
   /** The account that the server suggests from the owner map. */
   suggestedId?: string | null;
+  /** The owner in the clone URL. Without an account for it, the picker offers to add one. */
+  owner?: string | null;
   /** True inside another form. */
   nested?: boolean;
   /** The server's own sentence on why the picked account no longer fits. It replaces the page's shorter one. */
@@ -44,6 +47,7 @@ export function AccountPicker({
   const current = all.find((a) => a.id === value) ?? null;
   const misfit = current && !list.includes(current) ? current : null;
   const suggested = suggestedId ? (list.find((a) => a.id === suggestedId) ?? null) : null;
+  const missing = vc && !suggested && !value && owner && (remote.kind === 'github' || remote.kind === 'bitbucket') ? owner : null;
   const fresh = all.find((a) => a.id === created) ?? null;
   const label = vc ? 'Version control account' : 'Asana account';
   const kinds: readonly VcKind[] = remote.kind ? [remote.kind] : VC_KINDS;
@@ -113,6 +117,11 @@ export function AccountPicker({
           </button>
         </p>
       )}
+      {missing && accounts && (
+        <p className="hint" data-testid="missing-account">
+          No account matches the owner {missing} in this remote. Pick one that can read the repo, or add an account.
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -137,6 +146,7 @@ export function AccountPicker({
             key={adding}
             kind={adding}
             nested={nested}
+            start={missing && adding === remote.kind ? (adding === 'github' ? { login: missing } : { workspace: missing }) : null}
             onSaved={(a) => {
               setAdding(null);
               setCreated(a.id);

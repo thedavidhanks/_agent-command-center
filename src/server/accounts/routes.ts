@@ -117,6 +117,13 @@ export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (ap
   );
   app.delete<WithId>('/api/accounts/:id/host-key', async (req) => accounts.forgetHostKey(req.params.id));
 
+  // A POST, because a pasted URL can hold a token, and the server logs request URLs.
+  app.post<{ Body: { remote: string } }>(
+    '/api/remote-account',
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['remote'], properties: { remote: text(500) } } } },
+    async (req) => accounts.match(req.body.remote.trim()),
+  );
+
   // Which account an owner suggests (Phase 8 spec section 5.5).
   app.get('/api/accounts/owner-map', async () => ({ ownerMap: accounts.ownerMap() }));
   app.put<{ Body: { ownerMap: OwnerMap } }>(

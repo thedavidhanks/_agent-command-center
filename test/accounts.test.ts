@@ -502,3 +502,17 @@ describe('the setup screen follows account changes (Phase 8 spec section 3, item
     expect(seen).toEqual(['setup.changed']);
   });
 });
+
+describe('the account that a clone URL points to (Phase 8 spec section 2, item 14)', () => {
+  it('matches the owner without regard to case, and names an owner that has no account', async () => {
+    const a = await add({ kind: 'github', login: 'octo-club', commitName: 'Octo Cat', commitEmail: 'octo@example.com' });
+    const ask = (remote: string) => call('POST', '/api/remote-account', { remote });
+    const github = { kind: 'github', supported: true };
+    for (const url of ['https://github.com/octo-club/octo-club2', 'https://github.com/Octo-Club/notes.git', 'git@github.com:octo-club/notes.git']) {
+      expect((await ask(url)).body, url).toMatchObject({ suggestedVcAccountId: a.id, remoteKind: github });
+    }
+    expect((await ask('https://github.com/Octo-Nobody/notes')).body).toEqual({ suggestedVcAccountId: null, remoteKind: github, owner: 'Octo-Nobody' });
+    expect((await ask('https://github.com/octo-club')).body).toMatchObject({ suggestedVcAccountId: null, owner: null });
+    expect((await ask('https://git.example.invalid/octo-club/x')).body).toMatchObject({ suggestedVcAccountId: null, owner: null });
+  });
+});

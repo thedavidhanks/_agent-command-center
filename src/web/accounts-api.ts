@@ -10,6 +10,7 @@ import type {
   AccountResult,
   AccountView,
   OwnerMap,
+  RemoteAccountMatch,
 } from '../shared/account-model';
 import type { ModelSettings, ModelSettingsChange, ModelSettingsView, ProviderSettingsView } from '../shared/accounts';
 import type { FieldChange, HostKeyCheckResult, NasKeyStatus } from '../shared/creation';
@@ -46,6 +47,8 @@ export const accountsApi = {
   trustHostKey: (id: string, fingerprint: string) => call<HostKeyCheckResult>('POST', `${one(id)}/host-key`, { fingerprint }),
   /** Forgets the trusted key. ACC then refuses to sign in to the NAS until Dave trusts a key again. */
   forgetHostKey: (id: string) => call<AccountResult>('DELETE', `${one(id)}/host-key`),
+  /** Which account a git URL points to. */
+  match: (remote: string) => call<RemoteAccountMatch>('POST', '/api/remote-account', { remote }),
   ownerMap: () => call<{ ownerMap: OwnerMap }>('GET', '/api/accounts/owner-map').then((r) => r.ownerMap),
   saveOwnerMap: (ownerMap: OwnerMap) => call<{ ownerMap: OwnerMap }>('PUT', '/api/accounts/owner-map', { ownerMap }).then((r) => r.ownerMap),
   setForProject: (projectId: number, patch: { vcAccountId?: string | null; asanaAccountId?: string | null }) =>

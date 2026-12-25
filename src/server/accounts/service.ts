@@ -21,6 +21,7 @@ import {
   type AccountResult,
   type AccountView,
   type OwnerMap,
+  type RemoteAccountMatch,
   type RemoteKind,
 } from '../../shared/account-model.js';
 import type { AsanaWorkspace } from '../../shared/asana.js';
@@ -35,7 +36,7 @@ import type { ProjectAccounts, ProjectsStore } from '../projects-store.js';
 import { loginMount } from '../runtime/constants.js';
 import { isPlaceholderLogin, type PrivateDefaultsFile, type Settings } from '../settings.js';
 import { GITHUB_LOGIN, type GhVolumeService } from './gh-volumes.js';
-import { accountMismatch, remoteHost, remoteKind, suggestAccount } from './remote.js';
+import { accountMismatch, remoteHost, remoteKind, remoteOwnerText, suggestAccount } from './remote.js';
 import {
   displayNameOf,
   isVcAccount,
@@ -649,6 +650,11 @@ export class AccountsService {
   /** The version-control account that ACC suggests for a remote, or null. */
   suggest(remote: string | null): VcAccount | null {
     return suggestAccount(remote, this.d.store.vcAccounts(), this.ownerMap());
+  }
+
+  /** Which account a git URL points to. Add project asks as soon as Dave types a clone URL. */
+  match(remote: string): RemoteAccountMatch {
+    return { suggestedVcAccountId: this.suggest(remote)?.id ?? null, remoteKind: this.remoteKind(remote), owner: remoteOwnerText(remote) };
   }
 
   nasHosts(): string[] {

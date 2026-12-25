@@ -12,6 +12,7 @@ export function AccountForm({
   kind,
   account = null,
   prefill = null,
+  start = null,
   nested = false,
   autoFocus = false,
   onSaved,
@@ -21,6 +22,8 @@ export function AccountForm({
   /** The account to edit. Without it, the form adds a new one. */
   account?: AccountView | null;
   prefill?: AccountPrefill | null;
+  /** First values of a new account, such as the owner in a clone URL. */
+  start?: Record<string, string> | null;
   /** True inside another form. HTML has no nested forms, so Enter is then handled here. */
   nested?: boolean;
   autoFocus?: boolean;
@@ -28,7 +31,7 @@ export function AccountForm({
   onCancel?: () => void;
 }) {
   const { accounts, apply } = useAccounts();
-  const [draft, setDraft] = useState(() => (account ? draftFromAccount(account) : prefill ? draftFromPrefill(prefill) : emptyDraft(kind)));
+  const [draft, setDraft] = useState(() => (account ? draftFromAccount(account) : prefill ? draftFromPrefill(prefill) : { ...emptyDraft(kind), ...start }));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
