@@ -263,11 +263,11 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
           return reply(key(true));
         case 'GET host-key':
           return reply({
-            status: 'no-key', ok: false, message: 'ACC trusts no host key for this NAS yet.', pinned: null,
+            status: 'no-key', ok: false, message: 'ACC has not trusted a host key for this NAS yet. It currently offers ssh-ed25519 SHA256:example.', pinned: null,
             scanned: { keyType: 'ssh-ed25519', fingerprint: 'SHA256:example', line: 'x' },
           });
         case 'POST host-key':
-          return reply({ status: 'match', ok: true, message: 'ACC now trusts the host key SHA256:example.', pinned: null, scanned: null });
+          return reply({ status: 'match', ok: true, message: 'ACC now trusts the NAS host key: ssh-ed25519 SHA256:example.', pinned: null, scanned: null });
       }
     }
 

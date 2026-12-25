@@ -115,6 +115,7 @@ export const accountRoutes: FastifyPluginAsync<AccountRoutesOptions> = async (ap
     },
     async (req) => accounts.trustHostKey(req.params.id, req.body.fingerprint),
   );
+  app.delete<WithId>('/api/accounts/:id/host-key', async (req) => accounts.forgetHostKey(req.params.id));
 
   // Which account an owner suggests (Phase 8 spec section 5.5).
   app.get('/api/accounts/owner-map', async () => ({ ownerMap: accounts.ownerMap() }));
