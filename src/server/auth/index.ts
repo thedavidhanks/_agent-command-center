@@ -47,7 +47,7 @@ export function createAuthModule(deps: AuthModuleDeps): AuthModule {
     log,
     project: (id) => {
       const p = deps.store?.get(id);
-      return p ? { containerPath: p.containerPath, gitRemote: p.gitRemote, usesGitHub: accounts.vc(p.vcAccountId)?.kind === 'github' } : null;
+      return p ? { containerPath: p.containerPath, gitRemote: p.gitRemote, usesGitHub: !p.accountProblem && accounts.vc(p.vcAccountId)?.kind === 'github' } : null;
     },
     onGoogleSignIn: (at) => reminders.recordSignIn(at, 'auth_check'),
     lastGoogleSignIn: () => {

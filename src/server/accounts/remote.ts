@@ -1,6 +1,6 @@
 // Which account a git remote needs (Phase 8 spec sections 5.4 and 5.5).
 import { KIND_NAMES, type OwnerMap, type RemoteKind } from '../../shared/account-model.js';
-import { displayNameOf, type VcAccount } from './store.js';
+import { displayNameOf, isVcAccount, type StoredAccount, type VcAccount } from './store.js';
 
 /** The host of a git remote in lowercase, or null for a local path. */
 export function remoteHost(remote: string): string | null {
@@ -34,14 +34,13 @@ export function remoteOwner(remote: string | null): string | null {
 
 /**
  * Why a project with this remote can't use the account, or null when it can
- * (Phase 8 spec section 5.4, item 2). "None" always fits.
+ * (Phase 8 spec section 5.4, item 2). "None" always fits. A remote on a host
+ * that ACC doesn't know takes any account, like a folder without a remote.
  */
 export function accountMismatch(account: VcAccount | null, remote: string | null, nasHosts: readonly string[]): string | null {
   if (!account) return null;
   const need = remoteKind(remote, nasHosts);
-  if (!need.supported) {
-    return 'The remote of this project is not on GitHub, on Bitbucket, or on the host of a NAS account, so only "None" fits as its version control account.';
-  }
+  if (!need.supported) return null;
   if (need.kind && need.kind !== account.kind) {
     return `The remote of this project is on ${KIND_NAMES[need.kind]}, so it needs a ${KIND_NAMES[need.kind]} account. The account "${displayNameOf(account)}" is a ${KIND_NAMES[account.kind]} account.`;
   }
@@ -49,6 +48,19 @@ export function accountMismatch(account: VcAccount | null, remote: string | null
     return `The remote of this project is on ${remoteHost(remote)}, and the NAS account "${displayNameOf(account)}" is for ${account.settings.host}. Pick the NAS account for the remote's host.`;
   }
   return null;
+}
+
+/**
+ * Why a project's own account no longer fits its remote, or null when it does.
+ * The remote can change outside ACC. The project then gets no login, no
+ * volume, and no commit identity from that account.
+ */
+export function accountProblem(project: { vcAccountId: string | null; gitRemote: string | null }, accounts: readonly StoredAccount[]): string | null {
+  const account = accounts.find((a) => a.id === project.vcAccountId);
+  if (!account || !isVcAccount(account)) return null;
+  const nasHosts = accounts.flatMap((a) => (a.kind === 'nas' ? [a.settings.host] : []));
+  const mismatch = accountMismatch(account, project.gitRemote, nasHosts);
+  return mismatch && `${mismatch} Until you pick another account in the project's settings, its agents get no login and no commit identity.`;
 }
 
 /**

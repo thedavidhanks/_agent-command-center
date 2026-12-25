@@ -52,7 +52,7 @@ import type { HookServiceOptions } from './hook/service.js';
 import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
 import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
 import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
-import { convertAccounts } from './accounts/migrate.js';
+import { convertAccounts, prepareConversion } from './accounts/migrate.js';
 import { AccountsService } from './accounts/service.js';
 import { AccountsStore } from './accounts/store.js';
 import { VolumeTools } from './accounts/volume-tools.js';
@@ -243,20 +243,23 @@ export interface ContextOptions {
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
-  const db = openDatabase(config.dbPath);
+  const defaultsPath = privateDefaultsPath(config.dataDir);
   const privateDefaults =
     opts.privateDefaults !== undefined
       ? opts.privateDefaults
       : process.env.VITEST
         ? null
-        : loadPrivateDefaults(privateDefaultsPath(config.dataDir), opts.log);
+        : loadPrivateDefaults(defaultsPath, opts.log);
+  // An instance from before Phase 8 gets a backup before anything changes, or
+  // ACC refuses to start (Phase 8 spec section 5.6).
+  const db = openDatabase(config.dbPath, undefined, (old) => prepareConversion(old, { dataDir: config.dataDir, privateDefaults, defaultsPath, log: opts.log }));
   // The default Vertex project ID and region fall back to ACC's own
   // environment when neither a saved setting nor the private defaults file
   // names one (spec section 6.14, item 2, and section 12). Tests skip this,
   // like the private defaults file above, so a Vitest run never picks up a
   // real value from the environment it runs in.
   const providerEnvFallback = process.env.VITEST ? null : { vertexProjectId: config.vertexProjectId, vertexRegion: config.vertexRegion };
-  // An instance from before Phase 8 turns its personal and work data into
+  // That instance then turns its personal and work data into
   // accounts here, before any service reads it (Phase 8 spec section 5.6).
   convertAccounts(db, { dataDir: config.dataDir, privateDefaults, log: opts.log });
   const accountsStore = new AccountsStore(db);
@@ -422,13 +425,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bitbucketVolume: new BitbucketVolumeService(loginTools, (id) => bitbucket.gitCredentials(id)),
     asana,
     nas,
-    projectBusy: (projectId) => sessions.busyInProject(projectId) || runtime.activeCount(projectId) > 0,
-    releaseProject: async (projectId) => {
+    projectBusy: (projectId) => (sessions.busyInProject(projectId) || runtime.activeCount(projectId) > 0 ? 'agent' : runtime.isStarting(projectId) ? 'starting' : null),
+    releaseProject: async (projectId, login) => {
       await sessions.closeProject(projectId);
-      if (!dockerEnabled) return;
+      if (!dockerEnabled || !login) return;
       // A failure here is safe: the container's config hash no longer fits, so
       // the next start replaces it or refuses it.
-      await runtime.dropAccContainer(projectId).catch((err: unknown) => opts.log?.('could not remove the container after an account change', { projectId, error: String(err) }));
+      await runtime.dropAccContainer(projectId, login).catch((err: unknown) => opts.log?.('could not remove the container after an account change', { projectId, error: String(err) }));
     },
     projectChanged: (projectId) => bus.publish('project.updated', { projectId }),
     volumeName: opts.accounts?.volumeName,
