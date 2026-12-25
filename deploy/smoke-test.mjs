@@ -19,6 +19,11 @@
 //      resolves bind sources on the host.
 //   6. ANTHROPIC_VERTEX_PROJECT_ID is empty and no gcloud login is mounted, so
 //      the indexer never calls Vertex.
+//   7. The volumes are fresh and hold no login, so setup can't be finished. The
+//      test checks that the setup screen's server side blocks adding a project
+//      (Phase 8 spec section 11, item 1).
+//   8. The last start leaves HOST_WORKSPACE_DIR unset in the container. ACC must
+//      then find the host path by itself and prove it (item 3).
 // The test removes the container, the network, the volumes, the fixture, and
 // the image when it ends, unless --keep is given. The build cache stays.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -87,7 +92,7 @@ function hostPath(containerPath) {
   return lib.join(root, ...rel.split('/'));
 }
 
-function get(urlPath, { method = 'GET', body } = {}) {
+function get(urlPath, { method = 'GET', body, timeout = 5000 } = {}) {
   return new Promise((resolve) => {
     const req = http.request(
       {
@@ -97,7 +102,7 @@ function get(urlPath, { method = 'GET', body } = {}) {
         method,
         // The app accepts only local Host headers (src/server/security.ts).
         headers: { Host: `127.0.0.1:${PORT}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-        timeout: 5000,
+        timeout,
       },
       (res) => {
         let data = '';
@@ -181,6 +186,15 @@ const composeArgs = () => [
   '-f',
   path.join(TMP, 'test.override.yaml'),
 ];
+/** The same instance without HOST_WORKSPACE_DIR in its environment. Compose still needs the value for the mount itself. */
+const composeArgsWithoutHostPath = () => [...composeArgs(), '-f', path.join(TMP, 'no-host-path.yaml')];
+
+/** Runs the setup checks of step 0 and returns the status. */
+async function runSystemChecks() {
+  const r = await get('/api/setup/check', { method: 'POST', body: { checks: ['docker', 'host-path', 'workspace', 'claude-binaries'] }, timeout: 90_000 });
+  return r.status === 200 ? JSON.parse(r.body) : { checks: [], error: `${r.status} ${r.body.slice(0, 200)}` };
+}
+const stateOf = (status, id) => status.checks.find((c) => c.id === id) ?? { state: 'none', message: status.error ?? 'no such check' };
 
 function cleanup() {
   step('cleanup');
@@ -241,6 +255,8 @@ async function main() {
       '',
     ].join('\n'),
   );
+
+  writeFileSync(path.join(TMP, 'no-host-path.yaml'), ['services:', '  acc-daily:', '    environment:', '      HOST_WORKSPACE_DIR: ""', ''].join('\n'));
 
   if (!args.has('--skip-build')) {
     step(`build ${IMAGE}`);
@@ -319,18 +335,20 @@ async function main() {
   check('ACC_CLAUDE_BIN_DIR is set', (await exec(['printenv', 'ACC_CLAUDE_BIN_DIR'])).stdout.trim() === '/opt/acc/claude-bin');
 
   step('workspace and data');
-  // Add the fixture folder the way Dave does: preview first, then confirm with the plan key.
-  const addInput = { path: 'demo-project', account: 'none' };
+  const setup = await get('/api/setup/status');
+  check('a fresh instance is not set up', setup.status === 200 && JSON.parse(setup.body).complete === false, setup.body.slice(0, 200));
+  const system = await runSystemChecks();
+  for (const id of ['docker', 'host-path', 'workspace', 'claude-binaries']) {
+    check(`the setup check ${id} passes`, stateOf(system, id).state === 'pass', stateOf(system, id).message);
+  }
+  // `account` is the Phase 7 field, and the two IDs are the Phase 8 fields. The server drops a field that it does not know.
+  const addInput = { path: 'demo-project', account: 'none', vcAccountId: null, asanaAccountId: null };
   const addPreview = await get('/api/projects/add/folder/preview', { method: 'POST', body: addInput });
-  const planKey = addPreview.status === 200 ? JSON.parse(addPreview.body).preview?.planKey : null;
-  const added = planKey ? await get('/api/projects/add/folder', { method: 'POST', body: { ...addInput, planKey } }) : addPreview;
-  const listed = await get('/api/projects');
-  const projects = listed.status === 200 ? (JSON.parse(listed.body).projects ?? []) : [];
-  check(
-    'the app adds the fixture project through the workspace bind',
-    added.status === 201 && Array.isArray(projects) && projects.some((p) => p.name === 'demo-project'),
-    `${added.status} ${added.body.slice(0, 200)}`,
-  );
+  const preview = addPreview.status === 200 ? JSON.parse(addPreview.body).preview : null;
+  check('the app reads the fixture project through the workspace bind', Boolean(preview?.planKey), `${addPreview.status} ${addPreview.body.slice(0, 200)}`);
+  const added = await get('/api/projects/add/folder', { method: 'POST', body: { ...addInput, planKey: preview?.planKey ?? '' }, timeout: 90_000 });
+  const failing = added.status === 409 ? (JSON.parse(added.body).failing ?? []).map((c) => c.id).join(', ') : '';
+  check('adding a project answers 409 and names the failing checks', failing === 'provider, version-control', `${added.status} ${failing || added.body.slice(0, 200)}`);
   const fixtureMd = (await exec(['cat', '/home/vscode/.claude/CLAUDE.md'])).stdout;
   check('the host CLAUDE.md is mounted read-only', fixtureMd.includes('Fixture CLAUDE.md') && (await exec(['sh', '-c', 'echo x >> /home/vscode/.claude/CLAUDE.md'])).status !== 0);
 
@@ -355,6 +373,26 @@ async function main() {
     fresh.status === 200 && s2.status === 200 && JSON.parse(s2.body).settings?.eveningTime === '18:45',
     s2.body.slice(0, 120),
   );
+
+  step('host path without HOST_WORKSPACE_DIR');
+  // A new container and a new data volume, so no path from the runs above is stored.
+  docker([...composeArgs(), 'down'], { stdio: 'inherit' });
+  docker(['volume', 'rm', VOLUMES.ACC_VOLUME_DATA]);
+  docker(['volume', 'create', '--label', 'acc.test=true', VOLUMES.ACC_VOLUME_DATA]);
+  docker([...composeArgsWithoutHostPath(), 'up', '-d', '--no-build'], { stdio: 'inherit' });
+  await waitHealthy(120);
+  check('HOST_WORKSPACE_DIR is empty in the container', (await exec(['printenv', 'HOST_WORKSPACE_DIR'])).stdout.trim() === '');
+  const hostDir = async () => JSON.parse((await get('/api/projects/add/status')).body).status?.hostWorkspaceDir ?? null;
+  check('ACC does not know the host path before the check', (await hostDir()) === null);
+  const detected = stateOf(await runSystemChecks(), 'host-path');
+  check('ACC detects the host path and proves it', detected.state === 'pass', detected.message);
+  const same = (a, b) => (a ?? '').replaceAll('\\', '/').toLowerCase() === b.replaceAll('\\', '/').toLowerCase();
+  check('the detected path is the real one, and it works without a restart', same(await hostDir(), hostWs), String(await hostDir()));
+  docker(['restart', NAME]);
+  await waitHealthy(120);
+  check('the detected path survives a restart', same(await hostDir(), hostWs), String(await hostDir()));
+  const left = docker(['ps', '-aq', '--filter', 'label=acc.kind=setup-host-path']).stdout.trim();
+  check('the host path proof leaves no container behind', left === '', left);
 
   step('listen rule');
   // A container whose port is published on 127.0.0.2 must refuse to start.
