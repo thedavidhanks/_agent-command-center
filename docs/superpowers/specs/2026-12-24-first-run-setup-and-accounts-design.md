@@ -48,7 +48,13 @@ Dave made these decisions on 2026-12-24 while this spec was written.
 9. When the build agent asks Dave a question and has no reply yet, it goes
    on with a stated default and records that call (section 8.5).
 10. The build agent's ntfy topic is the `NFTY_CHANNEL` value in the repo
-    root's git-ignored `.env` file.
+     root's git-ignored `.env` file.
+11. Dave decided on 2026-12-25 (Q1) that each NAS account's SSH key lives in
+    its own folder inside ACC's existing SSH volume. Only ACC's own server
+    uses the key, and it can't read a volume that it doesn't mount.
+12. Dave decided on 2026-12-25 (Q2) that any project can choose the
+    Salesforce add-on. The add-on stays off unless Dave picks it. This
+    replaces the main spec's limit to work projects.
 
 ## 3. Concepts
 
@@ -202,8 +208,9 @@ the home page.
    2. Bitbucket: each account has its own credential volume, named
       `acc-bitbucket-<id>`. It holds a git credential store with that
       account's API token.
-   3. NAS: whatever key or credential the NAS uses today, kept per account
-      in the same way as Bitbucket, in `acc-nas-<id>`.
+   3. NAS: each account has its own SSH key in the folder `acc-nas-<id>/`
+      inside ACC's SSH volume (section 2, item 11). No project container
+      mounts it.
    4. Asana: the token file in the data volume (main spec section 6.10,
       item 9) becomes version 2, keyed by account ID.
 3. A route never returns a token. A route may say whether a secret is
@@ -442,8 +449,8 @@ The build agent adds its own defaults from section 8.5 below them.
 3. Labels are unique within a kind and limited to 40 characters.
 4. Migration labels the existing accounts "Personal" and "Work", and labels
    the existing Bitbucket account "Work" (section 5.6).
-5. New volumes are named `acc-gh-<id>`, `acc-bitbucket-<id>`, and
-   `acc-nas-<id>`. Existing volumes keep their names.
+5. New volumes are named `acc-gh-<id>` and `acc-bitbucket-<id>`. Existing
+   volumes keep their names.
 6. Each Asana account picks one workspace. A token that can see two
    workspaces needs two accounts.
 7. The step 1 check makes one real model call, which costs a little.

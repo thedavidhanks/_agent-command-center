@@ -68,8 +68,8 @@ Setup routes:
    unchecked. Adding a project never repeats a passing model call. At
    startup, an instance with setup complete runs any unchecked check.
 5. NAS keys stay in ACC's own SSH volume, one folder per account
-   (`acc-nas-<id>/`). See Q1 in the message log.
-6. The Salesforce add-on no longer depends on the account. See Q2.
+   (`acc-nas-<id>/`). Dave confirmed this on 2026-12-25 (Q1).
+6. The Salesforce add-on no longer depends on the account. Dave confirmed this on 2026-12-25 (Q2).
 7. The Bitbucket API needs the Atlassian email as well as the token, so the
    account form asks for the email, and ACC reads the username from the API.
 8. Bitbucket API tokens and Asana tokens stay in mode 0600 files in the data
