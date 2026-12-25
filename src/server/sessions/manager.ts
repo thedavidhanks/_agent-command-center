@@ -463,7 +463,10 @@ export class SessionManager {
 
     // GitHub token and commit identity (spec section 6.10, item 3).
     // Only the project's own account counts, and only GitHub has a token here.
-    const account = this.accounts.vc(project.vcAccountId);
+    // ACC reads the project again, because the container start took a while.
+    const now = this.store.project(project.id) ?? project;
+    const account = now.accountProblem ? null : this.accounts.vc(now.vcAccountId);
+    if (now.accountProblem) this.note(id, now.accountProblem);
     let ghToken: string | null = null;
     if (account?.kind === 'github') {
       const t = await this.ghToken(handle, account.identifier);

@@ -34,6 +34,8 @@ export interface Project {
   gitRemote: string | null;
   /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
   vcAccountId: string | null;
+  /** One or two sentences on why the version-control account no longer fits the remote, or null. ACC then uses no login of that account. */
+  accountProblem: string | null;
   /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
   asanaAccountId: string | null;
   runtime: RuntimeChoice | null;

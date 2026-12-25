@@ -13,6 +13,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { fakeSdk, msg, until, type FakeQuery, type FakeSdk } from './helpers/fake-sdk.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
+import { useAccount, WORK } from './helpers/accounts.js';
 import { AccountsStore } from '../src/server/accounts/store.js';
 
 const HANDLE: RuntimeHandle = { container: 'acc-test-alpha', remoteUser: 'vscode', workdir: '/workspaces/alpha', arch: 'x64', libc: 'glibc' };
@@ -161,6 +162,15 @@ describe('session manager', () => {
     const { q } = await start();
     expect(q.options.model).toBe('claude-opus-5-5');
     expect(q.options.env!.CLAUDE_CODE_USE_VERTEX).toBe('1');
+  });
+
+  it('takes no token and no commit identity from an account that no longer fits the remote, and says why', async () => {
+    useAccount(ctx, alphaId, WORK);
+    ctx.db.prepare('UPDATE projects SET git_remote = ? WHERE id = ?').run('https://bitbucket.org/team-ws/a.git', alphaId);
+    const { id, q } = await start();
+    expect(q.options.env).not.toHaveProperty('GH_TOKEN');
+    expect(JSON.stringify(q.options.env)).not.toContain(WORK.commitEmail);
+    expect(JSON.stringify(ctx.sessions.messages(id))).toContain('needs a Bitbucket account');
   });
 
   it('omits the commit identity and notes why while the account has no commit name and email', async () => {
