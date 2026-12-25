@@ -6,7 +6,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { clearAlerts, expectAccessible, fixtureWorkspace, portOf, projectId, startTask, writeFixture } from './helpers.js';
+import { bitbucketAccount, clearAlerts, expectAccessible, fixtureWorkspace, homeAccount, portOf, projectId, setAccounts, startTask, writeFixture } from './helpers.js';
 
 const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
@@ -59,11 +59,6 @@ async function runtimeStatus(request: APIRequestContext, pid: number): Promise<{
   return ((await (await request.get(`/api/projects/${pid}/runtime`)).json()) as { status: { choice: string; template: string | null; addons: string[] } }).status;
 }
 
-async function setAccount(request: APIRequestContext, pid: number, account: 'personal' | 'work' | 'none'): Promise<void> {
-  const r = await request.put(`/api/projects/${pid}/settings/account`, { data: { account } });
-  expect(r.ok(), await r.text()).toBeTruthy();
-}
-
 test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
@@ -90,7 +85,7 @@ test('A failed capability check names each failed item and offers an ACC contain
   const preview = page.getByTestId('acc-switch-preview');
   await expect(preview).toContainText('ACC stores the choice in its own database. It changes no file in the repo.');
   await expect(preview).toContainText('New conversations run in the container acc-dev-demo-app.');
-  await expect(preview).toContainText('It mounts no GitHub login volume, because the project has the account "none".');
+  await expect(preview).toContainText('It mounts no login volume, because the project has no version control account.');
   await expect(preview).toContainText("The repo's dev container keeps running. ACC does not stop it or change it.");
   expect((await runtimeStatus(request, pid)).choice).toBe('devcontainer');
   await bothSchemes(page, 'The ACC switch preview');
@@ -140,19 +135,18 @@ test('Project settings changes the runtime choice later, with what each switch d
   await expect(page.getByTestId('runtime-choice-section')).toContainText('This project has no dev container of its own.');
 });
 
-test('The template and add-on picker keeps the work rules, previews first, and handles a stale preview', async ({ page, request, baseURL }) => {
+test('The template and add-on picker keeps the account rule, previews first, and handles a stale preview', async ({ page, request, baseURL }) => {
   const pid = await projectId(request, 'sample-notes');
-  const before = ((await (await request.get(`/api/projects/${pid}`)).json()) as { project: { account: 'personal' | 'work' | 'none' } }).project.account;
-  await setAccount(request, pid, 'personal');
+  const before = ((await (await request.get(`/api/projects/${pid}`)).json()) as { project: { vcAccountId: string | null } }).project.vcAccountId;
+  await setAccounts(request, pid, { vcAccountId: (await homeAccount(request)).id });
   await page.goto(`/projects/${pid}`);
   const picker = page.getByTestId('definition-picker');
   await expect(picker).toContainText('Base image only.');
   await picker.getByTestId('change-definition').click();
 
-  // The account rules hold in the page too.
-  const salesforce = picker.getByRole('radio', { name: /Salesforce/ });
-  await expect(salesforce).toBeDisabled();
-  await expect(picker).toContainText("Only work projects can use the Salesforce template. This project's account is personal.");
+  // Any project may pick Salesforce. The Bitbucket login needs a Bitbucket account.
+  await expect(picker.getByRole('radio', { name: /Salesforce/ })).toBeEnabled();
+  await expect(picker).toContainText('Only a project with a Bitbucket account can use the Bitbucket login.');
   await expect(picker.getByRole('checkbox', { name: /Bitbucket login/ })).toBeDisabled();
 
   // The keyboard picks Node and the Playwright browser.
@@ -185,12 +179,12 @@ test('The template and add-on picker keeps the work rules, previews first, and h
   expect(await runtimeStatus(request, pid)).toMatchObject({ template: 'node', addons: ['playwright'] });
   await expect(picker).toContainText('Node with the Playwright browser.');
 
-  // A work project may pick Salesforce.
-  await setAccount(request, pid, 'work');
+  // A project with a Bitbucket account may pick the Bitbucket login.
+  await setAccounts(request, pid, { vcAccountId: (await bitbucketAccount(request)).id });
   await page.reload();
   await page.getByTestId('change-definition').click();
-  await expect(page.getByTestId('definition-picker').getByRole('radio', { name: /Salesforce/ })).toBeEnabled();
-  await setAccount(request, pid, before);
+  await expect(page.getByTestId('definition-picker').getByRole('checkbox', { name: /Bitbucket login/ })).toBeEnabled();
+  await setAccounts(request, pid, { vcAccountId: before });
 });
 
 test('Project settings shows what the running runtime sees next to the files and marks the differences', async ({ page, request, baseURL }) => {

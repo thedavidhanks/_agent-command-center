@@ -449,6 +449,25 @@ They were designed with the impeccable skill.
 9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
 
+### Setup and accounts pages (Phase 8)
+
+These pages follow sections 3 to 5 of the Phase 8 spec.
+
+1. `setup-store.tsx` holds the setup status for the whole app.
+   It loads the status again on window focus, after a reconnect, on `setup.changed`, and after each account change.
+   It also asks every 5 seconds while a check carries `running: true`.
+2. `Routes.tsx` sends every page to `pages/SetupPage.tsx` until setup is complete.
+   Settings stays reachable during setup, with only the sections that a step links to.
+   When the status fails to load, the normal pages show. The server's 409 is the real guard.
+3. `lib/setup-logic.ts` decides each step's state, which steps are open, and which checks the banner names. `test/web-setup.test.ts` covers it.
+4. `accounts-store.tsx` holds the accounts for every picker and list. `accounts-api.ts` calls the account routes.
+5. `components/AccountForm.tsx` is the one account form. Settings, setup, and the pickers share it.
+   Its `nested` prop renders a group instead of a form, because HTML forms can't nest.
+6. `components/AccountPicker.tsx` draws the version control and Asana pickers. It lists only the kind that the project's remote needs.
+7. `components/ActionError.tsx` turns a `setup-not-ready` 409 into a sentence with a link to the failing step.
+8. `test/e2e/phase8.spec.ts` answers every API route from `test/e2e/phase8-mocks.ts`, so it tests the pages without the server's part.
+   The account helpers in `test/e2e/helpers.ts` add accounts through the real routes for the other specs.
+
 ### The session manager's API
 
 The chat, prompt, and usage panels use the routes in the section "Conversation and prompt API" above.
@@ -1608,15 +1627,11 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    5. The right column holds the account, the provider, the ACC project rules, the project permission rules, the ACC project agents (read-only), the production targets, and the runtime facts.
       These save at once, and the page turns each `changes` entry into a sentence.
    6. The project rules panel says that the rules reach only ACC sessions. Each rule has a Copy button, so Dave can paste it into the repo's `CLAUDE.md` himself (spec section 6.19, item 15a).
-4. `pages/SettingsSections.tsx` adds three sections to the settings page (spec section 6.16, item 7).
-   1. The NAS section saves the NAS details, generates or replaces the key, shows the public key with a Copy button, and runs the connection test. A failed test lists the setup steps. Its "Host key" subsection (milestone M23) checks the NAS's current host key, shows its fingerprint, and lets Dave trust or remove it; it never trusts a key on its own.
-   2. The Asana section saves a token per account in a password field. The field clears after the save, and no answer ever holds the token.
-      A token whose user has more than one workspace offers a workspace list. The section also tests and removes tokens.
-   3. The GitHub section lists the `gh` checks that the sign-in monitor reports for running runtimes. The API has no per-account status yet, so a note says that a later milestone adds it.
+4. Phase 8 replaced the GitHub, NAS, and Asana settings sections with one Accounts section. See "Setup and accounts pages (Phase 8)".
 5. The task start form on the project page has a "Pick an Asana task" button (spec section 6.13, item 1.2).
    1. It lists Dave's open tasks from `GET /api/projects/:id/asana/tasks`.
    2. Picking a task fills the name and the description and sends `asanaTaskGid` with the preview. The preview's first-message seed then carries the task's notes and link.
-   3. A project with the account "none" gets a note with a link to its settings, and the page makes no request.
+   3. A project without an Asana account gets a note with a link to its settings, and the page makes no request.
    4. The GitHub issue picker stays. A 503 answer says that the runtime must be ready first.
 6. The rail has a "New project" link, and Home's project panel has a "New project" button.
 7. `phase3-api.ts` calls the Phase 3 routes. Its `HttpError` keeps the status and the body, so a page can read the fresh preview from a 409 answer.
@@ -2234,7 +2249,7 @@ The runtime manager also builds the image the first time it starts an ACC contai
 2. `PUT /api/settings/accounts/:account` takes any of `login`, `name`, and `email` and returns the same view plus `changes`, one entry per changed field. A bad login, name, or email is refused with one sentence per problem, and nothing saves.
 3. `PUT /api/settings/accounts/owner-map` replaces the whole map. Each key must look like a GitHub or Bitbucket owner, and each value must be `personal` or `work`.
 4. `GET /api/settings/placeholders` returns `PlaceholderWarnings`: which of the two identities, the NAS host and user, and the Vertex project ID are still placeholders, whether any project actually uses a NAS (`ssh://`) remote, full-sentence `messages`, and `hasWarning`. The NAS lines only appear when some project uses a NAS remote, since an instance that never uses the NAS has nothing to fix there.
-5. Settings and Home both call this route and show its `messages` in a banner (`PlaceholderWarning` in `src/web/pages/PlaceholderWarning.tsx`) whenever `hasWarning` is true, so an instance upgraded from before this milestone does not silently keep running on fake values. The banner also says where to fix each one: the Settings page's Accounts or NAS sections, or the private defaults file.
+5. Until Phase 8, Settings and Home showed these `messages` in a banner. `components/SetupBanner.tsx` replaced it. The old banner existed so that an instance upgraded from before this milestone did not silently keep running on fake values.
 6. Every consumer of `accounts.identities` was checked against the question "would this use a placeholder login or a placeholder commit name or email as if it were real." A consumer that only reads the identity for display, or that compares it against something else, needs no refusal. A consumer that would hand the placeholder to `gh`, to a `git config` or `git commit`, or to a clone does.
    1. `requireRealLogin()` in `src/server/accounts/identity-settings.ts` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues.
    2. `src/server/creation/service.ts`'s `normalize()` refuses to preview or create a project at all while the chosen account's identity is still the placeholder, because every creation runs `git config user.name` and `user.email` from it regardless of the remote. Its `planRemote()` also refuses a GitHub remote whose login is still the placeholder, which also catches the `gh repo create` step.
@@ -2632,9 +2647,8 @@ throwaway container after Dave confirms.
 
 The server code lives in `src/server/bitbucket/volume.ts` and the routes it
 adds to `src/server/bitbucket/routes.ts`. The shared types live in
-`src/shared/bitbucket.ts`. The page section is `BitbucketVolumeSection` in
-`src/web/pages/BitbucketSettings.tsx`, and its pure logic lives in
-`src/web/lib/bitbucket-logic.ts`.
+`src/shared/bitbucket.ts`. Since Phase 8, the page
+shows the fill on the account's card, `src/web/components/AccountCard.tsx`.
 
 1. `GET /api/settings/bitbucket/volume` returns `{ report }`. ACC keeps the
    last report in memory, and `?refresh=1` checks again.
@@ -2735,20 +2749,16 @@ resolves the stored user name and token from that file.
    fill, the two refusals (no token, placeholder work identity), a stale
    plan key, an unrecognized file shape, and the image build, all against
    `test/helpers/fake-bitbucket-docker.ts`.
-2. `test/web-bitbucket-volume.test.ts` covers the page's pure logic.
-3. `ACC_DOCKER_TESTS=1 npx vitest run test/bitbucket-volume-docker.test.ts`
+2. `ACC_DOCKER_TESTS=1 npx vitest run test/bitbucket-volume-docker.test.ts`
    fills a labeled test volume against real Docker. It checks the file's
    mode and owner, that the fake token never appears in `docker inspect` of
    the container that wrote it, and that a container configured the way the
    add-on configures one resolves that exact file. It never mounts Dave's
    real `bitbucket-config` volume and removes only its own volume and
    containers.
-4. `test/e2e/m24.spec.ts` runs in the "core" project. It covers a missing
-   volume, a refused fill with no token, a full fill after saving a token, a
-   stale preview, the image notice, and the page at 390px. It runs axe in
-   light and dark mode. `test/e2e/server.mjs` gives the volume service a
-   fake Docker CLI with one in-memory volume (see its rule 13) and a new
-   `/__e2e/bitbucket-volume` route to set what it holds.
+3. `test/e2e/m24.spec.ts` runs in the "core" project. It covers the
+   preview, a stale preview, the fill of an account's volume, and the 390px
+   layout.
 
 ### Left for a later milestone
 

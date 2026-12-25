@@ -133,7 +133,12 @@ function useRailHeight() {
   return ref;
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+/**
+ * `setup` keeps only the name and the live indicator in the rail, because no
+ * other page opens before setup is complete (Phase 8 spec section 4.1, item 2).
+ * `loading` shows the same bare rail until ACC knows which one applies.
+ */
+export function Shell({ children, mode = 'app' }: { children: ReactNode; mode?: 'app' | 'setup' | 'loading' }) {
   const pathname = usePathname();
   const { list } = useAlerts();
   const { counts } = list;
@@ -151,36 +156,44 @@ export function Shell({ children }: { children: ReactNode }) {
           </span>
           <span className="rail-name">Agent Command Center</span>
         </Link>
-        <nav aria-label="Main" className="rail-nav">
-          <ul>
-            {NAV.map((n) => (
-              <li key={n.to}>
-                <Link to={n.to} aria-current={n.match(pathname) ? 'page' : undefined}>
-                  {n.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <SearchBar />
+        {mode === 'app' && (
+          <nav aria-label="Main" className="rail-nav">
+            <ul>
+              {NAV.map((n) => (
+                <li key={n.to}>
+                  <Link to={n.to} aria-current={n.match(pathname) ? 'page' : undefined}>
+                    {n.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        {mode === 'app' && <SearchBar />}
         <div className="rail-status">
-          <Link
-            to="/#needs-you"
-            className={`rail-count${counts.needYou > 0 ? ' rail-count--hot' : ''}`}
-            title="Open the needs-you list"
-            data-testid="header-count"
-          >
-            {countsLabel(counts)}
-          </Link>
-          <Link to="/review" className="rail-findings" title="Open findings wait on the Review page." data-testid="findings-count">
-            {counts.openFindings} {counts.openFindings === 1 ? 'finding' : 'findings'}
-          </Link>
+          {mode === 'app' && (
+            <>
+              <Link
+                to="/#needs-you"
+                className={`rail-count${counts.needYou > 0 ? ' rail-count--hot' : ''}`}
+                title="Open the needs-you list"
+                data-testid="header-count"
+              >
+                {countsLabel(counts)}
+              </Link>
+              <Link to="/review" className="rail-findings" title="Open findings wait on the Review page." data-testid="findings-count">
+                {counts.openFindings} {counts.openFindings === 1 ? 'finding' : 'findings'}
+              </Link>
+            </>
+          )}
           <LiveIndicator />
         </div>
       </header>
-      <div className="visually-hidden" aria-live="polite" data-testid="count-announcer">
-        {countsLabel(counts)}
-      </div>
+      {mode === 'app' && (
+        <div className="visually-hidden" aria-live="polite" data-testid="count-announcer">
+          {countsLabel(counts)}
+        </div>
+      )}
       <main id="main" tabIndex={-1}>
         {children}
       </main>

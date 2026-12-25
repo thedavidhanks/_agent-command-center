@@ -1,6 +1,6 @@
 // Browser tests for milestone M19: projects are added, never scanned. Dave
 // adds a project by its folder or by its git origin, removes one, picks
-// Bitbucket for a new work project, and saves the Bitbucket settings.
+// a Bitbucket account for a new project, and checks a Bitbucket account.
 // The launcher gives the project volumes a fake Docker CLI that clones from a
 // local bare repo, and it gives Bitbucket a recording fake (see server.mjs,
 // rule 11). No test reaches the network or starts a container.
@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { clearAlerts, expectAccessible, fixtureWorkspace, portOf, projects } from './helpers.js';
+import { bitbucketAccount, clearAlerts, expectAccessible, fixtureWorkspace, homeAccount, portOf, projects } from './helpers.js';
 
 const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
@@ -102,6 +102,7 @@ test('The Add project tabs work from the keyboard', async ({ page }) => {
 });
 
 test('Dave adds a folder after its preview, a stale plan shows the new preview, and ACC writes nothing in the folder', async ({ page, request, baseURL }) => {
+  const home = await homeAccount(request);
   const folderPath = path.join(fixtureWorkspace(portOf(baseURL)), 'garden-planner');
   const before = readdirSync(folderPath).sort();
   const statusBefore = gitIn(folderPath, 'status', '--porcelain');
@@ -127,10 +128,9 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   await expect(facts).toContainText('garden-planner');
   await expect(facts).toContainText('https://github.com/octo-home/garden-planner.git');
   await expect(facts).toContainText('The folder has its own dev container.');
-  // The remote's owner is the personal login, so ACC suggests that account.
-  await page.getByTestId('suggested-account').getByRole('button', { name: 'Use the personal account' }).click();
-  await expect(page.getByRole('radio', { name: 'Personal' })).toBeChecked();
-  await expect(page.getByTestId('suggested-account')).toHaveCount(0);
+  // The remote's owner is the login of an account, so ACC suggests and picks it.
+  await expect(page.getByTestId('suggested-account')).toContainText(home.displayName);
+  await expect(page.getByRole('combobox', { name: 'Version control account' })).toHaveValue(home.id);
   const confirm = page.getByTestId('folder-confirm');
   await expect(confirm).toHaveText("Add garden-planner: create ACC's record only");
   // Confirming works without opening the details.
@@ -179,20 +179,18 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   expect(readdirSync(folderPath).sort()).toEqual(before);
 });
 
-test('The origin preview refuses the wrong account and unsafe URLs', async ({ page }) => {
+test('The origin tab offers only accounts of the remote\u2019s kind and refuses unsafe URLs', async ({ page, request }) => {
+  const home = await homeAccount(request);
+  const team = await bitbucketAccount(request);
   await page.goto('/projects/add?tab=origin');
   const url = page.getByLabel('Clone URL');
+  const picker = page.getByRole('combobox', { name: 'Version control account' });
   await url.fill('https://github.com/octo-home/seed-notes.git');
-  await page.getByRole('radio', { name: 'Work' }).check();
-  await page.getByTestId('clone-preview').click();
-  await expect(page.getByTestId('add-problems')).toContainText('personal');
-  await expect(page.getByTestId('clone-confirm')).toBeDisabled();
-
+  await expect(picker.locator(`option[value="${home.id}"]`)).toHaveCount(1);
+  await expect(picker.locator(`option[value="${team.id}"]`)).toHaveCount(0);
   await url.fill('https://bitbucket.org/example-team/seed-notes.git');
-  await page.getByRole('radio', { name: 'Personal' }).check();
-  await page.getByTestId('clone-preview').click();
-  await expect(page.getByTestId('add-problems')).toContainText('Bitbucket');
-  await expect(page.getByTestId('clone-confirm')).toBeDisabled();
+  await expect(picker.locator(`option[value="${home.id}"]`)).toHaveCount(0);
+  await expect(picker.locator(`option[value="${team.id}"]`)).toHaveCount(1);
 
   await url.fill('ext::sh -c touch% /tmp/pwned');
   await page.getByTestId('clone-preview').click();
@@ -202,8 +200,9 @@ test('The origin preview refuses the wrong account and unsafe URLs', async ({ pa
 
 test('Dave clones a git origin into its own ACC volume and removes it with a typed confirmation', async ({ page, request }) => {
   await page.goto('/projects/add?tab=origin');
+  const home = await homeAccount(request);
   await page.getByLabel('Clone URL').fill('https://github.com/octo-home/seed-notes.git');
-  await page.getByRole('radio', { name: 'Personal' }).check();
+  await page.getByRole('combobox', { name: 'Version control account' }).selectOption(home.id);
   await page.getByTestId('clone-preview').click();
   const facts = page.getByTestId('clone-facts');
   const cloneSummary = page.getByTestId('clone-summary');
@@ -305,41 +304,29 @@ test('The Add project page fits a 390px screen, with the details closed and open
   await expectAccessible(page, 'The Add project page at 390px');
 });
 
-test('Dave saves the Bitbucket settings, the token never comes back, and the test passes', async ({ page, request }) => {
-  await page.goto('/settings');
-  const section = page.getByTestId('bitbucket-section');
-  await expect(section.getByRole('heading', { name: 'Bitbucket' })).toBeVisible();
-  await expect(section).toContainText('no token');
-  await section.getByLabel('API token').fill('bb-e2e-good-token');
-  await section.getByLabel('Atlassian account email').fill('builder@example.invalid');
-  await section.getByLabel('Workspace').fill('example-team');
-  await section.getByTestId('bitbucket-save').click();
-  await expect(section).toContainText('ACC saved the Bitbucket settings.');
-  await expect(section.getByLabel('API token')).toHaveValue('');
-  await expect(section).toContainText('token saved');
-  const raw = await (await request.get('/api/settings/bitbucket')).text();
-  expect(raw).not.toContain('bb-e2e-good-token');
-
-  await section.getByTestId('bitbucket-test').click();
-  await expect(section).toContainText('The token works for Test Builder');
-  await bothSchemes(page, 'The Bitbucket settings');
-  await shoot(page, section, 'm19-bitbucket-settings');
+test('Dave adds a Bitbucket account, the token never comes back, and the check passes', async ({ page, request }) => {
+  const team = await bitbucketAccount(request);
+  await page.goto('/settings#accounts');
+  const mine = page.getByTestId('accounts-bitbucket').getByRole('listitem', { name: team.displayName, exact: true });
+  await mine.getByRole('button', { name: 'Check now' }).click();
+  await expect(mine.locator('.tag')).toHaveText('check passed');
+  await mine.getByRole('button', { name: /^Edit/ }).click();
+  await expect(mine.getByLabel('API token')).toHaveValue('');
+  expect(await (await request.get('/api/accounts')).text()).not.toContain('bb-e2e-good-token');
+  await bothSchemes(page, 'The Bitbucket account form');
+  await shoot(page, mine, 'm19-bitbucket-account');
   const bb = (await fakeCalls(request)).filter((c) => c.kind === 'bitbucket');
   expect(bb.map((c) => c.path)).toEqual(expect.arrayContaining(['/2.0/user', '/2.0/workspaces/example-team']));
 });
 
-test('New project offers Bitbucket only to work projects and creates the repo after the typed confirm', async ({ page, request }) => {
-  // The previous test saved the settings, but this test must also pass alone.
-  await request.put('/api/settings/bitbucket', { data: { token: 'bb-e2e-good-token', email: 'builder@example.invalid', workspace: 'example-team' } });
+test('New project creates a Bitbucket repo with the picked account after the typed confirm', async ({ page, request }) => {
+  const team = await bitbucketAccount(request);
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Shift roster');
   await page.getByLabel('Description').fill('Who covers the help desk each week.');
-  const bitbucket = page.getByRole('radio', { name: /Bitbucket \(work only\)/ });
-  await expect(bitbucket).toBeDisabled();
-  await expect(page.locator('.option').filter({ has: bitbucket })).toContainText('Only work projects can use Bitbucket.');
-  await page.getByRole('radio', { name: 'Work', exact: true }).check();
-  await expect(bitbucket).toBeEnabled();
+  const bitbucket = page.getByRole('radio', { name: /^Bitbucket/ });
   await bitbucket.check();
+  await page.getByRole('combobox', { name: 'Version control account' }).selectOption(team.id);
   await shoot(page, page.locator('fieldset').filter({ has: bitbucket }), 'm19-bitbucket-option');
   await page.getByTestId('show-preview').click();
 

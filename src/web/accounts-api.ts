@@ -1,34 +1,24 @@
-// Browser helpers for the model settings, the GitHub login volumes (milestone
-// M18, spec sections 6.10 item 1a, 6.16 item 7, and 6.20 item 10), and
-// accounts/identities and the placeholder warning (milestone M23, spec
-// section 12, items 70 and 2).
+// Browser helpers for the model settings (milestone M18, spec section 6.20
+// item 10), the default model provider (spec section 6.14), and the accounts
+// (Phase 8 spec section 5). A token travels only in a save request and never
+// comes back.
 import type {
-  GhAccount,
-  GhFillPreview,
-  GhFillResult,
-  GhImageStatus,
-  GhVolumesReport,
-  IdentitySettingsView,
-  ModelSettings,
-  ModelSettingsChange,
-  ModelSettingsView,
-  PlaceholderWarnings,
-  ProviderSettingsView,
-} from '../shared/accounts';
-import type { FieldChange } from '../shared/creation';
+  AccountFillPreview,
+  AccountInput,
+  AccountPatch,
+  AccountRemovalPreview,
+  AccountResult,
+  AccountView,
+  OwnerMap,
+} from '../shared/account-model';
+import type { ModelSettings, ModelSettingsChange, ModelSettingsView, ProviderSettingsView } from '../shared/accounts';
+import type { FieldChange, HostKeyCheckResult, NasKeyStatus } from '../shared/creation';
+import type { Project } from '../shared/types';
 import { call } from './phase3-api';
 
 export const modelsApi = {
   get: () => call<ModelSettingsView>('GET', '/api/settings/models'),
   save: (changes: Partial<ModelSettings>) => call<ModelSettingsView & { changes: ModelSettingsChange[] }>('PUT', '/api/settings/models', changes),
-};
-
-export const accountsApi = {
-  get: () => call<IdentitySettingsView>('GET', '/api/settings/accounts'),
-  saveIdentity: (account: 'personal' | 'work', patch: { login?: string; name?: string; email?: string }) =>
-    call<IdentitySettingsView & { changes: FieldChange[] }>('PUT', `/api/settings/accounts/${account}`, patch),
-  saveOwnerMap: (map: Record<string, 'personal' | 'work'>) => call<IdentitySettingsView>('PUT', '/api/settings/accounts/owner-map', map),
-  placeholders: () => call<PlaceholderWarnings>('GET', '/api/settings/placeholders'),
 };
 
 export const providerApi = {
@@ -37,11 +27,25 @@ export const providerApi = {
     call<ProviderSettingsView & { changes: FieldChange[] }>('PUT', '/api/settings/provider', { kind: 'vertex', projectId, region }),
 };
 
-export const ghVolumesApi = {
-  report: () => call<{ report: GhVolumesReport }>('GET', '/api/settings/github/volumes').then((r) => r.report),
-  check: () => call<{ report: GhVolumesReport }>('POST', '/api/settings/github/volumes/check').then((r) => r.report),
-  buildImage: () => call<{ image: GhImageStatus }>('POST', '/api/settings/github/volumes/image').then((r) => r.image),
-  preview: (account: GhAccount) => call<{ preview: GhFillPreview }>('POST', `/api/settings/github/volumes/${account}/preview`).then((r) => r.preview),
-  fill: (account: GhAccount, planKey: string) =>
-    call<{ result: GhFillResult; preview: GhFillPreview }>('POST', `/api/settings/github/volumes/${account}/fill`, { planKey }),
+const one = (id: string) => `/api/accounts/${encodeURIComponent(id)}`;
+
+export const accountsApi = {
+  list: () => call<{ accounts: AccountView[] }>('GET', '/api/accounts').then((r) => r.accounts),
+  create: (input: AccountInput) => call<AccountResult>('POST', '/api/accounts', input),
+  update: (id: string, patch: AccountPatch) => call<AccountResult>('PATCH', one(id), patch),
+  check: (id: string) => call<AccountResult>('POST', `${one(id)}/check`),
+  removal: (id: string) => call<AccountRemovalPreview>('GET', `${one(id)}/removal`),
+  remove: (id: string, planKey: string) => call<unknown>('DELETE', one(id), { planKey }),
+  fillPreview: (id: string) => call<AccountFillPreview>('GET', `${one(id)}/fill`),
+  fill: (id: string, planKey: string) => call<AccountResult>('POST', `${one(id)}/fill`, { planKey }),
+  nasKey: (id: string) => call<NasKeyStatus>('GET', `${one(id)}/nas-key`),
+  generateNasKey: (id: string, replace: boolean) => call<NasKeyStatus>('POST', `${one(id)}/nas-key`, { replace }),
+  /** Reads the NAS's current host key and compares it with the trusted one. It never trusts a key. */
+  hostKey: (id: string) => call<HostKeyCheckResult>('GET', `${one(id)}/host-key`),
+  /** Trusts the key with this fingerprint, which must be the one that Dave saw. */
+  trustHostKey: (id: string, fingerprint: string) => call<HostKeyCheckResult>('POST', `${one(id)}/host-key`, { fingerprint }),
+  ownerMap: () => call<{ ownerMap: OwnerMap }>('GET', '/api/accounts/owner-map').then((r) => r.ownerMap),
+  saveOwnerMap: (ownerMap: OwnerMap) => call<{ ownerMap: OwnerMap }>('PUT', '/api/accounts/owner-map', { ownerMap }).then((r) => r.ownerMap),
+  setForProject: (projectId: number, patch: { vcAccountId?: string | null; asanaAccountId?: string | null }) =>
+    call<{ project: Project }>('PUT', `/api/projects/${projectId}/accounts`, patch).then((r) => r.project),
 };

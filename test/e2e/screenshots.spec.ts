@@ -3,7 +3,7 @@
 // real content through the session manager.
 import { test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { clearAlerts, portOf, projectId, seedAlert, seedPrompt, startTask, writeFixture } from './helpers.js';
+import { asanaAccount, clearAlerts, homeAccount, portOf, projectId, seedAlert, seedPrompt, setAccounts, startTask, writeFixture } from './helpers.js';
 import { adviseOne, applyThroughApi, HAIKU, roomyTrialSettings, runTrial, seedPageReviews, seedUsage, SONNET } from './m16-helpers.js';
 
 const OUT = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
@@ -123,7 +123,7 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read, with a short note on each one.');
-  await page.getByRole('radio', { name: /GitHub personal/ }).check();
+  await page.getByRole('radio', { name: /^GitHub/ }).check();
   await page.getByLabel('Template').selectOption('node');
   await page.getByRole('checkbox', { name: /impeccable/ }).check();
   await page.getByRole('checkbox', { name: /read-only/ }).check();
@@ -142,15 +142,13 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.getByTestId('settings-preview').waitFor();
   await shoot(page, 'project-settings');
 
-  await request.post('/api/settings/nas/key', { data: {} });
-  await request.put('/api/settings/asana/work', { data: { token: 'asana-test-work-token' } });
-  await request.put('/api/settings/asana/work/workspace', { data: { workspaceGid: '1001' } });
+  await homeAccount(request);
+  const asana = await asanaAccount(request);
   await page.goto('/settings');
-  await page.getByTestId('nas-section').getByRole('button', { name: 'Test connection' }).click();
-  await page.getByTestId('nas-test').waitFor();
+  await page.getByTestId('accounts-asana').getByTestId('account').first().waitFor();
   await shoot(page, 'settings');
 
-  await request.patch(`/api/projects/${climbing}`, { data: { account: 'work' } });
+  await setAccounts(request, climbing, { asanaAccountId: asana.id });
   await page.goto(`/projects/${climbing}`);
   await page.getByRole('button', { name: 'Pick an Asana task' }).click();
   await page.getByTestId('asana-picker').waitFor();

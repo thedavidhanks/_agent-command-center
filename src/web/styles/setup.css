@@ -1,0 +1,340 @@
+/* The setup screen, its banner, and the accounts (Phase 8 spec sections 4 to 6). */
+
+/* ---- Accounts ------------------------------------------------------------ */
+.account-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.accounts {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  min-width: 0;
+}
+.account + .account {
+  border-top: 1px solid var(--line);
+}
+.account:first-child {
+  padding-top: 0;
+}
+.account:last-child {
+  padding-bottom: 0;
+}
+.account > .actions[hidden] {
+  display: none;
+}
+.account-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.account-head h3,
+.account-head h4 {
+  font-size: var(--fs-base);
+  overflow-wrap: anywhere;
+}
+.account-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-4);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.account-facts > span {
+  min-width: 0;
+}
+.account-live {
+  display: grid;
+  gap: var(--s-1);
+  max-width: 75ch;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.account-live:empty {
+  display: none;
+}
+/* The numbered steps that a NAS account needs before its check can pass. */
+.account-steps {
+  padding-left: 1.3rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+}
+.account-steps > li > * + * {
+  margin-top: var(--s-2);
+}
+/* The add form sits on the shelf tone, so it reads apart from the saved accounts. */
+.account-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  min-width: 0;
+}
+.account-form {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+}
+.prefill-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.owner-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--s-2);
+  align-items: center;
+}
+.picker-row-line {
+  display: flex;
+  gap: var(--s-2);
+}
+.picker-row-line > select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+.picker-row-line > .btn {
+  flex: none;
+}
+.account-picker > .account-new {
+  margin-top: var(--s-2);
+}
+
+/* ---- The banner ------------------------------------------------------------- */
+.setup-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-2) var(--s-4);
+  max-width: calc(96rem - 2 * var(--s-4));
+  margin: var(--s-4) auto 0;
+  width: calc(100% - 2 * var(--s-4));
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--h-failure-ink);
+  border-radius: var(--radius);
+  background: var(--h-failure-bg);
+  color: var(--ink);
+}
+.setup-banner-body {
+  flex: 1 1 24rem;
+  min-width: 0;
+  display: grid;
+  gap: var(--s-1);
+  overflow-wrap: anywhere;
+}
+.setup-banner h2 {
+  font-size: var(--fs-md);
+  color: var(--h-failure-ink);
+}
+.setup-banner .hint {
+  color: var(--ink);
+}
+
+/* ---- The setup screen --------------------------------------------------------- */
+.page-title-tool {
+  margin-left: auto;
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+.setup-progress {
+  position: sticky;
+  top: calc(var(--rail-live, var(--rail-h)) + var(--s-4));
+}
+.setup-progress ol {
+  list-style: none;
+  display: grid;
+  gap: var(--s-1);
+}
+/* A step is a small strip: a tinted holder that names its state, then its title. */
+.setup-step {
+  display: grid;
+  grid-template-columns: 6.25rem minmax(0, 1fr);
+  min-height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+  overflow: hidden;
+}
+a.setup-step:hover .setup-step-title {
+  text-decoration: underline;
+}
+.setup-state {
+  display: grid;
+  place-items: center;
+  padding: 0 var(--s-1);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: center;
+  background: var(--h-neutral-bg);
+  color: var(--h-neutral-ink);
+}
+.setup-state--done {
+  background: var(--h-done-bg);
+  color: var(--h-done-ink);
+}
+.setup-state--needs-you {
+  background: var(--h-question-bg);
+  color: var(--h-question-ink);
+}
+.setup-state--failed {
+  background: var(--h-failure-bg);
+  color: var(--h-failure-ink);
+}
+.setup-state--checking {
+  background: var(--h-permission-bg);
+  color: var(--h-permission-ink);
+}
+.setup-step-title {
+  align-self: center;
+  padding: var(--s-1) var(--s-3);
+}
+.setup-step[aria-current='step'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.setup-step[aria-current='step'] .setup-step-title {
+  font-weight: 650;
+  color: var(--accent);
+}
+.setup-step.is-locked {
+  background: transparent;
+  color: var(--ink-2);
+}
+/* A step that Dave can't open yet keeps its word but drops the tint. */
+.setup-step.is-locked .setup-state {
+  background: var(--h-neutral-bg);
+  color: var(--h-neutral-ink);
+}
+.setup-panel {
+  gap: var(--s-4);
+  padding: var(--s-4);
+}
+.setup-panel > h2 {
+  font-size: var(--fs-lg);
+}
+.setup-panel > h2:focus {
+  outline: none;
+}
+.setup-panel > h2:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.setup-form {
+  max-width: 48rem;
+  align-items: start;
+}
+.setup-checks .check-title {
+  font-weight: 600;
+}
+.setup-checks p {
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+.setup-fix {
+  margin-top: var(--s-1);
+  font-size: var(--fs-sm);
+}
+.setup-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.setup-items {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.setup-item {
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.setup-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+}
+.setup-item-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.setup-item-text h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  font-size: var(--fs-base);
+}
+.setup-item-body {
+  padding: var(--s-3) 0 var(--s-2);
+}
+.tab-note {
+  font-weight: 400;
+  font-size: var(--fs-sm);
+}
+.tab-panel {
+  min-width: 0;
+}
+.new-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.new-flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-2) var(--s-4);
+}
+.new-flow-head .page-desc {
+  flex: 1 1 24rem;
+}
+
+@media (max-width: 860px) {
+  .setup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-progress {
+    position: static;
+  }
+  .setup-step {
+    min-height: 2rem;
+  }
+  .owner-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .owner-row > input {
+    grid-column: 1 / -1;
+  }
+}

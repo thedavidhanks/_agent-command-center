@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import type { SetupRow } from '../src/shared/effective-setup.js';
 import type { CapabilityResult, DefinitionPlan } from '../src/shared/runtime.js';
 import {
-  addonAllowedFor,
   choiceToPin,
   definitionConfirmLabel,
   definitionFileSentences,
@@ -22,8 +21,7 @@ import {
   rowsOfKind,
   setupHeadline,
   sourceLabel,
-  templateAllowedFor,
-  workOnlyReason,
+  choiceBlockedReason,
   type ModelChoice,
 } from '../src/web/lib/runtime-logic.js';
 
@@ -52,15 +50,12 @@ describe('the ACC container offer', () => {
 });
 
 describe('the template and add-on rules', () => {
-  it('keeps Salesforce and Bitbucket for work projects', () => {
-    expect(templateAllowedFor('work', 'salesforce')).toBe(true);
-    expect(templateAllowedFor('personal', 'salesforce')).toBe(false);
-    expect(templateAllowedFor('none', 'node')).toBe(true);
-    expect(addonAllowedFor('personal', 'bitbucket')).toBe(false);
-    expect(addonAllowedFor('personal', 'playwright')).toBe(true);
-    expect(workOnlyReason('personal', 'bitbucket')).toBe("Only work projects can use the Bitbucket login. This project's account is personal.");
-    expect(workOnlyReason('work', 'salesforce')).toBeNull();
-    expect(workOnlyReason('none', 'python')).toBeNull();
+  it('needs a Bitbucket account only for the Bitbucket login', () => {
+    expect(choiceBlockedReason(null, 'salesforce')).toBeNull();
+    expect(choiceBlockedReason('github', 'playwright')).toBeNull();
+    expect(choiceBlockedReason('bitbucket', 'bitbucket')).toBeNull();
+    expect(choiceBlockedReason('github', 'bitbucket')).toContain('Only a project with a Bitbucket account');
+    expect(choiceBlockedReason(null, 'bitbucket')).not.toBeNull();
   });
 
   it('names the choice and the files that the button writes', () => {
