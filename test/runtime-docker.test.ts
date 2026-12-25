@@ -23,6 +23,7 @@ import type { VolumeNames } from '../src/server/runtime/constants.js';
 import { desktopHostPath } from '../src/server/runtime/docker.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { addProjects } from './helpers/add-projects.js';
+import { PERSONAL, useAccount, WORK } from './helpers/accounts.js';
 
 const ENABLED = process.env.ACC_DOCKER_TESTS === '1';
 const PLAYWRIGHT = process.env.ACC_DOCKER_PLAYWRIGHT === '1';
@@ -36,11 +37,11 @@ const VOLUMES: VolumeNames = {
   claudeConfig: `acc-test-${RUN}-claude`,
   gcloud: `acc-test-${RUN}-gcloud`,
   ghShared: `acc-test-${RUN}-gh-shared`,
-  ghPersonal: `acc-test-${RUN}-gh-personal`,
-  ghWork: `acc-test-${RUN}-gh-work`,
   sf: `acc-test-${RUN}-sf`,
-  bitbucket: `acc-test-${RUN}-bitbucket`,
 };
+/** The login volumes of the two test accounts. */
+const GH = { personal: `acc-test-${RUN}-gh-personal`, work: `acc-test-${RUN}-gh-work` };
+const ALL_VOLUMES = [...Object.values(VOLUMES), ...Object.values(GH)];
 const IMAGE = `acc-runner:test-${RUN}`;
 const PERSONAL_TOKEN = 'gho_ACCTESTPERSONALTOKEN0000000000000000';
 const WORK_TOKEN = 'gho_ACCTESTWORKTOKEN00000000000000000000';
@@ -104,7 +105,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
           mounts: [
             `source=${VOLUMES.claudeConfig},target=/home/vscode/.claude,type=volume`,
             `source=${VOLUMES.gcloud},target=/home/vscode/.config/gcloud,type=volume`,
-            `source=${VOLUMES.ghPersonal},target=/home/vscode/.config/gh,type=volume`,
+            `source=${GH.personal},target=/home/vscode/.config/gh,type=volume`,
           ],
           containerEnv: { HOST_FOLDER: '${localWorkspaceFolder}' },
         },
@@ -138,11 +139,11 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
       },
     });
     await addProjects(ctx, ['m2t-work', 'm2t-work/inner', 'm2t-sibling', 'm2t-repo']);
-    ctx.store.patch(id('m2t-work'), { account: 'work' });
-    ctx.store.patch(id('m2t-repo'), { account: 'personal' });
+    useAccount(ctx, id('m2t-work'), { ...WORK, loginStore: GH.work });
+    useAccount(ctx, id('m2t-repo'), { ...PERSONAL, loginStore: GH.personal });
 
     // Test volumes. The two GitHub volumes each hold one fake login.
-    for (const v of Object.values(VOLUMES)) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
+    for (const v of ALL_VOLUMES) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
   }, 120_000);
 
   afterAll(() => {
@@ -165,7 +166,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
         const owner = list('inspect', '--format', `{{index .Config.Labels "${OWNER_LABEL}"}}`, cid)[0];
         if (owner === RUN) dockerQuiet('rm', '-f', '-v', cid);
       }
-      for (const v of Object.values(VOLUMES)) {
+      for (const v of ALL_VOLUMES) {
         const owner = list('volume', 'inspect', '--format', `{{index .Labels "${OWNER_LABEL}"}}`, v)[0];
         if (owner === RUN) dockerQuiet('volume', 'rm', '-f', v);
       }
@@ -185,8 +186,8 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     expect(out).toMatch(/Google Cloud SDK/);
     // Seed the fake logins now that the image exists.
     for (const [vol, login, token] of [
-      [VOLUMES.ghPersonal, 'octo-personal', PERSONAL_TOKEN],
-      [VOLUMES.ghWork, 'octo-work', WORK_TOKEN],
+      [GH.personal, 'octo-personal', PERSONAL_TOKEN],
+      [GH.work, 'octo-work', WORK_TOKEN],
     ] as const) {
       docker('run', '--rm', '--label', 'acc.test=true', '--label', OWNER, '--user', 'root', '--mount', `type=volume,source=${vol},target=/gh`, IMAGE, 'sh', '-c', `printf '%s' "$0" > /gh/hosts.yml && chown -R 1000:1000 /gh && chmod 600 /gh/hosts.yml`, hostsYml(login, token));
     }
@@ -253,10 +254,10 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     const handle = (await ctx.runtime.getHandle(id('m2t-work')))!;
     const info = JSON.parse(docker('inspect', handle.containerId))[0] as { Mounts: { Type: string; Name?: string; Destination: string }[] };
     const names = info.Mounts.filter((m) => m.Type === 'volume').map((m) => m.Name);
-    expect(names).toContain(VOLUMES.ghWork);
-    expect(names).not.toContain(VOLUMES.ghPersonal);
+    expect(names).toContain(GH.work);
+    expect(names).not.toContain(GH.personal);
     expect(names).not.toContain(VOLUMES.ghShared);
-    expect(info.Mounts.find((m) => m.Destination === '/home/vscode/.config/gh')?.Name).toBe(VOLUMES.ghWork);
+    expect(info.Mounts.find((m) => m.Destination === '/home/vscode/.config/gh')?.Name).toBe(GH.work);
 
     const work = await ctx.runtime.exec(handle, ['gh', 'auth', 'token', '--hostname', 'github.com', '--user', 'octo-work']);
     expect(work.code).toBe(0);

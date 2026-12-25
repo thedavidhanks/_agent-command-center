@@ -11,7 +11,7 @@ import type { Alert } from './alerts.js';
  *   1. signin-alert: the id is an open sign-in alert or reminder. The server
  *      reads the runtime and the sign-in from the alert.
  *   2. google: no id. The Settings page asks for a Google sign-in.
- *   3. github-volume: the id is "personal" or "work". The server opens a
+ *   3. github-volume: the id is a GitHub account's ID. The server opens a
  *      throwaway container that mounts only that account's login volume.
  */
 export const TERMINAL_PURPOSES = ['signin-alert', 'google', 'github-volume'] as const;

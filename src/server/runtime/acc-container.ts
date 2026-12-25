@@ -5,12 +5,12 @@
 // mounts, environment variables, labels, and docker arguments. Every bind
 // source is a host path (spec section 6.5, item 2).
 import path from 'node:path';
-import type { Account } from '../../shared/types.js';
+import { KIND_NAMES } from '../../shared/account-model.js';
+import { displayNameOf, type VcAccount } from '../accounts/store.js';
 import type { Instance } from '../config.js';
 import { hostFlavorOf, normalizeHostPath } from '../paths.js';
-import { isPlaceholderLogin } from '../settings.js';
-import { LABELS, TARGETS, VSCODE_USER, ghVolumeFor, type VolumeNames } from './constants.js';
-import { hashText, requiresWorkAccount, type Definition } from './definitions.js';
+import { LABELS, TARGETS, VSCODE_USER, BITBUCKET_GIT_ENV, loginMount, type VolumeNames } from './constants.js';
+import { hashText, type Definition } from './definitions.js';
 
 export interface PlannedMount {
   type: 'bind' | 'volume';
@@ -29,7 +29,9 @@ export interface AccContainerInput {
    * project has its own Docker volume instead, which ACC mounts by name
    * (milestone M19). Exactly one of the two is set.
    */
-  project: { id: number; slug: string; hostPath: string | null; volumeName?: string | null; account: Account };
+  project: { id: number; slug: string; hostPath: string | null; volumeName?: string | null };
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  account: VcAccount | null;
   /** Folders of nested projects, relative to the project folder, with forward slashes. */
   nestedRelPaths: string[];
   /** The host's home folder (HOST_USERPROFILE), or null when unset. */
@@ -37,8 +39,6 @@ export interface AccContainerInput {
   /** Whether the host's ~/.claude/CLAUDE.md and style-examples.md exist. A bind with a missing source fails. */
   hostFiles: { claudeMd: boolean; styleExamples: boolean };
   volumes: VolumeNames;
-  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
-  identities: Record<'personal' | 'work', { login: string; name: string; email: string }>;
   definition: Pick<Definition, 'template' | 'addons' | 'mounts' | 'env'>;
   /** Provider variables (spec section 6.14). */
   providerEnv: Record<string, string>;
@@ -93,15 +93,10 @@ function hostJoin(root: string, ...segments: string[]): string {
 }
 
 export function planAccContainer(input: AccContainerInput): AccContainerPlan {
-  const { project, volumes } = input;
+  const { project, account, volumes } = input;
   const notes: string[] = [];
   const name = accContainerName(input.instance, project.slug);
   const workspaceFolder = `/workspaces/${project.slug}`;
-
-  const needsWork = requiresWorkAccount(input.definition.template, input.definition.addons);
-  if (needsWork.length > 0 && project.account !== 'work') {
-    throw new Error(`Only work projects can use ${needsWork.join(' or ')}. This project's account is "${project.account}".`);
-  }
 
   const mounts: PlannedMount[] = [];
   // 1. Only this project's folder (spec section 6.4, item 6), or only this
@@ -137,12 +132,18 @@ export function planAccContainer(input: AccContainerInput): AccContainerPlan {
   mounts.push({ type: 'volume', source: volumes.claudeConfig, target: TARGETS.claudeConfig, readonly: false, purpose: 'Claude state' });
   mounts.push({ type: 'volume', source: volumes.gcloud, target: TARGETS.gcloud, readonly: false, purpose: 'gcloud and Vertex login' });
 
-  // 4. Exactly one GitHub volume, for the project's account (spec 6.10, item 1).
-  const ghVolume = ghVolumeFor(project.account, volumes);
-  if (ghVolume) {
-    mounts.push({ type: 'volume', source: ghVolume, target: TARGETS.gh, readonly: false, purpose: `GitHub login for the ${project.account} account` });
+  // 4. At most one login volume: the one of the project's own account (Phase 8
+  //    spec section 5.2, item 1). No other account ever reaches the container.
+  const login = loginMount(account);
+  if (account && login) {
+    mounts.push({ type: 'volume', source: login.volume, target: login.target, readonly: false, purpose: `${KIND_NAMES[account.kind]} login for ${displayNameOf(account)}` });
+    if (!account.loginFilled) {
+      notes.push(`The login volume of the ${KIND_NAMES[account.kind]} account "${displayNameOf(account)}" is not filled yet, so git inside the container can't sign in. Fill it on the Settings page, under Accounts.`);
+    }
+  } else if (account) {
+    notes.push('The NAS key stays in ACC, so the container gets no login for the NAS. ACC itself pushes to the NAS.');
   } else {
-    notes.push('The project uses no GitHub account, so the container gets no GitHub login.');
+    notes.push('The project has no version control account, so the container gets no login and no commit identity.');
   }
 
   // 5. The host's global instructions, read-only (spec 6.4, item 6a).
@@ -179,19 +180,18 @@ export function planAccContainer(input: AccContainerInput): AccContainerPlan {
     ...input.providerEnv,
     ...input.definition.env,
   };
-  if (project.account !== 'none') {
-    const id = input.identities[project.account];
-    if (isPlaceholderLogin(id.login)) {
-      // ACC never bakes a commit identity it knows is fake into a container
-      // (milestone M23, upgrade safety). Without these variables, git itself
-      // refuses a commit with its own "Please tell me who you are" message.
-      notes.push(`The ${project.account} account still has the placeholder commit name and email, so the container gets no commit identity. A commit will refuse until Dave sets the real identity on the Settings page, under Accounts, or in the private defaults file.`);
-    } else {
-      env.GIT_AUTHOR_NAME = id.name;
-      env.GIT_AUTHOR_EMAIL = id.email;
-      env.GIT_COMMITTER_NAME = id.name;
-      env.GIT_COMMITTER_EMAIL = id.email;
-    }
+  // These come after the definition's own variables, so an edited definition
+  // can't point git at another credential store.
+  if (account?.kind === 'bitbucket') Object.assign(env, BITBUCKET_GIT_ENV);
+  if (account?.commitName && account.commitEmail) {
+    env.GIT_AUTHOR_NAME = account.commitName;
+    env.GIT_AUTHOR_EMAIL = account.commitEmail;
+    env.GIT_COMMITTER_NAME = account.commitName;
+    env.GIT_COMMITTER_EMAIL = account.commitEmail;
+  } else if (account) {
+    // Without these variables, git itself refuses a commit with its own
+    // "Please tell me who you are" message.
+    notes.push(`The account "${displayNameOf(account)}" has no commit name and email, so the container gets no commit identity. A commit fails until Dave sets them on the Settings page, under Accounts.`);
   }
 
   const labelsBase: Record<string, string> = {

@@ -69,10 +69,10 @@ describe('provider settings route', () => {
     expect(again.changes).toEqual([]);
   });
 
-  it('clears the placeholder warning after a real save', async () => {
+  it('clears the placeholder flag after a real save', async () => {
+    expect((await get()).json()).toMatchObject({ isPlaceholder: true });
     await put({ kind: 'vertex', projectId: 'example-project', region: 'global' });
-    const warnings = await app.inject({ method: 'GET', url: '/api/settings/placeholders' });
-    expect((warnings.json() as { vertexProjectId: boolean }).vertexProjectId).toBe(false);
+    expect((await get()).json()).toMatchObject({ isPlaceholder: false });
   });
 
   it('ignores an unknown field instead of storing it, like Fastify\u2019s other PUT routes', async () => {

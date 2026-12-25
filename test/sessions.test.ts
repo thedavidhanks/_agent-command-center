@@ -13,6 +13,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { fakeSdk, msg, until, type FakeQuery, type FakeSdk } from './helpers/fake-sdk.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
+import { AccountsStore } from '../src/server/accounts/store.js';
 
 const HANDLE: RuntimeHandle = { container: 'acc-test-alpha', remoteUser: 'vscode', workdir: '/workspaces/alpha', arch: 'x64', libc: 'glibc' };
 const TOKEN = 'gho_FAKE_TOKEN_never_store_me';
@@ -57,13 +58,6 @@ describe('session manager', () => {
     await open();
     await addProjects(ctx, STANDARD_PROJECTS);
     alphaId = ctx.store.getByRelPath('alpha')!.id;
-    // A synthetic, non-placeholder identity, so a session gets a real commit
-    // identity by default (milestone M23, upgrade safety). A dedicated test
-    // below restores the placeholder to prove ACC omits it instead.
-    ctx.settings.set('accounts.identities', {
-      personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
-      work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
-    });
   });
 
   afterEach(async () => {
@@ -123,8 +117,8 @@ describe('session manager', () => {
       ACC_MANAGED: '1',
       GH_TOKEN: TOKEN,
       GIT_AUTHOR_NAME: 'Jane Example',
-      GIT_AUTHOR_EMAIL: 'jane@example.com',
-      GIT_COMMITTER_EMAIL: 'jane@example.com',
+      GIT_AUTHOR_EMAIL: 'jane@example.invalid',
+      GIT_COMMITTER_EMAIL: 'jane@example.invalid',
     });
     expect(o.env!.PATH).toBeUndefined();
     expect(o.env!.HOME).toBeUndefined();
@@ -169,18 +163,15 @@ describe('session manager', () => {
     expect(q.options.env!.CLAUDE_CODE_USE_VERTEX).toBe('1');
   });
 
-  it('omits the commit identity and notes why while the account still has the placeholder (milestone M23, upgrade safety)', async () => {
-    ctx.settings.set('accounts.identities', {
-      ...ctx.settings.get('accounts.identities'),
-      personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
-    });
+  it('omits the commit identity and notes why while the account has no commit name and email', async () => {
+    new AccountsStore(ctx.db).update('personal', { commitName: null, commitEmail: null });
     const { id, q } = await start();
     expect(q.options.env!.GIT_AUTHOR_NAME).toBeUndefined();
     expect(q.options.env!.GIT_AUTHOR_EMAIL).toBeUndefined();
     expect(q.options.env!.GIT_COMMITTER_NAME).toBeUndefined();
     expect(q.options.env!.GIT_COMMITTER_EMAIL).toBeUndefined();
     const notes = ctx.sessions.messages(id).filter((m) => m.origin === 'acc' && m.type === 'acc_note');
-    expect(JSON.stringify(notes)).toContain('placeholder commit name and email');
+    expect(JSON.stringify(notes)).toContain('commit name');
   });
 
   const insertTask = (relative = 0) =>

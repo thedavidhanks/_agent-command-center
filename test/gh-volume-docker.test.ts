@@ -8,10 +8,12 @@
 import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createContext, type AppContext } from '../src/server/context.js';
-import { DEFAULT_VOLUMES } from '../src/server/runtime/constants.js';
+import { GhVolumeService, refusingTokenReader } from '../src/server/accounts/gh-volumes.js';
+import { VolumeTools } from '../src/server/accounts/volume-tools.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { hostsYml } from './helpers/fake-gh-docker.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
+import { PERSONAL, WORK } from './helpers/accounts.js';
 
 const RUN = process.env.ACC_DOCKER_TESTS === '1';
 const OWNER = 'm18-settings';
@@ -34,6 +36,7 @@ const volumeExists = (name: string) => {
 describe.skipIf(!RUN)('GitHub login volume check on real Docker', () => {
   let f: Fixture;
   let ctx: AppContext;
+  let volumes: GhVolumeService;
 
   beforeAll(() => {
     f = makeFixture();
@@ -46,15 +49,13 @@ describe.skipIf(!RUN)('GitHub login volume check on real Docker', () => {
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
       runtime: {
-        volumes: { ...DEFAULT_VOLUMES, ghPersonal: VOLUME, ghWork: MISSING, ghShared: `acc-test-m18-${process.pid}-gh-shared` },
         extraLabels: { 'acc.test': 'true', 'acc.test.owner': OWNER },
       },
-      ghVolumes: { image: IMAGE },
     });
-    ctx.settings.set('accounts.identities', {
-      personal: { login: 'octo-home', name: 'Test Person', email: 'home@example.invalid' },
-      work: { login: 'octo-office', name: 'Test Person', email: 'office@example.invalid' },
-    });
+    volumes = new GhVolumeService(
+      new VolumeTools({ docker: ctx.runtime.docker, instance: 'dev', image: IMAGE, extraLabels: { 'acc.test': 'true', 'acc.test.owner': OWNER } }),
+      refusingTokenReader,
+    );
   }, 120_000);
 
   afterAll(async () => {
@@ -70,11 +71,10 @@ describe.skipIf(!RUN)('GitHub login volume check on real Docker', () => {
   }, 120_000);
 
   it('reads the logins without the token, never creates a missing volume, and removes its container', async () => {
-    const report = await ctx.ghVolumes.report(true);
-    const [personal, work] = report.volumes;
-    expect(personal).toMatchObject({ volume: VOLUME, exists: true, logins: ['octo-home'], activeLogin: 'octo-home', tokenInFile: true, state: 'ready' });
-    expect(work).toMatchObject({ volume: MISSING, exists: false, state: 'missing' });
-    expect(JSON.stringify(report)).not.toContain(FAKE_TOKEN);
+    const held = await volumes.checkVolume({ ...PERSONAL, identifier: 'octo-home', loginStore: VOLUME });
+    expect(held).toMatchObject({ volume: VOLUME, logins: ['octo-home'], state: 'ready' });
+    expect(await volumes.checkVolume({ ...WORK, loginStore: MISSING })).toMatchObject({ volume: MISSING, state: 'missing' });
+    expect(JSON.stringify(held)).not.toContain(FAKE_TOKEN);
     expect(volumeExists(MISSING)).toBe(false);
     const left = docker(['ps', '-aq', '--filter', 'label=acc.kind=gh-volume-check', '--filter', `label=acc.test.owner=${OWNER}`]).trim();
     expect(left).toBe('');

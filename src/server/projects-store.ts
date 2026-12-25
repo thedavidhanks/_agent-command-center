@@ -4,7 +4,6 @@
 import {
   DEFAULT_PROJECT_PHONE_ALERTS,
   VOLUME_REL_PREFIX,
-  type Account,
   type Project,
   type ProjectKind,
   type ProjectStorage,
@@ -26,7 +25,8 @@ interface ProjectRow {
   has_devcontainer: number;
   has_git: number;
   git_remote: string | null;
-  account: Account;
+  vc_account_id: string | null;
+  asana_account_id: string | null;
   runtime: RuntimeChoice | null;
   container_choice_pending: number;
   description: string | null;
@@ -63,7 +63,8 @@ function toProject(row: ProjectRow): Project {
     hasDevcontainer: row.has_devcontainer === 1,
     hasGit: row.has_git === 1,
     gitRemote: row.git_remote,
-    account: row.account,
+    vcAccountId: row.vc_account_id,
+    asanaAccountId: row.asana_account_id,
     runtime: row.runtime,
     containerChoicePending: row.container_choice_pending === 1,
     description: row.description,
@@ -91,22 +92,6 @@ export function slugify(relPath: string): string {
   return slug || 'project';
 }
 
-/** The owner part of a GitHub or Bitbucket remote URL, or null. */
-export function remoteOwner(remote: string | null): string | null {
-  if (!remote) return null;
-  const m = /(?:github\.com|bitbucket\.org)[:/]([^/]+)\//i.exec(remote);
-  return m ? m[1]!.toLowerCase() : null;
-}
-
-export function inferAccount(remote: string | null, ownerMap: Record<string, 'personal' | 'work'>): Account {
-  const owner = remoteOwner(remote);
-  if (!owner) return 'none';
-  for (const [key, account] of Object.entries(ownerMap)) {
-    if (key.toLowerCase() === owner) return account;
-  }
-  return 'none';
-}
-
 /**
  * Builds an FTS5 query from free text. Each word matches as itself, which the
  * porter stemmer widens to its other forms, or as the start of a longer word.
@@ -121,7 +106,12 @@ export interface ProjectPatch {
   description?: string;
   keywords?: string[];
   descriptionLocked?: boolean;
-  account?: Account;
+}
+
+/** The accounts of a project. Null means none (Phase 8 spec section 5.4). */
+export interface ProjectAccounts {
+  vcAccountId: string | null;
+  asanaAccountId: string | null;
 }
 
 export class ProjectsStore {
@@ -168,7 +158,7 @@ export class ProjectsStore {
    * 6.14, item 1). A re-add overwrites whatever provider choice the row had
    * before.
    */
-  addProject(facts: ProjectFacts, account: Account, opts: { providerJson?: string | null; now?: string } = {}): Project {
+  addProject(facts: ProjectFacts, accounts: ProjectAccounts, opts: { providerJson?: string | null; now?: string } = {}): Project {
     const now = opts.now ?? new Date().toISOString();
     const providerJson = opts.providerJson ?? null;
     const existing = this.db.prepare('SELECT * FROM projects WHERE rel_path = ?').get(facts.relPath) as ProjectRow | undefined;
@@ -179,16 +169,16 @@ export class ProjectsStore {
         id = existing.id;
         this.db.prepare('UPDATE projects SET removed_at = NULL WHERE id = ?').run(id);
         this.refreshFacts(id, facts, now);
-        this.db.prepare('UPDATE projects SET account = ?, provider_json = ?, updated_at = ? WHERE id = ?').run(account, providerJson, now, id);
+        this.db.prepare('UPDATE projects SET vc_account_id = ?, asana_account_id = ?, provider_json = ?, updated_at = ? WHERE id = ?').run(accounts.vcAccountId, accounts.asanaAccountId, providerJson, now, id);
       } else {
         const runtime: RuntimeChoice = facts.kind !== 'created' && facts.hasDevcontainer ? 'devcontainer' : 'acc';
         const info = this.db
           .prepare(`INSERT INTO projects (
               slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
-              account, runtime, provider_json, discovered_at, last_seen_at, created_at, updated_at
+              vc_account_id, asana_account_id, runtime, provider_json, discovered_at, last_seen_at, created_at, updated_at
             ) VALUES (
               @slug, @name, @relPath, @kind, @containerPath, @hostPath, @hasDevcontainer, @hasGit, @gitRemote,
-              @account, @runtime, @providerJson, @now, @now, @now, @now
+              @vcAccountId, @asanaAccountId, @runtime, @providerJson, @now, @now, @now, @now
             )`)
           .run({
             // A created project keeps its folder name as its slug, so projects/<slug>/
@@ -202,7 +192,7 @@ export class ProjectsStore {
             hasDevcontainer: facts.hasDevcontainer ? 1 : 0,
             hasGit: facts.hasGit ? 1 : 0,
             gitRemote: facts.gitRemote,
-            account,
+            ...accounts,
             runtime,
             providerJson,
             now,
@@ -223,7 +213,7 @@ export class ProjectsStore {
    */
   addVolumeProject(
     input: { slug: string; name: string; volumeName: string; facts: Pick<ProjectFacts, 'kind' | 'hasDevcontainer' | 'hasGit' | 'gitRemote'> },
-    account: Account,
+    accounts: ProjectAccounts,
     opts: { providerJson?: string | null; now?: string } = {},
   ): Project {
     const now = opts.now ?? new Date().toISOString();
@@ -235,8 +225,8 @@ export class ProjectsStore {
     const info = this.db
       .prepare(`INSERT INTO projects (
           slug, name, rel_path, kind, container_path, host_path, has_devcontainer, has_git, git_remote,
-          account, runtime, provider_json, storage, volume_name, discovered_at, last_seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'acc', ?, 'volume', ?, ?, ?, ?, ?)`)
+          vc_account_id, asana_account_id, runtime, provider_json, storage, volume_name, discovered_at, last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'acc', ?, 'volume', ?, ?, ?, ?, ?)`)
       .run(
         input.slug,
         input.name,
@@ -246,7 +236,8 @@ export class ProjectsStore {
         input.facts.hasDevcontainer ? 1 : 0,
         input.facts.hasGit ? 1 : 0,
         input.facts.gitRemote,
-        account,
+        accounts.vcAccountId,
+        accounts.asanaAccountId,
         providerJson,
         input.volumeName,
         now,
@@ -373,17 +364,24 @@ export class ProjectsStore {
     const editsText = p.description !== undefined || p.keywords !== undefined;
     const locked = p.descriptionLocked ?? (editsText ? true : current.descriptionLocked);
     this.db
-      .prepare(`UPDATE projects SET description = ?, keywords_json = ?, description_locked = ?, account = ?, updated_at = ?
+      .prepare(`UPDATE projects SET description = ?, keywords_json = ?, description_locked = ?, updated_at = ?
         WHERE id = ?`)
       .run(
         p.description ?? current.description,
         JSON.stringify(p.keywords ?? current.keywords),
         locked ? 1 : 0,
-        p.account ?? current.account,
         now,
         id,
       );
     this.syncFts(id);
+    return this.get(id);
+  }
+
+  /** Sets the project's accounts. The accounts service checks them first. */
+  setAccounts(id: number, accounts: ProjectAccounts): Project | null {
+    this.db
+      .prepare('UPDATE projects SET vc_account_id = ?, asana_account_id = ?, updated_at = ? WHERE id = ?')
+      .run(accounts.vcAccountId, accounts.asanaAccountId, new Date().toISOString(), id);
     return this.get(id);
   }
 

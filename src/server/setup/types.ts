@@ -45,5 +45,3 @@ export interface SetupAccounts {
    */
   checkAccount?(id: string): Promise<unknown>;
 }
-
-export const noAccounts: SetupAccounts = { vcAccounts: () => [], prefills: () => [] };

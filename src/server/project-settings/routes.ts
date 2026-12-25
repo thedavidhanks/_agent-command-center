@@ -1,7 +1,6 @@
 // Routes for the project settings page (spec section 6.12, items 4 and 5).
 import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { ProductionTarget, SettingsFileChange } from '../../shared/creation.js';
-import type { Account } from '../../shared/types.js';
 import { ConflictError, InvalidInputError, NotFoundError, UnavailableError } from '../git/errors.js';
 import type { ProjectSettingsService } from './service.js';
 
@@ -73,12 +72,6 @@ export const projectSettingsRoutes: FastifyPluginAsync<ProjectSettingsRoutesOpti
   );
 
   // Database-only settings. They change no project file.
-  app.put<P & { Body: { account: Account } }>(
-    `${base}/account`,
-    { schema: { body: { type: 'object', additionalProperties: false, required: ['account'], properties: { account: { type: 'string', enum: ['personal', 'work', 'none'] } } } } },
-    async (req) => svc.setAccount(idOf(req.params.id), req.body.account),
-  );
-
   app.put<P & { Body: { provider: { kind: 'own' | 'default' | 'vertex'; projectId?: string | null; region?: string | null; model?: string | null } } }>(
     `${base}/provider`,
     {

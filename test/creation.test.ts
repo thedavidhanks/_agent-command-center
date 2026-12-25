@@ -16,6 +16,8 @@ import { buildClaudeConfig, FAKE_MCP_SECRET } from './helpers/catalog-fixture.js
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
+import { NAS, PERSONAL, seedAccounts, WORK } from './helpers/accounts.js';
+import { AccountsStore, type NasAccount } from '../src/server/accounts/store.js';
 
 class FakeSsh implements SshExecutor {
   calls: { target: SshTarget; command: string }[] = [];
@@ -61,6 +63,10 @@ interface Env {
   accRepo: string;
 }
 
+/** A NAS account whose invented host name matches no real NAS. */
+const HOME_NAS: NasAccount = { ...NAS, identifier: 'nas-user@nas-host:22', settings: { host: 'nas-host', user: 'nas-user', port: 22, basePath: '/volume1/git-workspace' } };
+const nasOf = (ctx: AppContext) => ctx.nas.for(new AccountsStore(ctx.db).get('nas') as NasAccount);
+
 const envs: Env[] = [];
 afterEach(async () => {
   for (const e of envs.splice(0)) {
@@ -91,18 +97,11 @@ async function setup(): Promise<Env> {
   });
   const app = await buildApp(ctx);
   ctx.catalog.scan();
-  ctx.nas.generateKey();
+  seedAccounts(ctx, PERSONAL, WORK, HOME_NAS);
+  nasOf(ctx).generateKey();
   // Every NAS action needs a trusted host key (milestone M23). Tests that
   // exercise the "not trusted yet" and "changed" cases remove or change it.
-  await ctx.nas.trustHostKey();
-  // A synthetic, non-placeholder identity for each account (milestone M23,
-  // upgrade safety). Creation now refuses while an account's identity is
-  // still the ship-time placeholder; a dedicated test below restores the
-  // placeholder to prove that refusal.
-  ctx.settings.set('accounts.identities', {
-    personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
-    work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
-  });
+  await nasOf(ctx).trustHostKey((await nasOf(ctx).checkHostKey()).scanned!.fingerprint);
   const env = { f, g, ctx, app, ssh, github, push, hostKeyScanner, accRepo: f.config.accRepoDir };
   envs.push(env);
   return env;
@@ -142,7 +141,8 @@ const baseForm: CreationForm = {
   description: 'Notes about the vegetable garden.',
   instructions: 'Keep entries short.',
   kind: 'code',
-  account: 'personal',
+  vcAccountId: 'nas',
+  asanaAccountId: null,
   remote: 'nas',
   template: 'none',
   addons: [],
@@ -170,11 +170,11 @@ describe('project creation preview', () => {
     ]);
     expect(preview.files.every((f) => typeof f.content === 'string' && f.content.length > 0)).toBe(true);
     expect(preview.files.some((f) => f.path.includes('.devcontainer'))).toBe(false);
-    expect(preview.remote.url).toBe('ssh://your-nas-user@your-nas-host/volume1/git-workspace/garden-notes.git');
+    expect(preview.remote.url).toBe('ssh://nas-user@nas-host/volume1/git-workspace/garden-notes.git');
     expect(preview.gitCommands.map((c) => c.argv.join(' '))).toEqual([
       'git init -b main',
       'git config user.name Jane Example',
-      'git config user.email jane@example.com',
+      'git config user.email jane@example.invalid',
       'git add -A',
       'git commit -m Create Garden Notes with Agent Command Center',
     ]);
@@ -213,28 +213,39 @@ describe('project creation preview', () => {
     expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
   });
 
-  it('allows the Salesforce template only for work projects', async () => {
+  it('allows the Salesforce template for any account (Phase 8 spec section 5.4)', async () => {
     const e = await setup();
-    const personal = await previewVia(e, { ...baseForm, template: 'salesforce' });
-    expect(personal.problems.join(' ')).toMatch(/Only work projects/);
-    const work = await previewVia(e, { ...baseForm, account: 'work', template: 'salesforce', addons: ['bitbucket'] });
-    expect(work.problems).toEqual([]);
-    expect(work.definition!.folder).toBe('containers/garden-notes');
-    expect(work.definition!.files.map((f) => f.path)).toEqual(['containers/garden-notes/Dockerfile', 'containers/garden-notes/definition.json']);
+    const p = await previewVia(e, { ...baseForm, template: 'salesforce' });
+    expect(p.problems).toEqual([]);
+    expect(p.definition!.folder).toBe('containers/garden-notes');
+    expect(p.definition!.files.map((f) => f.path)).toEqual(['containers/garden-notes/Dockerfile', 'containers/garden-notes/definition.json']);
   });
 
-  it('refuses a GitHub remote of the other account', async () => {
+  it("refuses a remote that does not match the account's kind, and a project without an account", async () => {
     const e = await setup();
-    const preview = await previewVia(e, { ...baseForm, remote: 'github-work' });
-    expect(preview.problems.join(' ')).toMatch(/can't use the work GitHub account/);
+    const forms: [Partial<CreationForm>, RegExp][] = [
+      [{ vcAccountId: 'nas', remote: 'github' }, /is a NAS account, so the remote must be on NAS/],
+      [{ vcAccountId: 'personal', remote: 'nas' }, /is a GitHub account/],
+      [{ vcAccountId: 'work', remote: 'bitbucket' }, /is a GitHub account/],
+      [{ vcAccountId: null }, /Pick a version control account/],
+    ];
+    for (const [form, re] of forms) {
+      const preview = await previewVia(e, { ...baseForm, ...form });
+      expect(preview.problems.join(' '), JSON.stringify(form)).toMatch(re);
+      const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...baseForm, ...form, planKey: preview.planKey } });
+      expect(res.statusCode, JSON.stringify(form)).toBe(409);
+    }
+    const unknown = await e.app.inject({ method: 'POST', url: '/api/creation/preview', payload: { ...baseForm, vcAccountId: 'nobody' } });
+    expect(unknown.statusCode).toBe(400);
+    expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
   });
 
   it('needs a NAS key before a NAS remote', async () => {
     const e = await setup();
-    const keyPath = e.ctx.nas.keyPath();
+    const keyPath = nasOf(e.ctx).keyPath();
     execFileSync('rm', ['-f', keyPath, `${keyPath}.pub`]);
     const preview = await previewVia(e, baseForm);
-    expect(preview.problems.join(' ')).toMatch(/no NAS key/);
+    expect(preview.problems.join(' ')).toMatch(/no key yet/);
   });
 });
 
@@ -259,7 +270,7 @@ describe('project creation', () => {
     const docs = key(e, 'mcp/user/docs');
     approve(e, docs);
     approve(e, 'github-workflow@github-workflows/skill/next-issue');
-    const form: CreationForm = { ...baseForm, account: 'work', template: 'node', catalogItems: ['github-workflow@github-workflows/skill/next-issue', docs] };
+    const form: CreationForm = { ...baseForm, template: 'node', catalogItems: ['github-workflow@github-workflows/skill/next-issue', docs] };
     const before = snapshot(e.f.workspace);
     const preview = await previewVia(e, form);
     expect(preview.problems).toEqual([]);
@@ -288,24 +299,24 @@ describe('project creation', () => {
     expect(readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8')).toMatch(/^# Garden Notes\n\nNotes about the vegetable garden\.\n\n## Instructions\n\nKeep entries short\./);
     expect(existsSync(path.join(dir, '.devcontainer'))).toBe(false);
 
-    // Git: one commit with the work identity, set in the local config.
+    // Git: one commit with the account's identity, set in the local config.
     expect(e.g.git(dir, 'log', '--format=%an <%ae>|%cn <%ce>|%s')).toBe(
-      'Jane Example <jane@work.example>|Jane Example <jane@work.example>|Create Garden Notes with Agent Command Center',
+      'Jane Example <jane@example.invalid>|Jane Example <jane@example.invalid>|Create Garden Notes with Agent Command Center',
     );
-    expect(e.g.git(dir, 'config', '--local', 'user.email')).toBe('jane@work.example');
+    expect(e.g.git(dir, 'config', '--local', 'user.email')).toBe('jane@example.invalid');
     expect(e.g.git(dir, 'branch', '--show-current')).toBe('main');
-    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('ssh://your-nas-user@your-nas-host/volume1/git-workspace/garden-notes.git');
+    expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('ssh://nas-user@nas-host/volume1/git-workspace/garden-notes.git');
     expect(e.g.git(dir, 'status', '--porcelain')).toBe('');
 
     // The NAS executor got exactly one command, and the push executor one push.
     expect(e.ssh.calls).toHaveLength(1);
-    expect(e.ssh.calls[0]!.target).toEqual({ host: 'your-nas-host', user: 'your-nas-user', port: 22, keyPath: e.ctx.nas.keyPath() });
+    expect(e.ssh.calls[0]!.target).toEqual({ host: 'nas-host', user: 'nas-user', port: 22, keyPath: nasOf(e.ctx).keyPath() });
     expect(e.ssh.calls[0]!.command).toBe(
       'if test -e /volume1/git-workspace/garden-notes.git; then echo "ACC: /volume1/git-workspace/garden-notes.git already exists." >&2; exit 3; fi && ' +
         'mkdir -p /volume1/git-workspace && git init --bare -q /volume1/git-workspace/garden-notes.git && ' +
         'git --git-dir=/volume1/git-workspace/garden-notes.git symbolic-ref HEAD refs/heads/main',
     );
-    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'nas', branch: 'main', githubLogin: null, sshKeyPath: e.ctx.nas.keyPath() }]);
+    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'nas', branch: 'main', githubLogin: null, sshKeyPath: nasOf(e.ctx).keyPath(), bitbucketAccountId: null }]);
     expect(e.github.calls).toEqual([]);
 
     // The project is indexed as a created project with the form's account.
@@ -314,7 +325,7 @@ describe('project creation', () => {
     expect(result.projectId).toBe(project.id);
     expect(project.kind).toBe('created');
     expect(project.slug).toBe('garden-notes');
-    expect(project.account).toBe('work');
+    expect(project).toMatchObject({ vcAccountId: 'nas', asanaAccountId: null });
     expect(project.description).toBe('Notes about the vegetable garden.');
 
     // The definition went through the runtime manager.
@@ -341,7 +352,7 @@ describe('project creation', () => {
 
   it('creates a GitHub repo only with its own confirmation', async () => {
     const e = await setup();
-    const form: CreationForm = { ...baseForm, remote: 'github-personal' };
+    const form: CreationForm = { ...baseForm, vcAccountId: 'personal', remote: 'github' };
     const preview = await previewVia(e, form);
     expect(preview.remote.githubRepo).toBe('octo-personal/garden-notes');
 
@@ -365,32 +376,18 @@ describe('project creation', () => {
     ]);
     const dir = path.join(e.accRepo, 'projects', 'garden-notes');
     expect(e.g.git(dir, 'remote', 'get-url', 'origin')).toBe('https://github.com/octo-personal/garden-notes.git');
-    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'github', branch: 'main', githubLogin: 'octo-personal', sshKeyPath: null }]);
+    expect(e.push.calls).toEqual([{ projectDir: dir, remoteKind: 'github', branch: 'main', githubLogin: 'octo-personal', sshKeyPath: null, bitbucketAccountId: null }]);
     expect(e.ssh.calls).toEqual([]);
   });
 
-  it('refuses to create a project while the account still has the placeholder identity (milestone M23, upgrade safety)', async () => {
+  it('refuses to create a project while the account has no commit identity', async () => {
     const e = await setup();
-    // No private defaults and no saved identity, so the personal account still has the ship-time placeholder.
-    e.ctx.settings.set('accounts.identities', {
-      ...e.ctx.settings.get('accounts.identities'),
-      personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
-    });
+    new AccountsStore(e.ctx.db).update('nas', { commitName: null, commitEmail: null });
     const preview = await previewVia(e, baseForm);
-    expect(preview.problems.join(' ')).toMatch(/needs the real personal commit identity/);
+    expect(preview.problems.join(' ')).toMatch(/has no commit name and email/);
     const res = await e.app.inject({ method: 'POST', url: '/api/creation', payload: { ...baseForm, planKey: preview.planKey } });
     expect(res.statusCode).toBe(409);
-    expect(res.json().error).toMatch(/needs the real personal commit identity/);
     expect(existsSync(path.join(e.accRepo, 'projects', 'garden-notes'))).toBe(false);
-
-    // A GitHub remote with a placeholder login is refused the same way, even with a real commit identity.
-    e.ctx.settings.set('accounts.identities', {
-      ...e.ctx.settings.get('accounts.identities'),
-      personal: { login: 'your-personal-login', name: 'Jane Example', email: 'jane@example.com' },
-    });
-    const ghPreview = await previewVia(e, { ...baseForm, remote: 'github-personal' });
-    expect(ghPreview.problems.join(' ')).toMatch(/needs the real GitHub login/);
-    expect(e.github.calls).toEqual([]);
   });
 
   it('reports a partial creation when the NAS refuses, and skips the push', async () => {
@@ -424,23 +421,22 @@ describe('project creation', () => {
 });
 
 describe('NAS settings and key', () => {
-  it('defaults to the placeholder values and validates changes', async () => {
+  it('validates changes and uses them for the next remote', async () => {
     const e = await setup();
-    const res = await e.app.inject({ method: 'GET', url: '/api/settings/nas' });
-    expect(res.json().settings).toEqual({ host: 'your-nas-host', user: 'your-nas-user', port: 22, basePath: '/volume1/git-workspace' });
-    const bad = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { basePath: '/volume1/../etc' } });
-    expect(bad.statusCode).toBe(400);
-    const bad2 = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { host: 'nas; rm -rf /' } });
-    expect(bad2.statusCode).toBe(400);
-    const ok = await e.app.inject({ method: 'PUT', url: '/api/settings/nas', payload: { host: 'nas.local', port: 2222 } });
-    expect(ok.json().settings).toMatchObject({ host: 'nas.local', port: 2222 });
+    const patch = (payload: object) => e.app.inject({ method: 'PATCH', url: '/api/accounts/nas', payload });
+    expect((await patch({ basePath: '/volume1/../etc' })).statusCode).toBe(400);
+    expect((await patch({ host: 'nas; rm -rf /' })).statusCode).toBe(400);
+    const ok = await patch({ host: 'nas.local', port: 2222 });
+    expect(ok.json().account).toMatchObject({ identifier: 'nas-user@nas.local:2222', settings: { host: 'nas.local', port: 2222 }, lastCheck: null });
+    // The trusted host key belonged to the old host and port, so ACC forgot it.
     const preview = await previewVia(e, baseForm);
-    expect(preview.remote.url).toBe('ssh://your-nas-user@nas.local:2222/volume1/git-workspace/garden-notes.git');
+    expect(preview.remote.url).toBe('ssh://nas-user@nas.local:2222/volume1/git-workspace/garden-notes.git');
+    expect(preview.problems.join(' ')).toMatch(/not trusted the host key/);
   });
 
   it('generates an ed25519 key in the temp SSH folder that ssh-keygen accepts', async () => {
     const e = await setup();
-    const status = e.ctx.nas.keyStatus();
+    const status = nasOf(e.ctx).keyStatus();
     expect(status.exists).toBe(true);
     expect(status.privateKeyPath.startsWith(e.f.root)).toBe(true);
     expect(statSync(status.privateKeyPath).mode & 0o777).toBe(0o600);
@@ -451,11 +447,11 @@ describe('NAS settings and key', () => {
     const fp = execFileSync('ssh-keygen', ['-l', '-f', `${status.privateKeyPath}.pub`], { encoding: 'utf8' });
     expect(fp).toContain(status.fingerprint!);
 
-    const again = await e.app.inject({ method: 'POST', url: '/api/settings/nas/key', payload: {} });
+    const again = await e.app.inject({ method: 'POST', url: '/api/accounts/nas/nas-key', payload: {} });
     expect(again.statusCode).toBe(409);
-    const replaced = await e.app.inject({ method: 'POST', url: '/api/settings/nas/key', payload: { replace: true } });
+    const replaced = await e.app.inject({ method: 'POST', url: '/api/accounts/nas/nas-key', payload: { replace: true } });
     expect(replaced.statusCode).toBe(201);
-    expect(replaced.json().key.publicKey).not.toBe(status.publicKey);
+    expect(replaced.json().publicKey).not.toBe(status.publicKey);
     // The private key never leaves the server.
     expect(replaced.body).not.toContain('PRIVATE KEY');
   });
@@ -469,19 +465,17 @@ describe('NAS settings and key', () => {
 
   it('tests the connection and returns Synology setup steps when it fails', async () => {
     const e = await setup();
+    const check = async () => (await e.app.inject({ method: 'POST', url: '/api/accounts/nas/check' })).json().account.lastCheck;
     e.ssh.result = { code: 255, stdout: '', stderr: 'Permission denied (publickey).' };
-    let res = await e.app.inject({ method: 'POST', url: '/api/settings/nas/test' });
-    let result = res.json().result;
-    expect(result.ok).toBe(false);
-    expect(result.message).toMatch(/could not sign in/);
-    expect(result.setupSteps.join(' ')).toMatch(/Enable SSH service/);
-    expect(result.setupSteps.join(' ')).toMatch(/Git Server/);
-    expect(result.setupSteps.join(' ')).toContain(e.ctx.nas.keyStatus().publicKey!);
+    const failed = await check();
+    expect(failed.ok).toBe(false);
+    expect(failed.message).toMatch(/could not sign in/);
+    expect(failed.message).toMatch(/Enable SSH service/);
+    expect(failed.message).toMatch(/Git Server/);
+    expect(failed.message).toContain(nasOf(e.ctx).keyStatus().publicKey!);
 
     e.ssh.result = { code: 0, stdout: 'git version 2.39.1\nACC_BASE_OK\n', stderr: '' };
-    res = await e.app.inject({ method: 'POST', url: '/api/settings/nas/test' });
-    result = res.json().result;
-    expect(result).toMatchObject({ ok: true, gitVersion: '2.39.1', basePathExists: true, setupSteps: [] });
+    expect(await check()).toMatchObject({ ok: true, message: expect.stringContaining('git 2.39.1') });
     expect(e.ssh.calls.at(-1)!.command).toBe(
       'git --version && if test -d /volume1/git-workspace; then echo ACC_BASE_OK; else echo ACC_BASE_MISSING; fi',
     );
@@ -491,34 +485,34 @@ describe('NAS settings and key', () => {
 describe('NAS host key pinning (milestone M23)', () => {
   it('refuses every NAS action when no key is pinned, and a check says so', async () => {
     const e = await setup();
-    e.ctx.nas.removeHostKey();
-    expect(e.ctx.nas.pinnedHostKey()).toBeNull();
+    nasOf(e.ctx).removeHostKey();
+    expect(nasOf(e.ctx).pinnedHostKey()).toBeNull();
 
-    const check = (await e.app.inject({ method: 'POST', url: '/api/settings/nas/host-key/check' })).json().result;
+    const check = (await e.app.inject({ method: 'GET', url: '/api/accounts/nas/host-key' })).json();
     expect(check).toMatchObject({ status: 'no-key', ok: false });
     expect(check.message).toContain('has not trusted a host key');
     expect(check.scanned).toMatchObject({ keyType: 'ssh-ed25519' });
 
-    const result = await e.ctx.nas.test();
+    const result = await nasOf(e.ctx).test();
     expect(result.ok).toBe(false);
     expect(result.message).toContain('has not trusted a host key');
     expect(e.ssh.calls).toEqual([]);
 
     const preview = await previewVia(e, baseForm);
-    expect(preview.problems.join(' ')).toContain('has not trusted the NAS host key');
+    expect(preview.problems.join(' ')).toContain('has not trusted the host key of this NAS');
   });
 
   it('passes a check and every NAS action when the live key matches the trusted one', async () => {
     const e = await setup();
-    const pinned = e.ctx.nas.pinnedHostKey()!;
+    const pinned = nasOf(e.ctx).pinnedHostKey()!;
     expect(pinned.fingerprint).toMatch(/^SHA256:/);
 
-    const check = (await e.app.inject({ method: 'POST', url: '/api/settings/nas/host-key/check' })).json().result;
+    const check = (await e.app.inject({ method: 'GET', url: '/api/accounts/nas/host-key' })).json();
     expect(check).toMatchObject({ status: 'match', ok: true });
     expect(check.pinned).toEqual(pinned);
 
     e.ssh.result = { code: 0, stdout: 'git version 2.39.1\nACC_BASE_OK\n', stderr: '' };
-    const result = await e.ctx.nas.test();
+    const result = await nasOf(e.ctx).test();
     expect(result.ok).toBe(true);
     expect(e.ssh.calls).toHaveLength(1);
 
@@ -528,36 +522,36 @@ describe('NAS host key pinning (milestone M23)', () => {
 
   it('refuses every NAS action when the key changed, and names both fingerprints', async () => {
     const e = await setup();
-    const before = e.ctx.nas.pinnedHostKey()!;
+    const before = nasOf(e.ctx).pinnedHostKey()!;
     e.hostKeyScanner.result = { code: 0, stdout: 'placeholder ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE5FV0ZBS0VLRVlORVdGQUtFS0VZTkVXRkFLRUtFWQ==\n', stderr: '' };
 
-    const check = (await e.app.inject({ method: 'POST', url: '/api/settings/nas/host-key/check' })).json().result;
+    const check = (await e.app.inject({ method: 'GET', url: '/api/accounts/nas/host-key' })).json();
     expect(check).toMatchObject({ status: 'changed', ok: false });
     expect(check.message).toContain(before.fingerprint);
     expect(check.scanned.fingerprint).not.toBe(before.fingerprint);
     expect(check.message).toContain(check.scanned.fingerprint);
 
-    const result = await e.ctx.nas.test();
+    const result = await nasOf(e.ctx).test();
     expect(result.ok).toBe(false);
     expect(result.message).toContain('host key changed');
     expect(e.ssh.calls).toEqual([]);
     // A mere scan never changes what ACC trusts; only "Trust this key" does.
-    expect(e.ctx.nas.pinnedHostKey()).toEqual(before);
+    expect(nasOf(e.ctx).pinnedHostKey()).toEqual(before);
 
     // Re-trusting after Dave confirms the new key brings everything back.
-    const trust = (await e.app.inject({ method: 'POST', url: '/api/settings/nas/host-key/trust' })).json().result;
+    const trust = (await e.app.inject({ method: 'POST', url: '/api/accounts/nas/host-key', payload: { fingerprint: check.scanned.fingerprint } })).json();
     expect(trust.ok).toBe(true);
-    expect(e.ctx.nas.pinnedHostKey()!.fingerprint).toBe(check.scanned.fingerprint);
+    expect(nasOf(e.ctx).pinnedHostKey()!.fingerprint).toBe(check.scanned.fingerprint);
     e.ssh.result = { code: 0, stdout: 'git version 2.39.1\nACC_BASE_OK\n', stderr: '' };
-    const after = await e.ctx.nas.test();
+    const after = await nasOf(e.ctx).test();
     expect(after.ok).toBe(true);
   });
 
-  it('removes the trusted key so Dave must check and trust it again', async () => {
+  it('trusts only the key that Dave confirmed', async () => {
     const e = await setup();
-    expect(e.ctx.nas.pinnedHostKey()).not.toBeNull();
-    const res = await e.app.inject({ method: 'DELETE', url: '/api/settings/nas/host-key' });
-    expect(res.statusCode).toBe(200);
-    expect(e.ctx.nas.pinnedHostKey()).toBeNull();
+    const before = nasOf(e.ctx).pinnedHostKey();
+    const res = await e.app.inject({ method: 'POST', url: '/api/accounts/nas/host-key', payload: { fingerprint: 'SHA256:somethingElse' } });
+    expect(res.statusCode).toBe(409);
+    expect(nasOf(e.ctx).pinnedHostKey()).toEqual(before);
   });
 });

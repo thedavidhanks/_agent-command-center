@@ -1,16 +1,18 @@
-// The NAS remote: settings, ACC's SSH key, and the connection test (spec
-// section 6.11, item 5, and section 12, item 12).
+// The NAS remotes: each NAS account's SSH key, pinned host key, and connection
+// test (spec section 6.11, item 5, and section 12, item 12, and Phase 8 spec
+// section 5.3, item 3).
 //
-// The key lives in ACC_SSH_DIR, which is the acc-ssh volume in ACC's
-// container, so it survives a rebuild. ACC writes only its own two files
-// there, acc_nas_ed25519 and acc_nas_ed25519.pub, and its own known hosts
-// file. It never touches any other file in that folder.
+// The keys live in ACC_SSH_DIR, which is the acc-ssh volume in ACC's
+// container, so they survive a rebuild. Each account has its own folder there,
+// acc-nas-<id>/. An account that came from the older settings keeps its files
+// in ACC_SSH_DIR itself. ACC writes only its own three files: acc_nas_ed25519,
+// acc_nas_ed25519.pub, and acc_known_hosts. It never touches any other file.
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HostKeyCheckResult, NasKeyStatus, NasSettings, NasTestResult, ScannedHostKey } from '../../shared/creation.js';
 import { ConflictError, InvalidInputError } from '../git/errors.js';
-import type { Settings } from '../settings.js';
+import type { NasAccount } from '../accounts/store.js';
 import { type ExecResult, knownHostsPathFor, run, shellQuote, type SshExecutor, type SshTarget } from './executors.js';
 
 export const NAS_KEY_NAME = 'acc_nas_ed25519';
@@ -47,31 +49,42 @@ export class SshKeyscanScanner implements HostKeyScanner {
   }
 }
 
+export interface NasServiceDeps {
+  /** ACC's SSH folder. */
+  sshDir: string;
+  ssh: SshExecutor;
+  hostKeyScanner: HostKeyScanner;
+}
+
+/** Gives each NAS account its own key folder and its own pinned host key. */
 export class NasService {
-  constructor(
-    private readonly deps: { settings: Settings; sshDir: string; ssh: SshExecutor; hostKeyScanner: HostKeyScanner },
-  ) {}
+  constructor(private readonly deps: NasServiceDeps) {}
 
   get sshDir(): string {
     return this.deps.sshDir;
   }
 
-  settings(): NasSettings {
-    const s = this.deps.settings;
-    return { host: s.get('nas.host'), user: s.get('nas.user'), port: s.get('nas.port'), basePath: s.get('nas.basePath') };
+  for(account: Pick<NasAccount, 'settings' | 'loginStore'>): NasConnection {
+    return new NasConnection(this.deps, account.settings, path.join(this.deps.sshDir, account.loginStore), account.loginStore !== '.');
   }
+}
 
-  saveSettings(patch: Partial<NasSettings>): NasSettings {
-    const next = validateNasSettings({ ...this.settings(), ...patch });
-    this.deps.settings.set('nas.host', next.host);
-    this.deps.settings.set('nas.user', next.user);
-    this.deps.settings.set('nas.port', next.port);
-    this.deps.settings.set('nas.basePath', next.basePath);
-    return next;
+/** One NAS account's connection. */
+export class NasConnection {
+  constructor(
+    private readonly deps: NasServiceDeps,
+    private readonly nas: NasSettings,
+    private readonly keyDir: string,
+    /** False when the key files sit in ACC's SSH folder itself, which ACC never removes. */
+    private readonly ownFolder: boolean,
+  ) {}
+
+  settings(): NasSettings {
+    return this.nas;
   }
 
   keyPath(): string {
-    return path.join(this.deps.sshDir, NAS_KEY_NAME);
+    return path.join(this.keyDir, NAS_KEY_NAME);
   }
 
   keyStatus(): NasKeyStatus {
@@ -85,10 +98,10 @@ export class NasService {
   /** Generates ACC's ed25519 key. An existing key stays unless `replace` is true. */
   generateKey(opts: { replace?: boolean } = {}): NasKeyStatus {
     if (this.keyStatus().exists && !opts.replace) {
-      throw new ConflictError('ACC already has a NAS key. Send "replace": true to make a new one. The NAS then needs the new public key.');
+      throw new ConflictError('ACC already has a key for this NAS account. Send "replace": true to make a new one. The NAS then needs the new public key.');
     }
     const { privateKey, publicKey } = generateOpenSshEd25519(NAS_KEY_COMMENT);
-    mkdirSync(this.deps.sshDir, { recursive: true, mode: 0o700 });
+    mkdirSync(this.keyDir, { recursive: true, mode: 0o700 });
     const priv = this.keyPath();
     writeFileSync(priv, privateKey, { mode: 0o600 });
     chmodSync(priv, 0o600);
@@ -153,7 +166,7 @@ export class NasService {
       return {
         status: 'no-key',
         ok: false,
-        message: `ACC has not trusted a host key for ${s.host}:${s.port} yet. It currently offers ${scanned.keyType} ${scanned.fingerprint}. Check this with the NAS, then trust it in Settings.`,
+        message: `ACC has not trusted a host key for ${s.host}:${s.port} yet. It currently offers ${scanned.keyType} ${scanned.fingerprint}. Check this with the NAS, then trust it on the Settings page, under Accounts.`,
         pinned: null,
         scanned,
       };
@@ -164,25 +177,46 @@ export class NasService {
     return {
       status: 'changed',
       ok: false,
-      message: `The NAS host key changed. ACC trusted ${pinned.keyType} ${pinned.fingerprint}, but ${s.host}:${s.port} now offers ${scanned.keyType} ${scanned.fingerprint}. Check with the NAS before you trust the new key. Re-trust it in Settings only if this change is expected.`,
+      message: `The NAS host key changed. ACC trusted ${pinned.keyType} ${pinned.fingerprint}, but ${s.host}:${s.port} now offers ${scanned.keyType} ${scanned.fingerprint}. Check with the NAS before you trust the new key. Trust it again only if this change is expected.`,
       pinned,
       scanned,
     };
   }
 
-  /** Scans the NAS again and trusts whatever key it offers right now. */
-  async trustHostKey(): Promise<HostKeyCheckResult> {
+  /**
+   * Trusts the host key that Dave saw. ACC scans the NAS again and refuses when
+   * the key's fingerprint is not the one that Dave confirmed.
+   */
+  async trustHostKey(fingerprint: string): Promise<HostKeyCheckResult> {
     const result = await this.checkHostKey();
-    if (!result.scanned) return result;
-    mkdirSync(this.deps.sshDir, { recursive: true, mode: 0o700 });
+    if (!result.scanned) throw new ConflictError(result.message, { result });
+    if (result.scanned.fingerprint !== fingerprint.trim()) {
+      throw new ConflictError(`The NAS now offers ${result.scanned.keyType} ${result.scanned.fingerprint}, which is not the key you confirmed. ACC trusted nothing.`, { result });
+    }
+    mkdirSync(this.keyDir, { recursive: true, mode: 0o700 });
     writeFileSync(this.knownHostsPath(), `${result.scanned.line}\n`, { mode: 0o600 });
     return { status: 'match', ok: true, message: `ACC now trusts the NAS host key: ${result.scanned.keyType} ${result.scanned.fingerprint}.`, pinned: result.scanned, scanned: result.scanned };
   }
 
-  /** Removes the trusted host key, so Dave must check and trust it again before the next SSH command. */
+  /** Forgets the trusted host key, so Dave must check and trust it again before the next SSH command. */
   removeHostKey(): void {
-    const p = this.knownHostsPath();
-    if (existsSync(p)) unlinkSync(p);
+    rmSync(this.knownHostsPath(), { force: true });
+  }
+
+  /** ACC's files for this account that exist now. */
+  files(): string[] {
+    return [this.keyPath(), `${this.keyPath()}.pub`, this.knownHostsPath()].filter((f) => existsSync(f));
+  }
+
+  /** Deletes ACC's own files for this account, and the account's folder when it is empty then. */
+  removeFiles(): void {
+    for (const f of this.files()) rmSync(f, { force: true });
+    if (!this.ownFolder || !existsSync(this.keyDir)) return;
+    try {
+      rmdirSync(this.keyDir);
+    } catch {
+      // Someone put another file in the folder. ACC leaves it.
+    }
   }
 
   /** Throws with `checkHostKey`'s message unless the live key matches the trusted one. Every real NAS SSH command calls this first. */
@@ -236,7 +270,7 @@ export function setupSteps(s: NasSettings, publicKey: string | null): string[] {
       : 'Generate ACC\'s key on this page, then add its public key to ~/.ssh/authorized_keys on the NAS with mode 600.',
     `Make sure the home folder of ${s.user} is not writable by others, because SSH refuses keys in such a folder.`,
     `Create the base folder ${s.basePath} on the NAS if it does not exist.`,
-    'Press "Test connection" again.',
+    'Check the account again.',
   ];
 }
 

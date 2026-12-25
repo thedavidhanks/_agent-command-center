@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { OptionalItem, ReadinessCheckId } from '../shared/setup.js';
+import { ACCOUNT_KINDS, type AccountKind } from '../shared/account-model.js';
 import type { Db } from './db/index.js';
 import type { StoredCheck } from './setup/types.js';
 
@@ -20,8 +21,9 @@ import type { StoredCheck } from './setup/types.js';
  *      which the spikes recommend as the default (spike section 5).
  *   3. claude-opus-5-5 works.
  *
- * Every account, login, NAS, and GCP project value below is a placeholder.
- * loadPrivateDefaults below explains where the real values come from.
+ * The GCP project value below is a placeholder. loadPrivateDefaults below
+ * explains where the real value comes from. Accounts live in their own table
+ * (Phase 8 spec section 5.1).
  */
 export const DEFAULT_SETTINGS = {
   'models.haiku': 'claude-haiku-4-5',
@@ -36,18 +38,12 @@ export const DEFAULT_SETTINGS = {
   /** How many recent conversations give their first prompt to the indexer. */
   'indexer.recentConversations': 8,
   /**
-   * GitHub and Bitbucket owners that imply a project's account when Dave adds
-   * it (spec section 6.10, item 2, and milestone M19). The add preview
-   * suggests that account, and Dave can change the account later.
+   * GitHub and Bitbucket owners that suggest a project's version-control
+   * account (Phase 8 spec section 5.5). Each value is an account ID. The
+   * accounts service adds the private defaults file's owner map, whose values
+   * are labels, until Dave saves a map of his own.
    */
-  'accounts.ownerMap': {} as Record<string, 'personal' | 'work'>,
-  /**
-   * The NAS git remote (spec section 6.11, item 5, and section 12, item 12).
-   */
-  'nas.host': 'your-nas-host',
-  'nas.user': 'your-nas-user',
-  'nas.port': 22,
-  'nas.basePath': '/volume1/git-workspace',
+  'accounts.ownerMap': {} as Record<string, string>,
   /**
    * The default model provider (spec section 6.14, item 2). A null model means
    * the model rules choose it.
@@ -62,11 +58,6 @@ export const DEFAULT_SETTINGS = {
   'sessions.modelGuidance': '',
   /** An idle conversation's Claude process ends after this many minutes. The next message resumes it. */
   'sessions.idleCloseMinutes': 30,
-  /** GitHub logins and commit identities for each account (spec section 2, item 5, and 6.10). */
-  'accounts.identities': {
-    personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
-    work: { login: 'your-work-login', name: 'Your Name', email: 'you@work.example' },
-  } as Record<'personal' | 'work', { login: string; name: string; email: string }>,
   /** True once Dave has finished the setup screen (Phase 8 spec section 3, item 2). */
   'setup.complete': false as boolean,
   /** The last result of each readiness check. Only src/server/setup writes it. */
@@ -80,22 +71,59 @@ export const DEFAULT_SETTINGS = {
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
 export type SettingValue<K extends SettingKey> = (typeof DEFAULT_SETTINGS)[K];
 
+/** One login, name, and email of the older private defaults shape. */
+export interface PrivateIdentity {
+  login?: string;
+  name?: string;
+  email?: string;
+}
+
+/** One entry of the private defaults file's `accounts` list (Phase 8 spec section 5.7). It never holds a token. */
+export interface PrivateAccount {
+  kind: AccountKind;
+  label: string | null;
+  /** The kind's non-secret fields, named as in AccountInput. */
+  fields: Record<string, string | number | null>;
+}
+
 /**
- * The shape of the private defaults file (milestone M23). Every field is
- * optional, and an unknown top-level or nested key is ignored, so Dave's file
- * can grow without a release. See docs/build/DEVELOPING.md for the full shape
- * and an example with placeholder values.
+ * The shape of the private defaults file (milestone M23 and Phase 8 spec
+ * section 5.7). Every field is optional, and an unknown key is ignored, so
+ * Dave's file can grow without a release. See docs/build/DEVELOPING.md for
+ * the full shape and an example with placeholder values.
  */
 export interface PrivateDefaultsFile {
-  accounts?: {
-    personal?: { login?: string; name?: string; email?: string };
-    work?: { login?: string; name?: string; email?: string };
-  };
-  /** Extra entries for accounts.ownerMap (spec section 6.10, item 2). */
-  ownerMap?: Record<string, 'personal' | 'work'>;
+  /** A list of accounts, or the older shape with one personal and one work GitHub identity. */
+  accounts?: PrivateAccount[] | { personal?: PrivateIdentity; work?: PrivateIdentity };
+  /** Owners and the labels of the accounts that they suggest (Phase 8 spec section 5.5). */
+  ownerMap?: Record<string, string>;
+  /** The older place for the NAS settings. A list entry of kind "nas" replaces it. */
   nas?: { host?: string; user?: string; port?: number; basePath?: string };
   /** ANTHROPIC_VERTEX_PROJECT_ID for the default provider (spec section 6.14, item 2). */
   vertexProjectId?: string;
+}
+
+/** The fields that a list entry may hold. A key that is not here, such as a token, never leaves the parser. */
+const ACCOUNT_FIELDS: Record<AccountKind, Record<string, 'string' | 'number'>> = {
+  github: { login: 'string', commitName: 'string', commitEmail: 'string' },
+  bitbucket: { email: 'string', workspace: 'string', projectKey: 'string', commitName: 'string', commitEmail: 'string' },
+  nas: { host: 'string', user: 'string', port: 'number', basePath: 'string', commitName: 'string', commitEmail: 'string' },
+  asana: { workspaceGid: 'string' },
+};
+
+function cleanAccountEntry(v: unknown): PrivateAccount {
+  if (!isPlainObject(v)) throw new Error('must be an object');
+  const kind = v.kind as AccountKind;
+  if (!ACCOUNT_KINDS.includes(kind)) throw new Error(`needs a "kind" of ${ACCOUNT_KINDS.join(', ')}`);
+  if (v.label !== undefined && v.label !== null && typeof v.label !== 'string') throw new Error('has a "label" that is not a string');
+  const fields: PrivateAccount['fields'] = {};
+  for (const [name, type] of Object.entries(ACCOUNT_FIELDS[kind])) {
+    const value = v[name];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== type) throw new Error(`has a "${name}" that is not a ${type}`);
+    fields[name] = value as string | number;
+  }
+  return { kind, label: typeof v.label === 'string' ? v.label.trim() || null : null, fields };
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -105,7 +133,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 /**
  * Reads only `login`, `name`, and `email` off `v` and drops everything else,
  * so an unknown nested key (such as `accounts.personal.extra`) never reaches
- * the merged settings. Throws only when a field that is present has the
+ * the rest of ACC. Throws only when a field that is present has the
  * wrong shape.
  */
 function cleanIdentityPatch(v: unknown): { login?: string; name?: string; email?: string } {
@@ -125,9 +153,17 @@ export function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
   if (!isPlainObject(raw)) throw new Error('the top level must be a JSON object');
   const out: PrivateDefaultsFile = {};
 
-  if (raw.accounts !== undefined) {
-    if (!isPlainObject(raw.accounts)) throw new Error('"accounts" must be an object');
-    const accounts: NonNullable<PrivateDefaultsFile['accounts']> = {};
+  if (Array.isArray(raw.accounts)) {
+    out.accounts = raw.accounts.map((v: unknown, i) => {
+      try {
+        return cleanAccountEntry(v);
+      } catch (err) {
+        throw new Error(`Entry ${i + 1} of "accounts" ${(err as Error).message}`);
+      }
+    });
+  } else if (raw.accounts !== undefined) {
+    if (!isPlainObject(raw.accounts)) throw new Error('"accounts" must be a list or an object');
+    const accounts: { personal?: PrivateIdentity; work?: PrivateIdentity } = {};
     for (const key of ['personal', 'work'] as const) {
       const v = raw.accounts[key];
       if (v === undefined) continue;
@@ -142,9 +178,9 @@ export function parsePrivateDefaults(raw: unknown): PrivateDefaultsFile {
 
   if (raw.ownerMap !== undefined) {
     if (!isPlainObject(raw.ownerMap)) throw new Error('"ownerMap" must be an object');
-    const map: Record<string, 'personal' | 'work'> = {};
+    const map: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw.ownerMap)) {
-      if (v === 'personal' || v === 'work') map[k] = v;
+      if (typeof v === 'string' && v.trim()) map[k] = v.trim();
     }
     out.ownerMap = map;
   }
@@ -227,26 +263,6 @@ function mergeDefaults(file: PrivateDefaultsFile | null, envFallback: ProviderEn
   }
   if (!file) return out;
 
-  if (file.accounts) {
-    const identities = { ...DEFAULT_SETTINGS['accounts.identities'] };
-    for (const key of ['personal', 'work'] as const) {
-      const patch = file.accounts[key];
-      if (patch) identities[key] = { ...identities[key], ...patch };
-    }
-    out['accounts.identities'] = identities;
-  }
-
-  if (file.ownerMap && Object.keys(file.ownerMap).length > 0) {
-    out['accounts.ownerMap'] = { ...DEFAULT_SETTINGS['accounts.ownerMap'], ...file.ownerMap };
-  }
-
-  if (file.nas) {
-    out['nas.host'] = file.nas.host ?? out['nas.host'];
-    out['nas.user'] = file.nas.user ?? out['nas.user'];
-    out['nas.port'] = file.nas.port ?? out['nas.port'];
-    out['nas.basePath'] = file.nas.basePath ?? out['nas.basePath'];
-  }
-
   if (file.vertexProjectId) {
     out['sessions.defaultProvider'] = {
       ...out['sessions.defaultProvider'],
@@ -308,38 +324,16 @@ export class Settings {
     }
     return out;
   }
-
-  /**
-   * Which values that matter for a real daily instance are still the
-   * ship-time placeholder (milestone M23, upgrade safety). An instance that
-   * never saved a value and has no private defaults file shows these as
-   * placeholders, which the Settings page and Home must warn about, because
-   * an upgraded instance that never filled them in would otherwise silently
-   * start using fake GitHub logins, a fake NAS, and a fake Vertex project.
-   */
-  placeholderStatus(): PlaceholderStatus {
-    const identities = this.get('accounts.identities');
-    return {
-      personalIdentity: isPlaceholderLogin(identities.personal.login),
-      workIdentity: isPlaceholderLogin(identities.work.login),
-      nasHost: this.get('nas.host') === DEFAULT_SETTINGS['nas.host'],
-      nasUser: this.get('nas.user') === DEFAULT_SETTINGS['nas.user'],
-      vertexProjectId: isPlaceholderVertexProject(this.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID),
-    };
-  }
 }
 
-export interface PlaceholderStatus {
-  personalIdentity: boolean;
-  workIdentity: boolean;
-  nasHost: boolean;
-  nasUser: boolean;
-  vertexProjectId: boolean;
-}
+/**
+ * The logins that older versions shipped as defaults (milestone M23). They
+ * name nobody, so ACC never saves an account with one of them.
+ */
+const PLACEHOLDER_LOGINS = ['your-personal-login', 'your-work-login'];
 
-/** Whether a GitHub login is still one of the two ship-time placeholders. */
 export function isPlaceholderLogin(login: string): boolean {
-  return login === DEFAULT_SETTINGS['accounts.identities'].personal.login || login === DEFAULT_SETTINGS['accounts.identities'].work.login;
+  return PLACEHOLDER_LOGINS.includes(login.trim().toLowerCase());
 }
 
 /**

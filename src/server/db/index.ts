@@ -11,6 +11,15 @@ export type Db = Database.Database;
 
 export const MIGRATIONS_DIR = path.join(import.meta.dirname, 'migrations');
 
+/**
+ * What PRAGMA user_version holds in a database that was born with the
+ * accounts table (Phase 8 spec section 5.6). Older databases hold 0, so the
+ * account conversion can tell an existing instance from a fresh one, even
+ * when a first start stopped halfway.
+ */
+export const FRESH_ACCOUNTS_VERSION = 8;
+const ACCOUNTS_MIGRATION = 13;
+
 const MIGRATION_FILE = /^(\d{3})_([a-z0-9_]+)\.sql$/;
 
 export interface Migration {
@@ -46,7 +55,9 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): number[] {
     db.prepare('SELECT version FROM schema_migrations').all().map((r) => (r as { version: number }).version),
   );
   const done: number[] = [];
-  for (const m of listMigrations(dir)) {
+  const all = listMigrations(dir);
+  if (applied.size === 0 && all.some((m) => m.version === ACCOUNTS_MIGRATION)) db.pragma(`user_version = ${FRESH_ACCOUNTS_VERSION}`);
+  for (const m of all) {
     if (applied.has(m.version)) continue;
     const sql = readFileSync(m.file, 'utf8');
     const apply = db.transaction(() => {

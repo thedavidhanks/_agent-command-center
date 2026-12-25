@@ -1,4 +1,4 @@
-// A fake Docker CLI for the bitbucket-config volume tests (milestone M24). It
+// A fake Docker CLI for the Bitbucket login volume tests (milestone M24). It
 // keeps volumes in memory as a credentials-file line, or no line at all. A
 // fill writes the exact stdin line it received, the way the real container's
 // shell script does, so a test can prove the token never reached a command
@@ -29,6 +29,10 @@ export class FakeBitbucketDocker implements CommandRunner {
     if (args[0] === 'volume' && args[1] === 'inspect') {
       const name = args[args.length - 1]!;
       return this.volumes.has(name) ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
+    }
+    if (args[0] === 'volume' && args[1] === 'rm') {
+      const name = args[args.length - 1]!;
+      return this.volumes.delete(name) ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
     }
     if (args[0] === 'image' && args[1] === 'inspect') return this.imageReady ? ok('sha256:abc\n') : { code: 1, stdout: '', stderr: 'Error: No such image' };
     if (args[0] === 'rm') {

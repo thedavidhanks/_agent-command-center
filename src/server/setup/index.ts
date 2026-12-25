@@ -10,7 +10,7 @@ import type { Settings } from '../settings.js';
 import { checkBinaries, checkDocker, checkWorkspace, vertexProbe, type ModelProbe } from './checks.js';
 import { HostPathFinder } from './host-path.js';
 import { SetupService, type CheckFn } from './service.js';
-import { noAccounts, type RunnerImage, type SetupAccounts } from './types.js';
+import { type RunnerImage, type SetupAccounts } from './types.js';
 
 export interface SetupOptions {
   /** The accounts module. Without it, ACC sees no accounts. */
@@ -46,6 +46,8 @@ export interface CreateSetupInput {
   buildRunner: () => Promise<void>;
   extraLabels?: Record<string, string>;
   onHostPath?: () => void;
+  /** The accounts service. `SetupOptions.accounts` replaces it in tests. */
+  accounts: SetupAccounts;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -71,7 +73,7 @@ export function createSetup(i: CreateSetupInput, options: SetupOptions | 'ready'
     bus: i.bus,
     translator: i.translator,
     hostWorkspaceEnv: i.config.hostWorkspaceDir,
-    accounts: o.accounts ?? noAccounts,
+    accounts: o.accounts ?? i.accounts,
     docker: () => checkDocker(i.docker),
     workspace: () => checkWorkspace(i.config.workspaceDir),
     binaries: () => checkBinaries({ instance: i.config.instance, extraDir: i.config.claudeBinDir }),

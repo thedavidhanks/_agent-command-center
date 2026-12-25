@@ -5,6 +5,7 @@ import { renderDefinition } from '../src/server/runtime/definitions.js';
 import type { MountInfo } from '../src/server/runtime/docker.js';
 import { archFromMachine, parseProbe, type ProbeFacts } from '../src/server/runtime/probe.js';
 import type { CapabilityItemId } from '../src/shared/runtime.js';
+import { BITBUCKET_VOLUME, GH_VOLUMES, WORK } from './helpers/accounts.js';
 
 const vol = (name: string, destination: string): MountInfo => ({ type: 'volume', source: `/var/lib/docker/volumes/${name}/_data`, name, destination, rw: true });
 const bind = (source: string, destination: string): MountInfo => ({ type: 'bind', source, name: null, destination, rw: true });
@@ -30,12 +31,12 @@ function facts(p: Partial<CapabilityFacts> = {}): CapabilityFacts {
       bind('c:\\Users\\example\\workspace\\proj', '/workspaces/proj'),
       vol('claude-code-config', '/home/vscode/.claude'),
       vol('gcloud-config', '/home/vscode/.config/gcloud'),
-      vol('gh-config-work', '/home/vscode/.config/gh'),
+      vol(GH_VOLUMES.work, '/home/vscode/.config/gh'),
     ],
     env: {},
-    account: 'work',
+    account: WORK,
     volumes: DEFAULT_VOLUMES,
-    githubLogins: { personal: 'octo-personal', work: 'octo-work' },
+    loginVolumes: [GH_VOLUMES.personal, GH_VOLUMES.work, BITBUCKET_VOLUME],
     accDefinition: null,
     containerClaudeMd: '# rules\n',
     hostClaudeMd: '# rules\r\n',
@@ -76,17 +77,23 @@ describe('capability check (spec 6.4, five items plus two warnings)', () => {
     expect(status(facts({ env: { CLOUDSDK_CONFIG: '/g' }, mounts: [vol('gcloud-config', '/g')] }), 'gcloud').status).toBe('pass');
   });
 
-  it('item 4 checks the GitHub CLI, the login, and warns when both accounts are present', () => {
+  it('item 4 checks the GitHub CLI, the login, and warns when another login is present', () => {
     expect(status(facts(), 'github').status).toBe('pass');
     expect(status(facts({ probe: { ...goodProbe, tools: { ...goodProbe.tools, gh: false } } }), 'github').status).toBe('fail');
     expect(status(facts({ probe: { ...goodProbe, ghLogins: {} } }), 'github').status).toBe('fail');
     const both = facts({ probe: { ...goodProbe, ghLogins: { 'octo-work': true, 'octo-personal': true } } });
     expect(status(both, 'github')).toMatchObject({ status: 'warn' });
-    expect(status(both, 'github').reason).toMatch(/both GitHub accounts/);
+    expect(status(both, 'github').reason).toMatch(/the GitHub login octo-personal besides octo-work/);
     const shared = facts({ mounts: [vol('gh-config', '/home/vscode/.config/gh')] });
     expect(status(shared, 'github').status).toBe('warn');
-    expect(status(facts({ account: 'none', probe: { ...goodProbe, ghLogins: {} } }), 'github').status).toBe('pass');
-    expect(status(facts({ account: 'none' }), 'github').status).toBe('warn');
+    const clean = facts().mounts.filter((m) => m.name !== GH_VOLUMES.work);
+    expect(status(facts({ account: null, mounts: clean, probe: { ...goodProbe, ghLogins: {} } }), 'github').status).toBe('pass');
+    // The volume of another account counts even when gh reads no login from it.
+    expect(status(facts({ account: null, probe: { ...goodProbe, ghLogins: {} } }), 'github').status).toBe('warn');
+    expect(status(facts({ account: null }), 'github').status).toBe('warn');
+    const foreign = facts({ mounts: [...facts().mounts, vol(BITBUCKET_VOLUME, '/home/vscode/.config/acc-bitbucket')] });
+    expect(status(foreign, 'github')).toMatchObject({ status: 'warn' });
+    expect(status(foreign, 'github').reason).toContain(BITBUCKET_VOLUME);
   });
 
   it("item 5 requires the ACC container's tools and login volumes", () => {

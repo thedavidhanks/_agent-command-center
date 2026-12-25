@@ -3,7 +3,7 @@
 // Every 15 minutes, and before the first conversation in a runtime, the
 // monitor runs these checks inside each running runtime:
 //   1. gcloud auth application-default print-access-token
-//   2. gh auth status
+//   2. gh auth status, unless no project of the runtime has a GitHub account.
 //   3. sf org display, for each org that a project's .sf/config.json names.
 //      This runs only where the sf CLI exists.
 //   4. git ls-remote origin, in each Bitbucket project.
@@ -66,6 +66,8 @@ export interface ProjectInfo {
   /** The project's folder inside the app container, for reading .sf/config.json. */
   containerPath: string;
   gitRemote: string | null;
+  /** Whether the project's version-control account is a GitHub account. Undefined runs the check. */
+  usesGitHub?: boolean;
 }
 
 export interface AuthMonitorDeps {
@@ -324,9 +326,17 @@ export class AuthMonitor {
     out.push(google);
 
     // 2. GitHub sign-in.
-    out.push(
-      this.outcome(rt, 'gh', `signin:gh:${shareKey(rt, rt.volumes?.gh)}`, GH_FIX_COMMAND, await this.run(rt, GH_ARGV, cwd), nonZero),
-    );
+    // A runtime whose projects use no GitHub account needs no GitHub login, so
+    // a missing login is no fault there (Phase 8 spec section 5.4, item 3).
+    const infos = rt.projects.map((p) => this.deps.project?.(p.projectId));
+    if (infos.length > 0 && infos.every((i) => i?.usesGitHub === false)) {
+      this.deps.alerts.resolveByKey(`signin:gh:runtime:${rt.id}`);
+      this.outcomes.delete(`${rt.id}|gh|`);
+    } else {
+      out.push(
+        this.outcome(rt, 'gh', `signin:gh:${shareKey(rt, rt.volumes?.gh)}`, GH_FIX_COMMAND, await this.run(rt, GH_ARGV, cwd), nonZero),
+      );
+    }
 
     // 3. Salesforce orgs named by each project's .sf/config.json.
     let sfMissing = false;
@@ -451,7 +461,7 @@ export class AuthMonitor {
         title = 'Bitbucket access failed';
         body =
           `The command git ls-remote origin failed in ${names}. ` +
-          'For an ACC container, enter a new Bitbucket API token on the settings page. ' +
+          "For an ACC container, paste a new API token into the project's Bitbucket account on the Settings page and fill its login. " +
           `For a repo dev container, fix the Bitbucket credentials inside that container.${detail}`;
         break;
     }

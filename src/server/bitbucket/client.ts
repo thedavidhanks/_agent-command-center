@@ -1,6 +1,6 @@
 // A small Bitbucket Cloud REST client (milestone M19, spec section 6.10).
 //
-// ACC uses Bitbucket for two things only. The settings page tests the token,
+// ACC uses Bitbucket for two things only. The account check tests the token,
 // and project creation creates one private repo after Dave confirms its exact
 // name. The client signs in with HTTP Basic auth, which Bitbucket's API tokens
 // use with the Atlassian account email as the user name.
@@ -85,7 +85,7 @@ export class BitbucketClient {
     }
     const data = await res.json().catch(() => null);
     if (res.status === 401 || res.status === 403) {
-      throw new BitbucketApiError('Bitbucket refused the token. Check the token, its scopes, and the email on the settings page.', res.status);
+      throw new BitbucketApiError('Bitbucket refused the token. Check the token, its scopes, and the email of the account on the Settings page.', res.status);
     }
     if (!res.ok) {
       const msg = (data as { error?: { message?: unknown } } | null)?.error?.message;
@@ -95,11 +95,12 @@ export class BitbucketClient {
     return data;
   }
 
-  /** The token's owner. The connection test uses it. */
-  async me(): Promise<{ displayName: string }> {
-    const data = (await this.request('GET', `${BITBUCKET_API_URL}/user`)) as { display_name?: unknown; nickname?: unknown } | null;
-    const name = typeof data?.display_name === 'string' ? data.display_name : typeof data?.nickname === 'string' ? data.nickname : 'unknown';
-    return { displayName: name };
+  /** The token's owner. The account check uses it. The username is null when Bitbucket leaves it out. */
+  async me(): Promise<{ displayName: string; username: string | null }> {
+    const data = (await this.request('GET', `${BITBUCKET_API_URL}/user`)) as { display_name?: unknown; nickname?: unknown; username?: unknown } | null;
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const username = text(data?.username) ?? text(data?.nickname);
+    return { displayName: text(data?.display_name) ?? username ?? 'unknown', username };
   }
 
   /** Checks that the token can see the workspace. */

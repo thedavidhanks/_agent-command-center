@@ -22,6 +22,7 @@ import type {
   ConversationTotals,
   ModelUsageTotals,
 } from '../../shared/sessions.js';
+import { AccountsStore, displayNameOf } from '../accounts/store.js';
 import type { Db } from '../db/index.js';
 import type { Settings } from '../settings.js';
 import { baselineDenyRules, checkBaseline } from '../prompts/baseline.js';
@@ -30,7 +31,7 @@ import { parseProviderJson } from '../providers/store.js';
 import { readOwnProvider } from '../providers/detect.js';
 import { BinaryDelivery } from './binary.js';
 import { CliDockerClient, type DockerClient } from './docker.js';
-import { buildSessionEnv, redactEnv, resolveModelAlias, type GitIdentity } from './environment.js';
+import { buildSessionEnv, redactEnv, resolveModelAlias } from './environment.js';
 import { HelperTracker } from './helpers.js';
 import { AsyncQueue } from './message-queue.js';
 import { dockerRepoStateReader, EMPTY_REPO_STATE, type RepoState, type RepoStateReader } from './repo-state.js';
@@ -148,6 +149,7 @@ interface Live {
 
 export class SessionManager {
   readonly store: ConversationsStore;
+  private readonly accounts: AccountsStore;
   private readonly live = new Map<number, Live>();
   private readonly starting = new Map<number, Promise<Live>>();
   private readonly deliveries = new Map<number, Promise<void>>();
@@ -162,6 +164,7 @@ export class SessionManager {
 
   constructor(private readonly o: SessionManagerOptions) {
     this.store = new ConversationsStore(o.db);
+    this.accounts = new AccountsStore(o.db);
     this.docker = o.docker ?? new CliDockerClient();
     this.binaries = o.binaries ?? new BinaryDelivery({ docker: this.docker, extraDir: o.claudeBinariesDir ?? null, log: o.log });
     this.queryFn = o.query ?? (sdkQuery as unknown as QueryFn);
@@ -327,6 +330,27 @@ export class SessionManager {
   }
 
   /**
+   * Whether an agent works in this project right now, or is about to. A change
+   * of the project's account waits for it (Phase 8 spec section 5.2, item 1).
+   */
+  busyInProject(projectId: number): boolean {
+    const inProject = (id: number) => this.store.row(id)?.project_id === projectId;
+    if ([...this.starting.keys()].some(inProject)) return true;
+    return [...this.live.values()].some((l) => {
+      const state = l.projectId === projectId ? this.store.row(l.conversationId)?.state : null;
+      return state === 'running' || state === 'waiting';
+    });
+  }
+
+  /**
+   * Ends the idle Claude processes of a project. Each one still holds the
+   * token of the account it started with. The conversations can resume.
+   */
+  async closeProject(projectId: number): Promise<void> {
+    await Promise.all([...this.live.values()].filter((l) => l.projectId === projectId).map((l) => this.close(l.conversationId)));
+  }
+
+  /**
    * Moves a conversation into or out of the "in VS Code" state (spec section
    * 6.15, items 6.2 and 9). The history module calls it after it closed the
    * Claude process, and again when Dave brings the conversation back.
@@ -438,15 +462,13 @@ export class SessionManager {
     }
 
     // GitHub token and commit identity (spec section 6.10, item 3).
-    let identity: GitIdentity | null = null;
+    // Only the project's own account counts, and only GitHub has a token here.
+    const account = this.accounts.vc(project.vcAccountId);
     let ghToken: string | null = null;
-    if (project.account !== 'none') {
-      identity = settings.get('accounts.identities')[project.account] ?? null;
-      if (identity) {
-        const t = await this.ghToken(handle, identity.login);
-        ghToken = t.token;
-        if (!t.token) this.note(id, `ACC could not get a GitHub token for ${identity.login}: ${t.problem ?? 'unknown reason'}. The agent runs without one.`);
-      }
+    if (account?.kind === 'github') {
+      const t = await this.ghToken(handle, account.identifier);
+      ghToken = t.token;
+      if (!t.token) this.note(id, `ACC could not get a GitHub token for ${account.identifier}: ${t.problem ?? 'unknown reason'}. The agent runs without one.`);
     }
 
     const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
@@ -468,14 +490,13 @@ export class SessionManager {
       ownFiles,
       models,
       subagentModel: settings.get('sessions.subagentModel'),
-      account: project.account,
-      identity,
+      account,
       ghToken,
     });
-    if (envResult.identityOmitted) {
+    if (envResult.identityOmitted && account) {
       this.note(
         id,
-        `The ${project.account} account still has the placeholder commit name and email, so ACC started this session without a commit identity. A commit will refuse until Dave sets the real identity on the Settings page, under Accounts, or in the private defaults file.`,
+        `The account "${displayNameOf(account)}" has no commit name and email, so ACC started this session without a commit identity. A commit fails until Dave sets them on the Settings page, under Accounts.`,
       );
     }
 

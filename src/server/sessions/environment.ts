@@ -4,20 +4,12 @@
 // ACC builds this environment from scratch. Spreading ACC's own process.env
 // would leak unrelated variables into the project's container (spike
 // section 3).
-import type { Account } from '../../shared/types.js';
+import type { VcAccount } from '../accounts/store.js';
 import { PROVIDER_VARS, type DetectedProvider, type Provider, type ProviderSetting } from '../../shared/providers.js';
-import { isPlaceholderLogin } from '../settings.js';
 import type { RuntimeHandle } from './runtime-port.js';
 
 export type { Provider } from '../../shared/providers.js';
 export { PROVIDER_VARS } from '../../shared/providers.js';
-
-export interface GitIdentity {
-  /** The GitHub login, such as `your-personal-login`. */
-  login: string;
-  name: string;
-  email: string;
-}
 
 export interface ModelIds {
   opus: string;
@@ -40,9 +32,9 @@ export interface SessionEnvInput {
   models: ModelIds;
   /** `CLAUDE_CODE_SUBAGENT_MODEL`. An alias such as `sonnet` maps to the Sonnet ID. */
   subagentModel: string;
-  account: Account;
-  identity: GitIdentity | null;
-  /** The token from `gh auth token`, when ACC could fetch one. */
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4, item 3). */
+  account: VcAccount | null;
+  /** The token from `gh auth token` of a GitHub account, when ACC could fetch one. */
   ghToken: string | null;
 }
 
@@ -69,10 +61,8 @@ export interface SessionEnv {
    */
   providerSource: 'project' | 'default-forced' | 'container' | 'project-files' | 'default';
   /**
-   * True when ACC left out the commit identity because the account's
-   * identity is still the ship-time placeholder (milestone M23, upgrade
-   * safety). Without GIT_AUTHOR_NAME and friends, git itself refuses a
-   * commit instead of ACC quietly handing the agent a fake name and email.
+   * True when the project's account has no commit name and email, so ACC
+   * left out the commit identity. git itself then refuses a commit.
    */
   identityOmitted: boolean;
 }
@@ -145,20 +135,13 @@ export function buildSessionEnv(input: SessionEnvInput): SessionEnv {
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = '1';
 
   let identityOmitted = false;
-  if (input.account !== 'none' && input.identity) {
-    if (input.ghToken) env.GH_TOKEN = input.ghToken;
-    if (isPlaceholderLogin(input.identity.login)) {
-      // ACC never hands the agent a commit identity it knows is fake (milestone
-      // M23, upgrade safety). git itself refuses a commit without one, with
-      // its own "Please tell me who you are" message.
-      identityOmitted = true;
-    } else {
-      env.GIT_AUTHOR_NAME = input.identity.name;
-      env.GIT_AUTHOR_EMAIL = input.identity.email;
-      env.GIT_COMMITTER_NAME = input.identity.name;
-      env.GIT_COMMITTER_EMAIL = input.identity.email;
-    }
-  }
+  if (input.account?.kind === 'github' && input.ghToken) env.GH_TOKEN = input.ghToken;
+  if (input.account?.commitName && input.account.commitEmail) {
+    env.GIT_AUTHOR_NAME = input.account.commitName;
+    env.GIT_AUTHOR_EMAIL = input.account.commitEmail;
+    env.GIT_COMMITTER_NAME = input.account.commitName;
+    env.GIT_COMMITTER_EMAIL = input.account.commitEmail;
+  } else identityOmitted = input.account !== null;
 
   return { env, forcedEnv, providerModel, providerSource, identityOmitted };
 }
