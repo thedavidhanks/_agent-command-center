@@ -21,6 +21,7 @@ import { createFakeContainerExec } from './helpers/fake-container-exec.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
 import { addProjects } from './helpers/add-projects.js';
+import { NAS, PERSONAL, useAccount } from './helpers/accounts.js';
 
 describe('branch name proposals', () => {
   it('uses issue-<number>-<short-title> for an issue', () => {
@@ -505,30 +506,28 @@ describe('task API', () => {
     // M2 runs gh only as the project's own account (spec 6.10 and 6.13, item 1.3).
     const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res.statusCode).toBe(503);
-    expect(res.json().error).toMatch(/no GitHub account/);
-    // With an account and a real identity, the runtime must start first. Docker is disabled in tests.
-    ctx.store.patch(id, { account: 'personal' });
-    ctx.settings.set('accounts.identities', { ...ctx.settings.get('accounts.identities'), personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@personal.example' } });
+    expect(res.json().error).toMatch(/no version control account/);
+    // With an account, the runtime must start first. Docker is disabled in tests.
+    useAccount(ctx, id, PERSONAL);
     const res2 = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res2.statusCode).toBe(503);
     expect(res2.json().error).toMatch(/container is not ready/);
   });
 
-  it('reports 503 for issues when the account still has the placeholder GitHub login (milestone M23, upgrade safety)', async () => {
+  it('reports 503 for issues when the account is not on GitHub', async () => {
     const f = makeFixture();
     const g = makeGitFixture(f.root);
-    g.initRepo(path.join(f.workspace, 'gh-placeholder'), { 'CLAUDE.md': '# x' });
-    g.git(path.join(f.workspace, 'gh-placeholder'), 'remote', 'add', 'origin', 'https://github.com/example/gh-placeholder.git');
+    g.initRepo(path.join(f.workspace, 'gh-other'), { 'CLAUDE.md': '# x' });
+    g.git(path.join(f.workspace, 'gh-other'), 'remote', 'add', 'origin', 'https://github.com/example/gh-other.git');
     const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner });
     const app = await buildApp(ctx);
     envs.push({ f, g, ctx, app, events: [], proj: null as unknown as Project, projDir: '' });
-    await addProjects(ctx, ['gh-placeholder']);
-    const id = ctx.store.getByRelPath('gh-placeholder')!.id;
-    // No identity was configured, so the account still has the ship-time placeholder login.
-    ctx.store.patch(id, { account: 'personal' });
+    await addProjects(ctx, ['gh-other']);
+    const id = ctx.store.getByRelPath('gh-other')!.id;
+    useAccount(ctx, id, NAS);
     const res = await app.inject({ method: 'GET', url: `/api/projects/${id}/issues` });
     expect(res.statusCode).toBe(503);
-    expect(res.json().error).toMatch(/placeholder/);
+    expect(res.json().error).toMatch(/GitHub/);
   });
 
   it('marks done and removes the worktree only with confirmation', async () => {
@@ -575,7 +574,7 @@ describe('volume project tasks (milestone M22)', () => {
     const app = await buildApp(ctx);
     let project = ctx.store.addVolumeProject(
       { slug: 'vol-demo', name: 'Vol Demo', volumeName: 'acc-dev-project-vol-demo', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
-      'none',
+      { vcAccountId: null, asanaAccountId: null },
     );
     // A volume project's containerPath is the one path its own container
     // mounts (DEVELOPING.md, "Add a project by git origin", item 8). This
@@ -675,7 +674,7 @@ describe('volume project tasks (milestone M22)', () => {
     const app = await buildApp(ctx);
     let project = ctx.store.addVolumeProject(
       { slug: 'vol-broken', name: 'Vol Broken', volumeName: 'acc-dev-project-vol-broken', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
-      'none',
+      { vcAccountId: null, asanaAccountId: null },
     );
     ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
     project = ctx.store.get(project.id)!;
@@ -701,7 +700,7 @@ describe('volume project tasks (milestone M22)', () => {
     const app = await buildApp(ctx);
     let project = ctx.store.addVolumeProject(
       { slug: 'vol-unwired', name: 'Vol Unwired', volumeName: 'acc-dev-project-vol-unwired', facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null } },
-      'none',
+      { vcAccountId: null, asanaAccountId: null },
     );
     ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
     project = ctx.store.get(project.id)!;
@@ -739,7 +738,7 @@ describe('volume project tasks (milestone M22)', () => {
     });
     let project = ctx.store.addVolumeProject(
       { slug: 'vol-no-git', name: 'Vol No Git', volumeName: 'acc-dev-project-vol-no-git', facts: { kind: 'repo', hasDevcontainer: false, hasGit: false, gitRemote: null } },
-      'none',
+      { vcAccountId: null, asanaAccountId: null },
     );
     ctx.db.prepare('UPDATE projects SET container_path = ? WHERE id = ?').run(root, project.id);
     project = ctx.store.get(project.id)!;

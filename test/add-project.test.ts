@@ -16,13 +16,13 @@ import { createFakeVolumeDocker, type FakeVolumeDocker } from './helpers/fake-vo
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
+import { ASANA, BITBUCKET, PERSONAL, seedAccounts, WORK } from './helpers/accounts.js';
+import { AccountsStore } from '../src/server/accounts/store.js';
 
 const TOKEN = 'gho_fakeAddProjectToken0123456789';
 const DEMO_URL = 'https://github.com/octo-home/demo.git';
-const IDENTITIES = {
-  personal: { login: 'octo-home', name: 'Octo Home', email: 'octo-home@example.com' },
-  work: { login: 'octo-office', name: 'Octo Office', email: 'octo-office@example.com' },
-};
+const HOME = { ...PERSONAL, identifier: 'octo-home' };
+const OFFICE = { ...WORK, identifier: 'octo-office' };
 
 interface Env {
   f: Fixture;
@@ -78,7 +78,7 @@ async function setup(opts: { beforeContext?: (f: Fixture) => void } = {}): Promi
       throw new Error('This test never calls Bitbucket.');
     },
   });
-  ctx.settings.set('accounts.identities', IDENTITIES);
+  seedAccounts(ctx, HOME, OFFICE);
   const app = await buildApp(ctx);
   const env = { f, g, ctx, app, docker, describer, tokenLogins };
   envs.push(env);
@@ -92,16 +92,16 @@ async function post<T>(e: Env, url: string, payload: unknown, status = 200): Pro
 }
 
 const folderPreview = (e: Env, p: string, account = 'personal') =>
-  post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, account }).then((r) => r.preview);
+  post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, vcAccountId: account, asanaAccountId: null }).then((r) => r.preview);
 
 /** A folder preview with an explicit provider choice (milestone M36b). */
 const folderPreviewWith = (e: Env, p: string, modelProvider: ProviderChoice, account = 'personal') =>
-  post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, account, modelProvider }).then((r) => r.preview);
+  post<{ preview: AddFolderPreview }>(e, '/api/projects/add/folder/preview', { path: p, vcAccountId: account, asanaAccountId: null, modelProvider }).then((r) => r.preview);
 
 async function addFolder(e: Env, p: string, account = 'personal'): Promise<Project> {
   const preview = await folderPreview(e, p, account);
   expect(preview.problems).toEqual([]);
-  const res = await post<{ result: { project: Project } }>(e, '/api/projects/add/folder', { path: p, account, planKey: preview.planKey }, 201);
+  const res = await post<{ result: { project: Project } }>(e, '/api/projects/add/folder', { path: p, vcAccountId: account, asanaAccountId: null, planKey: preview.planKey }, 201);
   return res.result.project;
 }
 
@@ -109,9 +109,9 @@ const clonePreview = (e: Env, body: Record<string, unknown>) =>
   post<{ preview: AddClonePreview }>(e, '/api/projects/add/clone/preview', body).then((r) => r.preview);
 
 async function cloneDemo(e: Env): Promise<{ project: Project; messages: string[]; body: string }> {
-  const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
+  const preview = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null });
   expect(preview.problems).toEqual([]);
-  const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, account: 'personal', planKey: preview.planKey } });
+  const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } });
   expect(res.statusCode, res.body).toBe(201);
   const { result } = res.json() as { result: { project: Project; ok: boolean; messages: string[] } };
   expect(result.ok).toBe(true);
@@ -184,7 +184,7 @@ describe('adding by folder', () => {
         parentRelPath: null,
       });
       expect(p.folder!.gitRemote).toBe('https://github.com/octo-home/alpha.git');
-      expect(p.suggestedAccount).toBe('personal');
+      expect(p.suggestedVcAccountId).toBe('personal');
       expect(p.actions.join(' ')).toContain('ACC writes nothing in the folder.');
     }
     expect(byHost.planKey).toBe(byContainer.planKey);
@@ -196,7 +196,7 @@ describe('adding by folder', () => {
     alpha(e);
     const before = snapshot(path.join(e.f.workspace, 'alpha'));
     const project = await addFolder(e, 'alpha');
-    expect(project).toMatchObject({ relPath: 'alpha', storage: 'workspace', volumeName: null, account: 'personal' });
+    expect(project).toMatchObject({ relPath: 'alpha', storage: 'workspace', volumeName: null, vcAccountId: 'personal', asanaAccountId: null });
     await e.ctx.indexer.run('wait');
     expect(snapshot(path.join(e.f.workspace, 'alpha'))).toEqual(before);
     expect(await listedIds(e)).toContain(project.id);
@@ -209,7 +209,7 @@ describe('adding by folder', () => {
     const preview = await folderPreview(e, 'notes');
     expect(preview.folder!.kind).toBe('topic');
     e.f.write('notes/CLAUDE.md', '# Notes');
-    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/folder', payload: { path: 'notes', account: 'personal', planKey: preview.planKey } });
+    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/folder', payload: { path: 'notes', vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } });
     expect(res.statusCode).toBe(409);
     const body = res.json() as { error: string; preview: AddFolderPreview };
     expect(body.error).toMatch(/changed since the preview/);
@@ -242,30 +242,35 @@ describe('adding by folder', () => {
       const preview = await folderPreview(e, p);
       expect(preview.folder, p).toBeNull();
       expect(preview.problems.join(' '), p).toMatch(re);
-      const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/folder', payload: { path: p, account: 'personal', planKey: preview.planKey } });
+      const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/folder', payload: { path: p, vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } });
       expect(res.statusCode, p).toBe(409);
     }
     expect(existsSync(path.join(e.f.root, 'outside'))).toBe(true);
     expect(await listedIds(e)).toEqual([]);
   });
 
-  it("refuses a GitHub remote owned by the other account", async () => {
+  it("warns about a GitHub remote whose owner suggests another account", async () => {
     const e = await setup();
     alpha(e, 'octo-office');
     const preview = await folderPreview(e, 'alpha', 'personal');
-    expect(preview.suggestedAccount).toBe('work');
-    expect(preview.problems.join(' ')).toMatch(/octo-office belongs to the work account/);
+    expect(preview.suggestedVcAccountId).toBe('work');
+    expect(preview.problems).toEqual([]);
+    expect(preview.warnings.join(' ')).toMatch(/octo-office/);
     expect((await folderPreview(e, 'alpha', 'work')).problems).toEqual([]);
   });
 
-  it('refuses a Bitbucket remote for a personal project', async () => {
+  it('refuses a Bitbucket remote with a GitHub account (Phase 8 spec section 5.4, item 2)', async () => {
     const e = await setup();
     e.f.write('bb/CLAUDE.md', '# BB');
     e.f.write('bb/.git/config', '[remote "origin"]\n\turl = https://bitbucket.org/team-ws/bb.git\n');
     const preview = await folderPreview(e, 'bb', 'personal');
-    expect(preview.suggestedAccount).toBe('work');
-    expect(preview.problems.join(' ')).toMatch(/Bitbucket is a work host only/);
-    expect((await folderPreview(e, 'bb', 'work')).problems).toEqual([]);
+    expect(preview.suggestedVcAccountId).toBeNull();
+    expect(preview.problems.join(' ')).toMatch(/needs a Bitbucket account/);
+    expect((await e.app.inject({ method: 'POST', url: '/api/projects/add/folder', payload: { path: 'bb', vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } })).statusCode).toBe(409);
+    seedAccounts(e.ctx, BITBUCKET);
+    const fits = await folderPreview(e, 'bb', 'bb');
+    expect(fits.suggestedVcAccountId).toBe('bb');
+    expect(fits.problems).toEqual([]);
   });
 
   it('reports a missing workspace mount', async () => {
@@ -283,9 +288,9 @@ describe('adding by folder', () => {
 describe('adding by git origin', () => {
   it('previews the volume, the command, the credentials, and the contacts', async () => {
     const e = await setup();
-    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
+    const preview = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null });
     expect(preview.problems).toEqual([]);
-    expect(preview).toMatchObject({ url: DEMO_URL, provider: 'github', host: 'github.com', slug: 'demo', suggestedAccount: 'personal' });
+    expect(preview).toMatchObject({ url: DEMO_URL, provider: 'github', host: 'github.com', slug: 'demo', suggestedVcAccountId: 'personal' });
     expect(preview.place).toEqual({ volume: 'acc-dev-project-demo', workFolder: '/workspaces/demo', container: 'acc-dev-demo' });
     expect(preview.command.indexOf('--')).toBeGreaterThan(-1);
     expect(preview.command[preview.command.indexOf('--') + 1]).toBe(DEMO_URL);
@@ -312,7 +317,7 @@ describe('adding by git origin', () => {
       runtime: 'acc',
       containerPath: '/workspaces/demo',
       hostPath: null,
-      account: 'personal',
+      vcAccountId: 'personal', asanaAccountId: null,
     });
     const volume = e.docker.volumes.get('acc-dev-project-demo')!;
     expect(volume.labels).toMatchObject({ 'acc.kind': 'project-volume', 'acc.instance': 'dev', 'acc.project-id': String(project.id) });
@@ -330,14 +335,13 @@ describe('adding by git origin', () => {
     expect(snapshot(e.f.workspace)).toEqual(before);
   });
 
-  it('refuses the other account, Bitbucket for personal, ssh GitHub, an unknown ssh host, an existing volume, and a bad slug', async () => {
+  it('refuses an account of another kind, ssh GitHub, an unknown ssh host, an existing volume, and a bad slug', async () => {
     const e = await setup();
     const cases: [Record<string, unknown>, RegExp][] = [
-      [{ url: 'https://github.com/octo-office/demo.git', account: 'personal' }, /belongs to the work account/],
-      [{ url: 'https://bitbucket.org/team-ws/demo.git', account: 'personal' }, /Bitbucket is a work host only/],
-      [{ url: 'git@github.com:octo-home/demo.git', account: 'personal' }, /token over https/],
-      [{ url: 'ssh://git@git.example.net/srv/demo.git', account: 'personal' }, /SSH key only for the NAS/],
-      [{ url: DEMO_URL, account: 'personal', slug: 'Bad Slug' }, /lowercase letters/],
+      [{ url: 'https://bitbucket.org/team-ws/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /needs a Bitbucket account/],
+      [{ url: 'git@github.com:octo-home/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /token over https/],
+      [{ url: 'ssh://git@git.example.net/srv/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /SSH keys only for NAS accounts/],
+      [{ url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, slug: 'Bad Slug' }, /lowercase letters/],
     ];
     for (const [body, re] of cases) {
       const preview = await clonePreview(e, body);
@@ -346,7 +350,7 @@ describe('adding by git origin', () => {
       expect(res.statusCode, JSON.stringify(body)).toBe(409);
     }
     e.docker.addForeignVolume('acc-dev-project-taken', { 'com.example': 'x' });
-    const taken = await clonePreview(e, { url: DEMO_URL, account: 'personal', slug: 'taken' });
+    const taken = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, slug: 'taken' });
     expect(taken.problems.join(' ')).toMatch(/already has a volume named acc-dev-project-taken/);
     expect(e.docker.calls.some((c) => c.args.includes('acc.kind=project-clone'))).toBe(false);
     expect(e.tokenLogins).toEqual([]);
@@ -356,9 +360,9 @@ describe('adding by git origin', () => {
   it('removes the volume and leaves no row when the clone fails', async () => {
     const e = await setup();
     const url = 'https://github.com/octo-home/missing.git';
-    const preview = await clonePreview(e, { url, account: 'personal' });
+    const preview = await clonePreview(e, { url, vcAccountId: 'personal', asanaAccountId: null });
     expect(preview.problems).toEqual([]);
-    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url, account: 'personal', planKey: preview.planKey } });
+    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url, vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } });
     expect(res.statusCode).toBe(502);
     const { result } = res.json() as { result: { ok: boolean; project: null; messages: string[] } };
     expect(result.ok).toBe(false);
@@ -373,9 +377,9 @@ describe('adding by git origin', () => {
 
   it('answers 409 with a fresh preview for a stale plan key', async () => {
     const e = await setup();
-    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
-    e.ctx.settings.set('accounts.identities', { ...IDENTITIES, personal: { ...IDENTITIES.personal, login: 'octo-home-2' } });
-    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, account: 'personal', planKey: preview.planKey } });
+    const preview = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null });
+    new AccountsStore(e.ctx.db).update('personal', { identifier: 'octo-home-2' });
+    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, planKey: preview.planKey } });
     expect(res.statusCode).toBe(409);
     const body = res.json() as { error: string; preview: AddClonePreview };
     expect(body.preview.planKey).not.toBe(preview.planKey);
@@ -383,14 +387,23 @@ describe('adding by git origin', () => {
     expect(e.docker.volumes.size).toBe(0);
   });
 
-  it('refuses to clone with GitHub while the account still has the placeholder login (milestone M23, upgrade safety)', async () => {
+  it("warns, but does not refuse, when the owner suggests another account (Phase 8 spec section 5.5)", async () => {
     const e = await setup();
-    e.ctx.settings.set('accounts.identities', { ...IDENTITIES, personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' } });
-    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
-    expect(preview.problems.join(' ')).toMatch(/needs the real personal GitHub login/);
-    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: DEMO_URL, account: 'personal', planKey: preview.planKey } });
-    expect(res.statusCode).toBe(409);
-    expect(e.tokenLogins).toEqual([]);
+    const preview = await clonePreview(e, { url: 'https://github.com/octo-office/demo.git', vcAccountId: 'personal', asanaAccountId: null });
+    expect(preview.suggestedVcAccountId).toBe('work');
+    expect(preview.problems).toEqual([]);
+    expect(preview.warnings.join(' ')).toMatch(/octo-office/);
+  });
+
+  it('refuses an unknown account ID and an Asana account as the version control account', async () => {
+    const e = await setup();
+    seedAccounts(e.ctx, ASANA);
+    for (const vcAccountId of ['nobody', 'asana']) {
+      const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone/preview', payload: { url: DEMO_URL, vcAccountId, asanaAccountId: null } });
+      expect(res.statusCode, vcAccountId).toBe(400);
+    }
+    const saved = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: 'asana' });
+    expect(saved.problems).toEqual([]);
   });
 });
 
@@ -577,7 +590,7 @@ describe('the Add project provider choice, folder tab', () => {
     const res = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/folder',
-      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'vertex', projectId: 'Not Valid!' }, planKey: preview.planKey },
+      payload: { path: 'plain-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'vertex', projectId: 'Not Valid!' }, planKey: preview.planKey },
     });
     expect(res.statusCode).toBe(409);
     expect(await listedIds(e)).toEqual([]);
@@ -592,7 +605,7 @@ describe('the Add project provider choice, folder tab', () => {
     const res = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/folder',
-      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'default' }, planKey: asOwn.planKey },
+      payload: { path: 'plain-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'default' }, planKey: asOwn.planKey },
     });
     expect(res.statusCode).toBe(409);
     expect(await listedIds(e)).toEqual([]);
@@ -613,7 +626,7 @@ describe('the Add project provider choice, folder tab', () => {
     const res = await post<{ result: { project: Project } }>(
       e,
       '/api/projects/add/folder',
-      { path: 'vertex-folder', account: 'personal', modelProvider: { kind: 'vertex', projectId: 'example-stored-project', region: 'global' }, planKey: preview.planKey },
+      { path: 'vertex-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'vertex', projectId: 'example-stored-project', region: 'global' }, planKey: preview.planKey },
       201,
     );
     const project = res.result.project;
@@ -625,7 +638,7 @@ describe('the Add project provider choice, folder tab', () => {
 
     const reAdd = await folderPreviewWith(e, 'vertex-folder', { kind: 'default' });
     expect(reAdd.warnings.join(' ')).toMatch(/already had a provider saved for this folder/);
-    await post(e, '/api/projects/add/folder', { path: 'vertex-folder', account: 'personal', modelProvider: { kind: 'default' }, planKey: reAdd.planKey }, 201);
+    await post(e, '/api/projects/add/folder', { path: 'vertex-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'default' }, planKey: reAdd.planKey }, 201);
     expect(e.ctx.store.providerJsonOf(project.relPath)).toBe(JSON.stringify({ kind: 'default' }));
   });
 });
@@ -633,7 +646,7 @@ describe('the Add project provider choice, folder tab', () => {
 describe('the Add project provider choice, git origin tab', () => {
   it('defaults to "own", because ACC can\u2019t read a repo before it clones it', async () => {
     const e = await setup();
-    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal' });
+    const preview = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null });
     expect(preview.modelProvider.kind).toBe('own');
     expect(preview.modelProvider.detected).toBeNull();
     expect(preview.modelProvider.sentence).toMatch(/once ACC can read it/);
@@ -641,13 +654,13 @@ describe('the Add project provider choice, git origin tab', () => {
 
   it('lets Dave force the default provider, warns about the placeholder, and stores the choice on the cloned project', async () => {
     const e = await setup();
-    const preview = await clonePreview(e, { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'default' } });
+    const preview = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'default' } });
     expect(preview.modelProvider.kind).toBe('default');
     expect(preview.warnings.join(' ')).toMatch(/still the placeholder your-gcp-project/);
     const res = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/clone',
-      payload: { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'default' }, planKey: preview.planKey },
+      payload: { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'default' }, planKey: preview.planKey },
     });
     expect(res.statusCode, res.body).toBe(201);
     const { result } = res.json() as { result: { project: Project } };
@@ -658,7 +671,7 @@ describe('the Add project provider choice, git origin tab', () => {
     const e = await setup();
     const preview = await clonePreview(e, {
       url: DEMO_URL,
-      account: 'personal',
+      vcAccountId: 'personal', asanaAccountId: null,
       modelProvider: { kind: 'vertex', projectId: 'example-clone-project', region: 'us-east5', model: 'claude-sonnet-5' },
     });
     expect(preview.problems).toEqual([]);
@@ -667,7 +680,7 @@ describe('the Add project provider choice, git origin tab', () => {
       url: '/api/projects/add/clone',
       payload: {
         url: DEMO_URL,
-        account: 'personal',
+        vcAccountId: 'personal', asanaAccountId: null,
         modelProvider: { kind: 'vertex', projectId: 'example-clone-project', region: 'us-east5', model: 'claude-sonnet-5' },
         planKey: preview.planKey,
       },
@@ -689,7 +702,7 @@ describe('the provider choice route schema', () => {
     const badField = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/folder/preview',
-      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'own', bogus: true } },
+      payload: { path: 'plain-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'own', bogus: true } },
     });
     expect(badField.statusCode).toBe(200);
     expect(badField.json().preview.modelProvider.kind).toBe('own');
@@ -697,14 +710,14 @@ describe('the provider choice route schema', () => {
     const badKind = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/folder/preview',
-      payload: { path: 'plain-folder', account: 'personal', modelProvider: { kind: 'nope' } },
+      payload: { path: 'plain-folder', vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'nope' } },
     });
     expect(badKind.statusCode).toBe(400);
 
     const badClone = await e.app.inject({
       method: 'POST',
       url: '/api/projects/add/clone/preview',
-      payload: { url: DEMO_URL, account: 'personal', modelProvider: { kind: 'vertex', projectId: ['not-a-string'] } },
+      payload: { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, modelProvider: { kind: 'vertex', projectId: ['not-a-string'] } },
     });
     expect(badClone.statusCode).toBe(400);
   });

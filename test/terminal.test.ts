@@ -5,7 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { GhAccount, GhVolumeStatus } from '../src/shared/accounts.js';
+import type { LoginVolumeStatus } from '../src/server/accounts/gh-volumes.js';
+import type { GitHubAccount } from '../src/server/accounts/store.js';
 import type { Alert } from '../src/shared/alerts.js';
 import { alertTerminalSignin, terminalQuery, type TerminalServerMessage } from '../src/shared/terminal.js';
 import { buildApp } from '../src/server/app.js';
@@ -29,9 +30,12 @@ import {
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { echoUntilExit, FakeTerminalDocker, FakeTty } from './helpers/fake-tty.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
+import { PERSONAL, seedAccounts, WORK } from './helpers/accounts.js';
 
 const VOL = { gcloud: 'acc-test-m21-gcloud', personal: 'acc-test-m21-gh-personal', work: 'acc-test-m21-gh-work' };
 const LOGIN = { personal: 'octo-home', work: 'octo-office' };
+const HOME: GitHubAccount = { ...PERSONAL, identifier: LOGIN.personal, loginStore: VOL.personal };
+const OFFICE: GitHubAccount = { ...WORK, identifier: LOGIN.work, loginStore: VOL.work };
 const cid = (n: number) => `${'f00d'.repeat(15)}${String(n).padStart(4, '0')}`;
 
 const RT_ACC: TerminalRuntime = {
@@ -76,19 +80,8 @@ function alert(over: Partial<Alert>): Alert {
   };
 }
 
-function volumeStatus(account: GhAccount, state: GhVolumeStatus['state']): GhVolumeStatus {
-  return {
-    account,
-    volume: account === 'personal' ? VOL.personal : VOL.work,
-    expectedLogin: LOGIN[account],
-    exists: state !== 'missing',
-    logins: [],
-    activeLogin: null,
-    tokenInFile: false,
-    otherHosts: [],
-    state,
-    message: `The volume is ${state}.`,
-  };
+function volumeStatus(account: GitHubAccount, state: LoginVolumeStatus['state']): LoginVolumeStatus {
+  return { volume: account.loginStore, state, logins: [], message: `The volume is ${state}.` };
 }
 
 function resolverWith(over: Partial<TerminalResolverDeps> & { alertList?: Alert[]; running?: TerminalRuntime[] } = {}) {
@@ -99,8 +92,8 @@ function resolverWith(over: Partial<TerminalResolverDeps> & { alertList?: Alert[
     runtimes: { list: async () => running },
     sfAlias: (a) => /--alias (\S+)$/.exec(a.fixCommand ?? '')?.[1] ?? null,
     gcloudVolume: () => VOL.gcloud,
-    ghVolumes: () => ({ personal: VOL.personal, work: VOL.work }),
-    ghLogins: () => LOGIN,
+    github: (id) => [HOME, OFFICE].find((a) => a.id === id) ?? null,
+    ensureImage: async () => {},
     ghVolumeStatus: async (account) => volumeStatus(account, 'empty'),
     image: () => 'acc-runner:test',
     imageExists: async () => true,
@@ -189,7 +182,7 @@ describe('terminal requests and targets', () => {
     await expect(r.resolve({ purpose: 'signin-alert', id: '6' })).rejects.toThrow('Salesforce org');
   });
 
-  it('maps a split GitHub volume to a throwaway container with that one volume', async () => {
+  it('maps a GitHub account to a throwaway container with that one volume', async () => {
     const plan = await resolverWith().resolve({ purpose: 'github-volume', id: 'work' });
     expect(plan.target).toEqual({ kind: 'throwaway', slot: 'gh-work', volume: VOL.work, mountTarget: '/home/vscode/.config/gh', image: 'acc-runner:test' });
     expect(plan.argv).toEqual(GH_TERMINAL_ARGV);
@@ -197,17 +190,21 @@ describe('terminal requests and targets', () => {
     expect(plan.account).toContain(LOGIN.work);
     expect(plan.account).not.toContain(VOL.personal);
     expect(JSON.stringify(plan)).not.toContain(VOL.personal);
-    await expect(resolverWith().resolve({ purpose: 'github-volume', id: 'both' })).rejects.toThrow('personal or work');
-    await expect(resolverWith().resolve({ purpose: 'github-volume' })).rejects.toThrow('personal or work');
+    await expect(resolverWith().resolve({ purpose: 'github-volume', id: 'both' })).rejects.toThrow('no GitHub account with that ID');
+    await expect(resolverWith().resolve({ purpose: 'github-volume' })).rejects.toThrow('no GitHub account with that ID');
   });
 
-  it('refuses a split volume that already holds another login', async () => {
+  it('refuses a login volume that already holds another login', async () => {
     for (const state of ['wrong', 'mixed', 'error'] as const) {
       const r = resolverWith({ ghVolumeStatus: async (a) => volumeStatus(a, state) });
       await expect(r.resolve({ purpose: 'github-volume', id: 'personal' })).rejects.toThrow(`The volume is ${state}.`);
     }
-    const unknown = resolverWith({ ghVolumeStatus: async (a) => volumeStatus(a, 'unknown') });
-    await expect(unknown.resolve({ purpose: 'github-volume', id: 'personal' })).rejects.toThrow('image first');
+    const unbuilt = resolverWith({
+      ensureImage: async () => {
+        throw new Error('ACC could not build the image.');
+      },
+    });
+    await expect(unbuilt.resolve({ purpose: 'github-volume', id: 'personal' })).rejects.toThrow('could not build the image');
   });
 
   it('reads the Docker socket from DOCKER_HOST and refuses a TCP host', () => {
@@ -464,16 +461,13 @@ describe('terminal route', () => {
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
       log: (msg, extra) => logs.push(`${msg} ${JSON.stringify(extra ?? {})}`),
-      runtime: { volumes: { ...DEFAULT_VOLUMES, gcloud: VOL.gcloud, ghPersonal: VOL.personal, ghWork: VOL.work, ghShared: 'acc-test-m21-gh-shared' } },
-      ghVolumes: { runner: cli, image: 'acc-runner:test' },
+      runtime: { volumes: { ...DEFAULT_VOLUMES, gcloud: VOL.gcloud, ghShared: 'acc-test-m21-gh-shared' } },
+      accounts: { runner: cli, image: 'acc-runner:test' },
       terminals: { backend: tty, runtimes: { list: async () => running }, runner: cli, image: 'acc-runner:test' },
       // The follow-up's auth check sees no runtimes and runs no command.
       runtimeSource: { list: async () => [] },
     });
-    ctx.settings.set('accounts.identities', {
-      personal: { login: LOGIN.personal, name: 'Test Person', email: 'home@example.invalid' },
-      work: { login: LOGIN.work, name: 'Test Person', email: 'office@example.invalid' },
-    });
+    seedAccounts(ctx, HOME, OFFICE);
     app = await buildApp(ctx);
     await app.listen({ host: '127.0.0.1', port: 0 });
     const addr = app.server.address();
@@ -529,7 +523,7 @@ describe('terminal route', () => {
     expect(recorded).toEqual([expect.objectContaining({ source: 'terminal' })]);
   });
 
-  it('signs in a split GitHub volume in a throwaway container and checks the volume afterward', async () => {
+  it("signs in a GitHub account's volume in a throwaway container and checks the volume afterward", async () => {
     const c = await connect(port, terminalQuery({ purpose: 'github-volume', id: 'personal' }));
     await until(() => c.messages.some((m) => m.type === 'state' && m.state === 'connected'));
     const run = cli.started[0]!;
@@ -541,7 +535,8 @@ describe('terminal route', () => {
     tty.last.exit(0);
     expect(await c.closed).toBe(1000);
     const exit = c.messages.find((m) => m.type === 'exit');
-    expect(exit).toMatchObject({ code: 0, note: `The volume ${VOL.personal} holds only ${LOGIN.personal}, which is the personal account's login.` });
+    expect(exit).toMatchObject({ code: 0, note: `GitHub accepted the login of ${LOGIN.personal}.` });
+    expect(ctx.accounts.list()[0]).toMatchObject({ id: 'personal', secretConfigured: true, lastCheck: { ok: true } });
     expect(cli.live.size).toBe(0);
   });
 

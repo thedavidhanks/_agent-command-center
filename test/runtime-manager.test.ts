@@ -10,6 +10,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { HOST_ROOT, buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
+import { GH_VOLUMES, useAccount, WORK } from './helpers/accounts.js';
 
 const MINUTE = 60_000;
 
@@ -73,7 +74,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
         { Type: 'volume', Source: '/v', Name: 'gcloud-config', Destination: '/home/vscode/.config/gcloud', RW: true },
         { Type: 'volume', Source: '/v', Name: 'gh-config', Destination: '/home/vscode/.config/gh', RW: true },
       ],
-      probe: { logins: { 'your-personal-login': true, 'your-work-login': true } },
+      probe: { logins: { 'octo-personal': true, 'octo-work': true } },
       claudeMd: '# global rules\n',
       gitDubious: true,
     });
@@ -116,7 +117,7 @@ describe('RuntimeManager with a fake Docker CLI', () => {
 
     it('recommends an ACC container when an item fails', async () => {
       addRepoContainer({ user: 'node' });
-      fake.find('vsc-alpha')!.probe = { home: '/home/node', logins: { 'your-personal-login': true } };
+      fake.find('vsc-alpha')!.probe = { home: '/home/node', logins: { 'octo-personal': true } };
       const result = await ctx.runtime.checkCapability(id('alpha'));
       expect(result.overall).toBe('fail');
       expect((await ctx.runtime.status(id('alpha'))).recommended).toBe('acc');
@@ -218,11 +219,11 @@ describe('RuntimeManager with a fake Docker CLI', () => {
       const pid = id('sample-notes');
       await ctx.runtime.ensureRunning(pid);
       fake.find('acc-dev-sample-notes')!.State.Running = false;
-      ctx.store.patch(pid, { account: 'work' });
+      useAccount(ctx, pid, WORK);
       await ctx.runtime.ensureRunning(pid);
       const c = fake.find('acc-dev-sample-notes')!;
-      expect(c.Mounts.find((m) => m.Destination === '/home/vscode/.config/gh')?.Name).toBe('gh-config-work');
-      expect(c.Mounts.some((m) => m.Name === 'gh-config-personal')).toBe(false);
+      expect(c.Mounts.find((m) => m.Destination === '/home/vscode/.config/gh')?.Name).toBe(GH_VOLUMES.work);
+      expect(c.Mounts.some((m) => m.Name === GH_VOLUMES.personal)).toBe(false);
     });
 
     it('refuses a same-named container from the other instance or from outside ACC', async () => {
@@ -231,10 +232,9 @@ describe('RuntimeManager with a fake Docker CLI', () => {
       expect(fake.commands().some((c) => c.startsWith('docker rm') || c.startsWith('docker start'))).toBe(false);
     });
 
-    it('builds a project image from the definition and keeps Salesforce for work projects', async () => {
+    it('builds a project image from the definition and allows Salesforce for any account', async () => {
       const pid = id('sample-notes');
-      expect(() => ctx.runtime.setDefinition(pid, 'salesforce', [], true)).toThrow(/work projects/);
-      ctx.store.patch(pid, { account: 'work' });
+      useAccount(ctx, pid, WORK);
       const preview = ctx.runtime.setDefinition(pid, 'salesforce', ['playwright'], false);
       expect(preview.written).toBe(false);
       expect(existsSync(path.join(defsDir, 'sample-notes'))).toBe(false);
@@ -375,7 +375,8 @@ describe('RuntimeManager with a fake Docker CLI', () => {
       expect(write.json().written).toBe(true);
       expect(write.json().status).toMatchObject({ template: 'node', addons: ['playwright'] });
       const sf = await app.inject({ method: 'PUT', url: `/api/projects/${pid}/runtime/definition`, payload: { template: 'salesforce' } });
-      expect(sf.statusCode).toBe(400);
+      expect(sf.statusCode).toBe(200);
+      expect(sf.json().written).toBe(false);
     });
 
     it('returns the capability result', async () => {

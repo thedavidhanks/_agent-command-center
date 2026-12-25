@@ -18,6 +18,7 @@ import { DEFAULT_VOLUMES } from '../src/server/runtime/constants.js';
 import { Docker } from '../src/server/runtime/docker.js';
 import { createFakeVolumeDocker, type FakeVolumeDocker } from './helpers/fake-volume-docker.mjs';
 import { makeGitFixture } from './helpers/git-fixture.js';
+import { GH_VOLUMES, PERSONAL } from './helpers/accounts.js';
 
 const URL = 'https://github.com/octo-home/demo.git';
 const TOKEN = 'gho_fakeTOKENforVolumeTests0001';
@@ -168,12 +169,12 @@ describe('planAccContainer for a volume project', () => {
   it('mounts only the project volume and the account login volume', () => {
     const plan = planAccContainer({
       instance: 'dev',
-      project: { id: 3, slug: 'demo', hostPath: null, volumeName: 'acc-dev-project-demo', account: 'personal' },
+      project: { id: 3, slug: 'demo', hostPath: null, volumeName: 'acc-dev-project-demo' },
+      account: PERSONAL,
       nestedRelPaths: [],
       hostUserProfile: null,
       hostFiles: { claudeMd: false, styleExamples: false },
       volumes: DEFAULT_VOLUMES,
-      identities: { personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' }, work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' } },
       definition: { template: null, addons: [], mounts: [], env: {} },
       providerEnv: {},
       image: 'acc-runner:test',
@@ -182,8 +183,8 @@ describe('planAccContainer for a volume project', () => {
     expect(plan.mounts.filter((m) => m.type === 'bind')).toEqual([]);
     expect(plan.mounts[0]).toMatchObject({ type: 'volume', source: 'acc-dev-project-demo', target: '/workspaces/demo', purpose: 'project volume' });
     const sources = plan.mounts.map((m) => m.source);
-    expect(sources).toContain(DEFAULT_VOLUMES.ghPersonal);
-    expect(sources).not.toContain(DEFAULT_VOLUMES.ghWork);
+    expect(sources).toContain(GH_VOLUMES.personal);
+    expect(sources).not.toContain(GH_VOLUMES.work);
     expect(sources).not.toContain(DEFAULT_VOLUMES.ghShared);
     expect(sources.filter((s) => s?.includes('project-'))).toEqual(['acc-dev-project-demo']);
   });
@@ -192,12 +193,12 @@ describe('planAccContainer for a volume project', () => {
     expect(() =>
       planAccContainer({
         instance: 'dev',
-        project: { id: 3, slug: 'demo', hostPath: null, volumeName: null, account: 'none' },
+        project: { id: 3, slug: 'demo', hostPath: null, volumeName: null },
+        account: null,
         nestedRelPaths: [],
         hostUserProfile: null,
         hostFiles: { claudeMd: false, styleExamples: false },
         volumes: DEFAULT_VOLUMES,
-        identities: { personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' }, work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' } },
         definition: { template: null, addons: [], mounts: [], env: {} },
         providerEnv: {},
         image: 'acc-runner:test',

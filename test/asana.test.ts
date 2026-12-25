@@ -14,8 +14,9 @@ import {
   type FetchLike,
 } from '../src/server/asana/client.js';
 import { asanaRoutes } from '../src/server/asana/routes.js';
-import { AsanaService } from '../src/server/asana/service.js';
-import { ASANA_TOKEN_FILE, AsanaTokenStore } from '../src/server/asana/tokens.js';
+import { validateAsanaToken, type AsanaService } from '../src/server/asana/service.js';
+import { accountRoutes } from '../src/server/accounts/routes.js';
+import { ASANA_TOKEN_FILE, TokenFile } from '../src/server/accounts/token-file.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { InvalidInputError } from '../src/server/git/errors.js';
 import type { AsanaTaskSource } from '../src/server/tasks/asana-source.js';
@@ -277,33 +278,26 @@ describe('the Asana client', () => {
   });
 });
 
-describe('the Asana token store', () => {
-  it('keeps tokens in a 0600 file in the data folder and never reports them', () => {
+describe('the token file', () => {
+  it('keeps tokens in a 0600 file in the data folder, keyed by account ID', () => {
     const f = fixture();
-    const store = new AsanaTokenStore(f.dataDir);
-    store.save('work', { token: WORK_TOKEN });
     const file = path.join(f.dataDir, ASANA_TOKEN_FILE);
-    expect(store.file).toBe(file);
+    const store = new TokenFile(file);
+    store.set('one', WORK_TOKEN);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(store.get('work')).toMatchObject({ token: WORK_TOKEN, workspaceGid: null });
-    store.setWorkspace('work', WORK_WS, 'Example Co');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(JSON.stringify(store.status())).not.toContain(WORK_TOKEN);
-    expect(store.status()).toEqual([
-      expect.objectContaining({ account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Example Co' }),
-      expect.objectContaining({ account: 'personal', configured: false, workspaceGid: null }),
-    ]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 2, accounts: { one: { token: WORK_TOKEN } } });
+    store.set('two', PERSONAL_TOKEN);
+    expect([store.get('one'), store.get('two'), store.get('toString')]).toEqual([WORK_TOKEN, PERSONAL_TOKEN, null]);
     // No temp file stays behind.
     expect(readdirSync(f.dataDir)).toEqual([ASANA_TOKEN_FILE]);
-    expect(store.remove('work')).toBe(true);
-    expect(store.remove('work')).toBe(false);
-    expect(store.get('work')).toBeNull();
+    expect(store.remove('one')).toBe(true);
+    expect(store.remove('one')).toBe(false);
+    expect([store.has('one'), store.has('two')]).toEqual([false, true]);
   });
 
   it('rejects tokens that are empty, too long, or hold spaces or control characters', () => {
-    const store = new AsanaTokenStore(fixture().dataDir);
     for (const bad of ['', '   ', 'a'.repeat(501), 'has space', 'tab\there', 'nl\nhere', 'nul\u0000x']) {
-      expect(() => store.save('work', { token: bad })).toThrow(InvalidInputError);
+      expect(() => validateAsanaToken(bad)).toThrow(InvalidInputError);
     }
   });
 });
@@ -328,15 +322,12 @@ describe('the Asana service, routes, and task start', () => {
     for (const name of ['workproj', 'homeproj', 'plainproj']) g.initRepo(path.join(f.workspace, name), { 'CLAUDE.md': `# ${name}\n` });
     const logs: string[] = [];
     const log = (msg: string, extra?: Record<string, unknown>) => logs.push(JSON.stringify({ msg, extra }));
-    const ctx = createContext(f.config, { describer: new FakeDescriber(), gitRunner: g.runner, runtimeGit: new FixedRuntimeGit('git version 2.56.1'), log });
+    const fake = fakeAsana();
+    const ctx = createContext(f.config, { asanaFetch: fake.fetch, describer: new FakeDescriber(), gitRunner: g.runner, runtimeGit: new FixedRuntimeGit('git version 2.56.1'), log });
     cleanups.push(() => ctx.close());
     await addProjects(ctx, ['workproj', 'homeproj', 'plainproj']);
-    const work = ctx.store.patch(ctx.store.getByRelPath('workproj')!.id, { account: 'work' })!;
-    const personal = ctx.store.patch(ctx.store.getByRelPath('homeproj')!.id, { account: 'personal' })!;
-    const none = ctx.store.patch(ctx.store.getByRelPath('plainproj')!.id, { account: 'none' })!;
-
-    const fake = fakeAsana();
-    const asana = new AsanaService({ dataDir: f.dataDir, fetch: fake.fetch, projects: ctx.store, log, baseUrl: 'https://asana.invalid/api/1.0' });
+    const project = (rel: string) => ctx.store.getByRelPath(rel)!;
+    const { asana } = ctx;
 
     // Fastify logs every request at the most detailed level into the captured lines.
     const sink = new Writable({
@@ -347,12 +338,22 @@ describe('the Asana service, routes, and task start', () => {
     });
     const app = Fastify({ logger: { level: 'trace', stream: sink } });
     await app.register(asanaRoutes, { asana });
+    await app.register(accountRoutes, { accounts: ctx.accounts });
     await app.ready();
     cleanups.push(() => app.close());
-    return { f, ctx, app, asana, fake, logs, responses: [], work, personal, none };
+    return { f, ctx, app, asana, fake, logs, responses: [], work: project('workproj'), personal: project('homeproj'), none: project('plainproj') };
   }
 
-  async function call(e: Env, method: 'GET' | 'PUT' | 'POST' | 'DELETE', url: string, payload?: unknown) {
+  /** Adds an Asana account and lets a project use it. */
+  async function addAsana(e: Env, projectId: number, label: string, token: string, workspaceGid: string | null = null): Promise<string> {
+    const { account } = await e.ctx.accounts.create({ kind: 'asana', label, token, workspaceGid });
+    await e.ctx.accounts.setProjectAccounts(projectId, { asanaAccountId: account.id });
+    e.work = e.ctx.store.get(e.work.id)!;
+    e.personal = e.ctx.store.get(e.personal.id)!;
+    return account.id;
+  }
+
+  async function call(e: Env, method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) {
     const res = await e.app.inject({ method, url, ...(payload !== undefined ? { payload: payload as object } : {}) });
     e.responses.push(res.body);
     return { status: res.statusCode, body: res.json() as Record<string, unknown> };
@@ -365,7 +366,7 @@ describe('the Asana service, routes, and task start', () => {
       for (const name of readdirSync(dir)) {
         const p = path.join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (p !== e.asana.tokenFile) out.push(p);
+        else if (p !== e.asana.tokens.file) out.push(p);
       }
     };
     walk(e.f.dataDir);
@@ -383,66 +384,68 @@ describe('the Asana service, routes, and task start', () => {
     expect(e.logs.join('\n')).not.toMatch(/Bearer|authorization/i);
   }
 
-  it('saves tokens, picks workspaces, tests, lists tasks, and never reveals a token', async () => {
+  it('saves tokens, picks workspaces, checks, lists tasks, and never reveals a token', async () => {
     const e = await setup();
+    const add = (label: string, token: string) => call(e, 'POST', '/api/accounts', { kind: 'asana', label, token });
+    const use = (projectId: number, asanaAccountId: string) => call(e, 'PUT', `/api/projects/${projectId}/accounts`, { asanaAccountId });
+    const idOf = (r: { body: Record<string, unknown> }) => (r.body.account as { id: string }).id;
 
     // Work has one workspace, so ACC picks it.
-    const saved = await call(e, 'PUT', '/api/settings/asana/work', { token: WORK_TOKEN });
-    expect(saved.status).toBe(200);
+    const saved = await add('Work', WORK_TOKEN);
+    expect(saved.status).toBe(201);
     expect(saved.body).toMatchObject({
-      account: { account: 'work', configured: true, workspaceGid: WORK_WS, workspaceName: 'Example Co', lastTest: { ok: true } },
+      account: { kind: 'asana', label: 'Work', identifier: WORK_WS, secretConfigured: true, settings: { workspaceGid: WORK_WS, workspaceName: 'Example Co' }, lastCheck: { ok: true } },
       workspaces: [{ gid: WORK_WS, name: 'Example Co' }],
     });
+    const work = idOf(saved);
+    expect((await use(e.work.id, work)).body).toMatchObject({ project: { asanaAccountId: work, vcAccountId: null } });
     const file = path.join(e.f.dataDir, ASANA_TOKEN_FILE);
     expect(statSync(file).mode & 0o777).toBe(0o600);
 
     // Personal has two workspaces, so Dave picks one.
-    const two = await call(e, 'PUT', '/api/settings/asana/personal', { token: PERSONAL_TOKEN });
-    expect(two.body).toMatchObject({ account: { configured: true, workspaceGid: null }, workspaces: [{ gid: HOME_WS }, { gid: SIDE_WS }] });
+    const two = await add('Personal', PERSONAL_TOKEN);
+    expect(two.body).toMatchObject({ account: { secretConfigured: true, settings: { workspaceGid: null }, lastCheck: { ok: false } }, workspaces: [{ gid: HOME_WS }, { gid: SIDE_WS }] });
+    const personal = idOf(two);
+    await use(e.personal.id, personal);
     const notYet = await call(e, 'GET', `/api/projects/${e.personal.id}/asana/tasks`);
     expect(notYet.status).toBe(409);
-    expect(notYet.body.error).toMatch(/settings page/);
-    const wrongWs = await call(e, 'PUT', '/api/settings/asana/personal/workspace', { workspaceGid: WORK_WS });
+    expect(notYet.body.error).toMatch(/no workspace yet/);
+    const wrongWs = await call(e, 'PATCH', `/api/accounts/${personal}`, { workspaceGid: WORK_WS });
     expect(wrongWs.status).toBe(400);
-    const picked = await call(e, 'PUT', '/api/settings/asana/personal/workspace', { workspaceGid: HOME_WS });
-    expect(picked.body).toMatchObject({ account: { workspaceGid: HOME_WS, workspaceName: 'Home' } });
+    const picked = await call(e, 'PATCH', `/api/accounts/${personal}`, { workspaceGid: HOME_WS });
+    expect(picked.body).toMatchObject({ account: { settings: { workspaceGid: HOME_WS, workspaceName: 'Home' }, lastCheck: { ok: true } } });
 
-    const status = await call(e, 'GET', '/api/settings/asana');
-    expect(status.body.accounts).toEqual([
-      expect.objectContaining({ account: 'work', configured: true, workspaceGid: WORK_WS }),
-      expect.objectContaining({ account: 'personal', configured: true, workspaceGid: HOME_WS }),
-    ]);
-    const tested = await call(e, 'POST', '/api/settings/asana/work/test');
-    expect(tested.body).toMatchObject({ ok: true, userName: 'Work Dave', workspaces: [{ gid: WORK_WS }] });
+    const checked = await call(e, 'POST', `/api/accounts/${work}/check`);
+    expect(checked.body).toMatchObject({ account: { lastCheck: { ok: true, message: expect.stringContaining('Work Dave') } }, workspaces: [{ gid: WORK_WS }] });
 
-    // Each project lists the tasks of the workspace that matches its account.
+    // Each project lists the tasks of its own account's workspace.
     const workTasks = await call(e, 'GET', `/api/projects/${e.work.id}/asana/tasks`);
     expect(workTasks.status).toBe(200);
     expect(workTasks.body.workspace).toEqual({ gid: WORK_WS, name: 'Example Co' });
     expect((workTasks.body.tasks as AsanaTask[]).map((t) => t.gid)).toEqual(['5001', '5002']);
     const homeTasks = await call(e, 'GET', `/api/projects/${e.personal.id}/asana/tasks`);
     expect((homeTasks.body.tasks as AsanaTask[]).map((t) => t.gid)).toEqual(['6001']);
-    const byAccount = await call(e, 'GET', '/api/asana/tasks?account=work');
+    const byAccount = await call(e, 'GET', `/api/asana/tasks?account=${work}`);
     expect((byAccount.body.tasks as AsanaTask[]).map((t) => t.gid)).toEqual(['5001', '5002']);
     const noneProj = await call(e, 'GET', `/api/projects/${e.none.id}/asana/tasks`);
     expect(noneProj.status).toBe(400);
-    expect(noneProj.body.error).toMatch(/has the account "none"/);
-    expect((await call(e, 'GET', '/api/asana/tasks?account=none')).status).toBe(400);
-    expect((await call(e, 'GET', '/api/asana/tasks')).status).toBe(400);
+    expect(noneProj.body.error).toMatch(/has no Asana account/);
+    expect((await call(e, 'GET', '/api/asana/tasks?account=nobody')).status).toBe(404);
+    expect((await call(e, 'GET', '/api/asana/tasks')).status).toBe(404);
     expect((await call(e, 'GET', '/api/projects/99999/asana/tasks')).status).toBe(404);
 
-    // A refused token is saved but fails its test, and listing reports it.
-    const refused = await call(e, 'PUT', '/api/settings/asana/work', { token: REFUSED_TOKEN });
-    expect(refused.body).toMatchObject({ account: { configured: true, lastTest: { ok: false } }, workspaces: [] });
-    expect((refused.body.account as { lastTest: { message: string } }).lastTest.message).toMatch(/The Asana token was refused/);
-    const refusedList = await call(e, 'GET', '/api/asana/tasks?account=work');
+    // A refused token is saved but fails its check, and listing reports it.
+    const refused = await call(e, 'PATCH', `/api/accounts/${work}`, { token: REFUSED_TOKEN });
+    expect(refused.body).toMatchObject({ account: { secretConfigured: true, lastCheck: { ok: false } }, workspaces: [] });
+    expect((refused.body.account as { lastCheck: { message: string } }).lastCheck.message).toMatch(/The Asana token was refused/);
+    const refusedList = await call(e, 'GET', `/api/asana/tasks?account=${work}`);
     expect(refusedList.status).toBe(409);
     expect(refusedList.body.error).toMatch(/The Asana token was refused/);
 
     // A broken JSON body that holds a token gets a 400 that does not quote it.
     const broken = await e.app.inject({
-      method: 'PUT',
-      url: '/api/settings/asana/work',
+      method: 'POST',
+      url: '/api/accounts',
       headers: { 'content-type': 'application/json' },
       // Node's parse error would quote "test-asana-" from this body.
       payload: `{"token": ${WORK_TOKEN}}`,
@@ -450,28 +453,28 @@ describe('the Asana service, routes, and task start', () => {
     e.responses.push(broken.body);
     expect(broken.statusCode).toBe(400);
     expect(broken.body).not.toContain('test-asana');
-    const spaced = await call(e, 'PUT', '/api/settings/asana/work', { token: `${WORK_TOKEN} x` });
-    expect(spaced.status).toBe(400);
-    expect((await call(e, 'PUT', '/api/settings/asana/none', { token: WORK_TOKEN })).status).toBe(400);
+    expect((await call(e, 'PATCH', `/api/accounts/${work}`, { token: `${WORK_TOKEN} x` })).status).toBe(400);
 
     // Every request that reached the fake was a GET without a body.
     expect(e.fake.calls.length).toBeGreaterThan(0);
     expect(e.fake.calls.every((c) => c.init?.method === 'GET' && c.init.body === undefined)).toBe(true);
 
-    const removed = await call(e, 'DELETE', '/api/settings/asana/personal');
-    expect(removed.body).toEqual({ removed: true });
-    expect(e.asana.status()[1]).toMatchObject({ account: 'personal', configured: false });
+    // Removing an account drops its token and leaves the other one.
+    await call(e, 'PUT', `/api/projects/${e.personal.id}/accounts`, { asanaAccountId: null });
+    const plan = await call(e, 'GET', `/api/accounts/${personal}/removal`);
+    expect((await call(e, 'DELETE', `/api/accounts/${personal}`, { planKey: plan.body.planKey })).body).toEqual({ removed: true });
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).accounts)).toEqual([work]);
 
     expectNoTokenAnywhere(e);
   });
 
-  it('refuses an Asana task from a workspace other than the project account', async () => {
+  it("refuses an Asana task from a workspace other than the project account's", async () => {
     const e = await setup();
-    await e.asana.saveToken('work', WORK_TOKEN);
-    await e.asana.saveToken('personal', PERSONAL_TOKEN, HOME_WS);
-    await expect(e.asana.getTaskForProject(e.work, '6001')).rejects.toThrow(/workspace other than the work workspace/);
+    await addAsana(e, e.work.id, 'Work', WORK_TOKEN);
+    await addAsana(e, e.personal.id, 'Personal', PERSONAL_TOKEN, HOME_WS);
+    await expect(e.asana.getTaskForProject(e.work, '6001')).rejects.toThrow(/workspace other than the one of the account "Work"/);
     await expect(e.asana.getTaskForProject(e.personal, '5001')).rejects.toBeInstanceOf(InvalidInputError);
-    await expect(e.asana.getTaskForProject(e.none, '5001')).rejects.toThrow(/has the account "none"/);
+    await expect(e.asana.getTaskForProject(e.none, '5001')).rejects.toThrow(/has no Asana account/);
     expect((await e.asana.getTaskForProject(e.work, '5001')).name).toBe('Renew the SSL certificate');
     await expect(e.asana.getTaskForProject(e.work, '12x')).rejects.toThrow(/only digits/);
   });
@@ -549,15 +552,15 @@ describe('the Asana service, routes, and task start', () => {
 
   it('starts a task through the real service and keeps the token out of the database', async () => {
     const e = await setup();
-    await e.asana.saveToken('work', WORK_TOKEN);
+    await addAsana(e, e.work.id, 'Work', WORK_TOKEN);
     const tasks = taskService(e, e.asana);
     const p = await tasks.preview(e.work.id, { name: '', asanaTaskGid: '5001' });
     expect(p.problems).toEqual([]);
     const task = await tasks.create(e.work.id, { name: '', asanaTaskGid: '5001', planKey: p.planKey });
     expect(task).toMatchObject({ name: 'Renew the SSL certificate', description: 'The cert expires on Friday.', source: 'asana' });
     const cross = await tasks.preview(e.work.id, { name: 'z', asanaTaskGid: '6001' });
-    expect(cross.problems.join(' ')).toMatch(/workspace other than the work workspace/);
-    expect(existsSync(e.asana.tokenFile)).toBe(true);
+    expect(cross.problems.join(' ')).toMatch(/workspace other than the one of the account "Work"/);
+    expect(existsSync(e.asana.tokens.file)).toBe(true);
     expectNoTokenAnywhere(e);
   });
 

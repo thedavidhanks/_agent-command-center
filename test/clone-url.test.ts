@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { cloneFolderName, parseCloneUrl, providerOf } from '../src/server/add-project/clone-url.js';
 
 const NAS = '192.0.2.10';
-const parse = (url: string) => parseCloneUrl(url, { nasHost: NAS });
+const parse = (url: string) => parseCloneUrl(url, { nasHosts: [NAS] });
 const ok = (url: string) => {
   const r = parse(url);
   if (!r.ok) throw new Error(`refused ${url}: ${r.problem}`);
@@ -88,11 +88,11 @@ describe('parseCloneUrl', () => {
 
 describe('providerOf', () => {
   it('names GitHub, Bitbucket, the NAS, and other hosts', () => {
-    expect(providerOf('GitHub.com', NAS)).toBe('github');
-    expect(providerOf('bitbucket.org', NAS)).toBe('bitbucket');
-    expect(providerOf(NAS, NAS)).toBe('nas');
-    expect(providerOf('git.example.invalid', NAS)).toBe('other');
-    expect(providerOf(NAS, null)).toBe('other');
+    expect(providerOf('GitHub.com', [NAS])).toBe('github');
+    expect(providerOf('bitbucket.org', [NAS])).toBe('bitbucket');
+    expect(providerOf(NAS, ['other.example.invalid', NAS])).toBe('nas');
+    expect(providerOf('git.example.invalid', [NAS])).toBe('other');
+    expect(providerOf(NAS, [])).toBe('other');
   });
 });
 

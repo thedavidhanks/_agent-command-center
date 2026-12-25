@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDatabase, type Db } from '../src/server/db/index.js';
 import type { ProjectFacts } from '../src/server/project-folder.js';
-import { buildFtsQuery, inferAccount, ProjectsStore, remoteOwner, slugify } from '../src/server/projects-store.js';
-import { DEFAULT_SETTINGS } from '../src/server/settings.js';
+import { buildFtsQuery, ProjectsStore, slugify } from '../src/server/projects-store.js';
+import { seedAccounts, WORK } from './helpers/accounts.js';
+
+const NONE = { vcAccountId: null, asanaAccountId: null };
 
 function facts(relPath: string, extra: Partial<ProjectFacts> = {}): ProjectFacts {
   return {
@@ -27,7 +29,6 @@ describe('ProjectsStore search', () => {
   let dir: string;
   let db: Db;
   let store: ProjectsStore;
-  const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'acc-search-'));
@@ -39,7 +40,7 @@ describe('ProjectsStore search', () => {
       facts('acme-link-shortener'),
       facts('acme-rentals'),
     ]) {
-      store.addProject(f, inferAccount(f.gitRemote, owners));
+      store.addProject(f, NONE);
     }
     const at = new Date().toISOString();
     const id = (rel: string) => store.getByRelPath(rel)!.id;
@@ -125,14 +126,14 @@ describe('ProjectsStore search', () => {
     const meal = store.getByRelPath('sample-notes/chore-planner')!;
     store.markMissing(meal.id);
     expect(store.search('groceries')).toEqual([]);
-    const back = store.addProject(facts('sample-notes/chore-planner'), 'none');
+    const back = store.addProject(facts('sample-notes/chore-planner'), NONE);
     expect(back.id).toBe(meal.id);
     expect(back.description).toBe('Plans weekly meals and grocery lists.');
     expect(store.search('groceries')[0]!.project.relPath).toBe('sample-notes/chore-planner');
   });
 
   it('refuses to add a folder that is already listed', () => {
-    expect(() => store.addProject(facts('acme-rentals'), 'none')).toThrow(/already added/);
+    expect(() => store.addProject(facts('acme-rentals'), NONE)).toThrow(/already added/);
   });
 
   it('hides a removed project from the list and search until Dave adds it again', () => {
@@ -141,9 +142,10 @@ describe('ProjectsStore search', () => {
     expect(store.list().map((p) => p.relPath)).not.toContain('acme-rentals');
     expect(store.list({ includeMissing: true }).map((p) => p.relPath)).not.toContain('acme-rentals');
     expect(store.search('rentals').map((r) => r.project.relPath)).not.toContain('acme-rentals');
-    const back = store.addProject(facts('acme-rentals'), 'work');
+    seedAccounts({ db }, WORK);
+    const back = store.addProject(facts('acme-rentals'), { vcAccountId: 'work', asanaAccountId: null });
     expect(back.id).toBe(rentals.id);
-    expect(back.account).toBe('work');
+    expect(back.vcAccountId).toBe('work');
     expect(store.list().map((p) => p.relPath)).toContain('acme-rentals');
     expect(store.search('rentals')[0]!.project.relPath).toBe('acme-rentals');
   });
@@ -171,22 +173,11 @@ describe('store helpers', () => {
     expect(slugify('_agent-command-center/projects/My App')).toBe('agent-command-center-projects-my-app');
   });
 
-  it('infers the account from the remote owner', () => {
-    const owners: Record<string, 'personal' | 'work'> = { 'octo-personal': 'personal', 'octo-work': 'work', octoworks: 'work' };
-    expect(remoteOwner('git@github.com:octo-personal/x.git')).toBe('octo-personal');
-    expect(inferAccount('https://github.com/octo-work/x.git', owners)).toBe('work');
-    expect(inferAccount('https://bitbucket.org/octoworks/x.git', owners)).toBe('work');
-    expect(inferAccount('https://github.com/octo-personal/x', owners)).toBe('personal');
-    expect(inferAccount('ssh://octo-nas@192.0.2.10/volume1/x.git', owners)).toBe('none');
-    expect(inferAccount(null, owners)).toBe('none');
-  });
-
   it('flags a container choice when an ACC-runtime project gains a dev container', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'acc-store-'));
     const db = openDatabase(path.join(dir, 'y.db'));
     const store = new ProjectsStore(db);
-    const owners = DEFAULT_SETTINGS['accounts.ownerMap'];
-    const added = store.addProject(facts('demo-app'), inferAccount(null, owners));
+    const added = store.addProject(facts('demo-app'), NONE);
     expect(added.runtime).toBe('acc');
     store.refreshFacts(added.id, facts('demo-app', { hasDevcontainer: true }));
     const p = store.getByRelPath('demo-app')!;

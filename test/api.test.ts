@@ -65,7 +65,7 @@ describe('HTTP API', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().project).toMatchObject({ description: 'Climbing log', keywords: ['bouldering'], descriptionLocked: true });
-    const bad = await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, payload: { account: 'boss' } });
+    const bad = await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, payload: { keywords: ['x'.repeat(61)] } });
     expect(bad.statusCode).toBe(400);
     const unlock = await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, payload: { descriptionLocked: false } });
     expect(unlock.json().project.descriptionLocked).toBe(false);
