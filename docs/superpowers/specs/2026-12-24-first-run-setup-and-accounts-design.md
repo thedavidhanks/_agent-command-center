@@ -223,7 +223,8 @@ the home page.
    never mounts the volume of another account.
 2. Dave can rename or clear a label at any time. A label change touches no
    volume and no project.
-3. Dave can't remove an account while a project uses it. The refusal lists
+3. Dave can't remove an account while a project uses it. Section 10, item
+   13, says which volumes a removal keeps. The refusal lists
    those projects. After he moves them to another account or to none, the
    removal deletes the account's row and, after a preview that Dave
    confirms, its volume or its entry in the token file.
@@ -259,8 +260,9 @@ the home page.
    Null means none.
 2. The version-control account's kind must match the project's remote: a
    GitHub origin needs a GitHub account, a Bitbucket origin a Bitbucket
-   account, and a NAS remote a NAS account. A folder with no remote can use
-   any version-control account or none. The server refuses a mismatch.
+   account, and a NAS remote a NAS account. A folder with no remote, or with
+   a remote on any other host (section 10, item 9), can use any
+   version-control account or none. The server refuses a mismatch.
 3. When a conversation starts, ACC fetches the token from the project's
    account and sets the commit identity from that account (main spec
    section 6.10, item 3). A project with no account gets no token and no
@@ -299,7 +301,9 @@ with no manual step.
 4. Each Asana token becomes an Asana account labeled "Personal" or "Work".
    The token file moves to version 2.
 5. Each project's `personal` or `work` value becomes the matching account's
-   ID. A value whose account has no identity configured becomes null.
+   ID. ACC refuses to start, and changes nothing, when a project uses an
+   account that has no identity configured (section 10, item 14). A project
+   gets an account that fits its remote.
 6. An instance that has a project and at least one account after the
    migration gets setup complete set to true, so the daily instance never
    sees the setup screen.
