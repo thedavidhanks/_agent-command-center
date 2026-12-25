@@ -9,7 +9,7 @@ across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
 ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
 by pointing ACC at its folder or its git origin.
 
-The app is built through Phase 7. The server lives in `src/server/`. The
+The app is built through Phase 7. Phase 8 is approved and not built yet. The server lives in `src/server/`. The
 front end lives in `src/web/`. The tests live in `test/`. The design spec
 in
 [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
@@ -28,6 +28,12 @@ Work proceeds in phases (spec section 8):
    improving agents, and agent trials. Phases 3 to 6 are built.
 5. Phase 7 covers phone alerts. It started as a GitHub issue. Dave approved
    filing it on 2026-12-23. That issue became issue #1. Phase 7 is built.
+6. Phase 8 covers first-run setup and labeled accounts. Its spec is
+   [docs/superpowers/specs/2026-12-24-first-run-setup-and-accounts-design.md](docs/superpowers/specs/2026-12-24-first-run-setup-and-accounts-design.md).
+   Dave approved it on 2026-12-25. That spec is the source of truth for
+   Phase 8, and the main spec stays the source of truth for everything else.
+   Section 8 of that spec sets how the build agent reports on ntfy. Section
+   11 lists its acceptance checks. Phase 8 is not built yet.
 
 ## Commands
 

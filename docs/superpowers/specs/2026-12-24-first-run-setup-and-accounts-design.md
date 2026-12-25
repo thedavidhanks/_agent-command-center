@@ -1,6 +1,6 @@
 # Agent Command Center: First-Run Setup and Accounts (Phase 8)
 
-Status: draft for Dave's approval. Written on 2026-12-24.
+Status: approved by Dave on 2026-12-25. Written on 2026-12-24.
 
 This spec adds Phase 8 to ACC. It builds on the main design in
 [2026-12-22-agent-command-center-design.md](2026-12-22-agent-command-center-design.md),
