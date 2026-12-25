@@ -39,6 +39,10 @@ Account routes:
     `suggestedVcAccountId` and `remoteKind: RemoteKind`.
 11. The terminal purpose `github-volume` takes an account ID as its `id`.
 12. The Asana task routes take an account ID.
+13. `GET /api/accounts/image` reports the image that account checks run from,
+    and `POST /api/accounts/image` builds it.
+14. `DELETE /api/accounts/:id/host-key` forgets a NAS account's trusted host
+    key.
 
 Setup routes:
 

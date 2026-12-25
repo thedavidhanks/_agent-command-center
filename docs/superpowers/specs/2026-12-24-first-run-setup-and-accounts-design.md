@@ -55,6 +55,10 @@ Dave made these decisions on 2026-12-24 while this spec was written.
 12. Dave decided on 2026-12-25 (Q2) that any project can choose the
     Salesforce add-on. The add-on stays off unless Dave picks it. This
     replaces the main spec's limit to work projects.
+13. Dave decided on 2026-12-25 (Q3) that a project whose remote is not on
+    GitHub, Bitbucket, or a known NAS can use any version-control account or
+    none, like a folder with no remote. The migration keeps such a project's
+    old account.
 
 ## 3. Concepts
 
@@ -261,7 +265,7 @@ the home page.
 2. The version-control account's kind must match the project's remote: a
    GitHub origin needs a GitHub account, a Bitbucket origin a Bitbucket
    account, and a NAS remote a NAS account. A folder with no remote, or with
-   a remote on any other host (section 10, item 9), can use any
+   a remote on any other host (section 2, item 13), can use any
    version-control account or none. The server refuses a mismatch.
 3. When a conversation starts, ACC fetches the token from the project's
    account and sets the commit identity from that account (main spec
@@ -463,9 +467,7 @@ The build agent adds its own defaults from section 8.5 below them.
 
 The build agent made these calls during the build.
 
-9. Q3: a project whose remote is not on GitHub, Bitbucket, or a known NAS can
-   use any version-control account or none, like a folder with no remote. The
-   migration keeps such a project's old account.
+9. Moved to section 2, item 13, after Dave's decision on 2026-12-25.
 10. Step 0 has one more check. ACC builds its container image, `acc-runner`,
     in the background when it is missing, because sign-in terminals and
     account checks run from it.
