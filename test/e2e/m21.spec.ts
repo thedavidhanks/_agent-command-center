@@ -4,7 +4,7 @@
 // so no test runs docker or a real sign-in. Every name is invented.
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { clearAlerts, expectAccessible, seedAlert } from './helpers.js';
+import { clearAlerts, expectAccessible, homeAccount, loginVolume, officeAccount, seedAlert } from './helpers.js';
 import { AUTOCLOSE_SECONDS, countdownAnnouncement, countdownLabel } from '../../src/web/lib/terminal-logic.js';
 
 const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
@@ -436,38 +436,38 @@ test('Settings signs in to Google in a throwaway container when no runtime runs'
   await expect.poll(async () => (await fakeCalls(request)).filter((c) => c.kind === 'terminal-rm').map((c) => c.name)).toContain(started[started.length - 1]!.name);
 });
 
-test('a split GitHub volume signs in in a throwaway container that mounts only that volume', async ({ page, request }) => {
-  await request.post('/__e2e/gh-volumes', { data: { volumes: { 'gh-config-personal': null, 'gh-config-work': ['octo-office', 'octo-home'] }, imageReady: true } });
-  // The volume service keeps its last report, which another spec may have left. Check again first.
-  expect((await request.post('/api/settings/github/volumes/check')).ok()).toBeTruthy();
-  await page.goto('/settings');
-  const personal = page.getByTestId('gh-volume-personal');
-  const work = page.getByTestId('gh-volume-work');
-  await expect(personal.getByTestId('gh-terminal-personal')).toBeEnabled();
-  // A volume that already holds two logins refuses a sign-in, as it refuses a fill.
-  await expect(work.getByTestId('gh-terminal-work')).toBeDisabled();
-  await shoot(page, personal, 'm21-gh-volume-terminal-button');
-
-  await personal.getByTestId('gh-terminal-personal').click();
+test('a GitHub account signs in in a throwaway container that mounts only its own volume', async ({ page, request }) => {
+  const home = await homeAccount(request);
+  const office = await officeAccount(request);
+  const volume = await loginVolume(request, home.id);
+  await request.post('/__e2e/gh-volumes', { data: { volumes: { [volume]: null, [await loginVolume(request, office.id)]: ['octo-office', 'octo-home'] }, imageReady: true } });
+  await page.goto('/settings#accounts');
+  const card = (name: string) => page.getByTestId('accounts-github').getByRole('listitem', { name, exact: true });
   const panel = page.getByTestId('terminal-panel');
-  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
-  await expect(panel.getByRole('heading', { name: 'Sign in to GitHub for the personal account' })).toBeVisible();
-  await expect(panel.getByTestId('terminal-facts')).toContainText(/acc-dev-term-gh-personal-[a-f0-9]{8}/);
-  await expect(panel.getByTestId('terminal-account')).toHaveText(
-    "The container mounts only the gh-config-personal volume, which belongs to the personal account. Sign in as octo-home. The other account's volume is not mounted. Docker creates gh-config-personal, because it does not exist yet.",
-  );
-  const started = (await fakeCalls(request)).filter((c) => c.kind === 'terminal-container');
-  expect(started[started.length - 1]!.mounts).toEqual(['type=volume,source=gh-config-personal,target=/home/vscode/.config/gh']);
 
-  // gh writes the login, then the terminal ends and the row shows the new state.
-  await request.post('/__e2e/gh-volumes', { data: { volumes: { 'gh-config-personal': ['octo-home'] } } });
+  await card(home.displayName).getByRole('button', { name: 'Sign in in a terminal' }).click();
+  await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
+  await expect(panel.getByRole('heading', { name: 'Sign in to GitHub as octo-home' })).toBeVisible();
+  await expect(panel.getByTestId('terminal-facts')).toContainText(/acc-dev-term-gh-/);
+  await expect(panel.getByTestId('terminal-account')).toContainText(`The container mounts only the ${volume} volume`);
+  await expect(panel.getByTestId('terminal-account')).toContainText("No other account's volume is mounted.");
+  const started = (await fakeCalls(request)).filter((c) => c.kind === 'terminal-container');
+  expect(started[started.length - 1]!.mounts).toEqual([`type=volume,source=${volume},target=/home/vscode/.config/gh`]);
+
+  // gh writes the login, then the terminal ends and the card shows the new state.
+  await request.post('/__e2e/gh-volumes', { data: { volumes: { [volume]: ['octo-home'] } } });
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type('ok');
   await page.keyboard.press('Enter');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Ended with exit code 0');
-  await expect(panel.getByTestId('terminal-status')).toContainText("The volume gh-config-personal holds only octo-home, which is the personal account's login.");
   await panel.getByRole('button', { name: 'Close the terminal' }).click();
-  await expect(personal.getByText('signed in')).toBeVisible();
+  await expect(card(home.displayName).locator('.tag')).toHaveText('check passed');
+
+  // A volume that already holds two logins refuses a sign-in, as it refuses a fill.
+  const before = (await fakeCalls(request)).filter((c) => c.kind === 'terminal-container').length;
+  await card(office.displayName).getByRole('button', { name: 'Sign in in a terminal' }).click();
+  await expect(panel).toContainText('octo-home');
+  expect((await fakeCalls(request)).filter((c) => c.kind === 'terminal-container')).toHaveLength(before);
   await noOpenTerminals(request);
 });
 

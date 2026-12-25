@@ -361,6 +361,8 @@ const ghDocker = {
       fakeCalls.push({ kind: 'gh-volume', containerKind: kind, mounts, stdin: opts.input === undefined ? null : String(opts.input).trim() });
       if (kind === 'acc.kind=gh-volume-check') {
         const logins = ghVolumeState[volume] ?? [];
+        // The account check runs `gh auth status` in the same kind of container (Phase 8 spec section 5.3).
+        if (args.includes('GH_PROMPT_DISABLED=1')) return ok(logins.map((l) => `github.com\n  Logged in to github.com account ${l}\n`).join(''));
         return ok(logins.length ? ghHostsYml(logins) : '@@ACC-NO-HOSTS@@\n');
       }
       if (kind === 'acc.kind=gh-volume-fill') {
@@ -808,15 +810,15 @@ app.post('/__e2e/gh-volumes', async (req) => {
   if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
   return { volumes: ghVolumeState, image: ghImage };
 });
-/** Sets what the fake bitbucket-config volume holds, such as { "line": null } or { "line": "https://x-bitbucket-api-token-auth:tok@bitbucket.org" }. */
+/** Sets what a fake Bitbucket login volume holds. Without a `volume`, it is bitbucket-config. The body is such as { "line": null } or { "line": "https://x-bitbucket-api-token-auth:tok@bitbucket.org" }. */
 app.post('/__e2e/bitbucket-volume', async (req) => {
   const b = req.body ?? {};
   if ('line' in b) {
-    if (b.line === null) delete bitbucketVolumeState[BB_VOLUME];
-    else bitbucketVolumeState[BB_VOLUME] = b.line;
+    if (b.line === null) delete bitbucketVolumeState[b.volume ?? BB_VOLUME];
+    else bitbucketVolumeState[b.volume ?? BB_VOLUME] = b.line;
   }
   if (typeof b.imageReady === 'boolean') bitbucketImage.ready = b.imageReady;
-  return { line: bitbucketVolumeState[BB_VOLUME] ?? null, image: bitbucketImage };
+  return { line: bitbucketVolumeState[b.volume ?? BB_VOLUME] ?? null, image: bitbucketImage };
 });
 /** Sets the Vertex project ID to a placeholder or back, to test the placeholder warning banner (milestone M23). */
 app.post('/__e2e/vertex-project', async (req) => {

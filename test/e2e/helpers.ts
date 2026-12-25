@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { AccountFillPreview, AccountInput, AccountView } from '../../src/shared/account-model.js';
 
 export interface ProjectLite {
   id: number;
@@ -23,6 +24,62 @@ export async function projectId(request: APIRequestContext, relPath: string): Pr
   const p = (await projects(request)).find((x) => x.relPath === relPath);
   if (!p) throw new Error(`No fixture project ${relPath}`);
   return p.id;
+}
+
+export async function accounts(request: APIRequestContext): Promise<AccountView[]> {
+  const r = await request.get('/api/accounts');
+  expect(r.ok(), await r.text()).toBeTruthy();
+  return ((await r.json()) as { accounts: AccountView[] }).accounts;
+}
+
+/** Finds the account by its label or its GitHub login, or adds it (Phase 8 spec section 5). The specs share one server, so another spec may have added it. */
+export async function ensureAccount(request: APIRequestContext, input: AccountInput): Promise<AccountView> {
+  const found = (await accounts(request)).find(
+    (a) => a.kind === input.kind && ((input.kind === 'github' && a.identifier === input.login) || (!!input.label && a.label === input.label)),
+  );
+  if (found) return found;
+  const r = await request.post('/api/accounts', { data: input });
+  expect(r.status(), await r.text()).toBe(201);
+  return ((await r.json()) as { account: AccountView }).account;
+}
+
+const githubInput = (login: string): AccountInput => ({ kind: 'github', login, commitName: 'Test Person', commitEmail: `${login}@example.invalid` });
+/** The two GitHub accounts whose logins the launcher's fakes know. */
+export const homeAccount = (request: APIRequestContext) => ensureAccount(request, githubInput('octo-home'));
+export const officeAccount = (request: APIRequestContext) => ensureAccount(request, githubInput('octo-office'));
+/** The Bitbucket account whose token the launcher's fake accepts. */
+export const bitbucketAccount = (request: APIRequestContext) =>
+  ensureAccount(request, {
+    kind: 'bitbucket',
+    label: 'Team repos',
+    email: 'builder@example.invalid',
+    token: 'bb-e2e-good-token',
+    workspace: 'example-team',
+    commitName: 'Test Person',
+    commitEmail: 'builder@example.invalid',
+  });
+export const asanaAccount = (request: APIRequestContext) =>
+  ensureAccount(request, { kind: 'asana', label: 'Office tasks', token: 'asana-test-work-token', workspaceGid: '1001' });
+
+/** The Docker volume that holds one account's login. */
+export async function loginVolume(request: APIRequestContext, id: string): Promise<string> {
+  const r = await request.get(`/api/accounts/${id}/fill`);
+  expect(r.ok(), await r.text()).toBeTruthy();
+  return ((await r.json()) as AccountFillPreview).volume;
+}
+
+/** Removes the account with this label, if there is one. */
+export async function removeAccount(request: APIRequestContext, label: string): Promise<void> {
+  const a = (await accounts(request)).find((x) => x.label === label);
+  if (!a) return;
+  const { planKey } = (await (await request.get(`/api/accounts/${a.id}/removal`)).json()) as { planKey: string };
+  const r = await request.delete(`/api/accounts/${a.id}`, { data: { planKey } });
+  expect(r.ok(), await r.text()).toBeTruthy();
+}
+
+export async function setAccounts(request: APIRequestContext, pid: number, patch: { vcAccountId?: string | null; asanaAccountId?: string | null }): Promise<void> {
+  const r = await request.put(`/api/projects/${pid}/accounts`, { data: patch });
+  expect(r.ok(), await r.text()).toBeTruthy();
 }
 
 /** Resolves every open alert, so a test starts with an empty "needs you" list. */
