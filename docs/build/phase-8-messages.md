@@ -15,3 +15,4 @@ UTC. The log never holds the ntfy topic.
 | Received | Message | What the agent did |
 |---|---|---|
 | 2026-12-25 03:16 | "I'm here." | Confirmed that replies arrive. No change to the build. |
+| 2026-12-25 05:49 | "Thank you. I will review in the morning. Stop your routine." | Stopped the 15-minute checks and the hourly reports. R1 stays open. |
