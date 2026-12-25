@@ -8,8 +8,12 @@ export interface CheckResult {
   message: string;
   /** How Dave fixes a failure. */
   fix?: string | null;
-  /** Set when the Google sign-in caused the failure, so a new sign-in runs the check again. */
-  reason?: 'signin';
+  /**
+   * "signin" marks a failure of the Google sign-in, so a new sign-in runs the
+   * check again. "build" marks a failed image build, which only an explicit
+   * check or a new start repeats.
+   */
+  reason?: 'signin' | 'build';
 }
 
 /** A result in the settings table. */
@@ -17,6 +21,12 @@ export interface StoredCheck extends CheckResult {
   checkedAt: string;
   /** A hash of the values that the result depends on. A result with another key no longer counts. */
   key?: string;
+}
+
+/** The acc-runner image, which sign-in terminals, account checks, and ACC containers run from. */
+export interface RunnerImage {
+  exists(): Promise<boolean>;
+  build(): Promise<void>;
 }
 
 /**

@@ -623,6 +623,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       translator,
       docker: runtime.docker,
       runnerImage: () => runtime.runnerImage,
+      buildRunner: () => runtime.buildRunner(),
       extraLabels: runtime.extraLabels,
       // Projects that ACC added without a host path get one at the next index run.
       onHostPath: () => void indexer.run('host-path').catch((err: unknown) => opts.log?.('the index run after a new host path failed', { error: String(err) })),

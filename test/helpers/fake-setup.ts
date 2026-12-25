@@ -12,7 +12,10 @@ export class FakeDocker implements CommandRunner {
   calls: string[][] = [];
   runs: string[][] = [];
   down = false;
-  images = new Set(['sha256:own', 'acc:tag']);
+  images = new Set(['sha256:own', 'acc:tag', 'acc-runner:latest']);
+  /** Runs in place of `docker build`. */
+  build: () => Promise<CommandResult> = async () => ok();
+  builds = 0;
   mount: { Type: string; Source: string; Name?: string; Destination: string; RW: boolean } | null = null;
   /** What gcloud answers. */
   gcloud: CommandResult = ok('secret-token');
@@ -30,6 +33,12 @@ export class FakeDocker implements CommandRunner {
       return ok(JSON.stringify([{ Id: 'self', Name: '/self', Created: '', Image: 'sha256:own', Config: { Image: 'acc:tag' }, Mounts: this.mount ? [this.mount] : [] }]));
     }
     if (args[0] === 'image') return this.images.has(args.at(-1)!) ? ok('id') : fail('No such image');
+    if (args[0] === 'build') {
+      this.builds++;
+      const r = await this.build();
+      if (r.code === 0) this.images.add(args[args.indexOf('--tag') + 1]!);
+      return r;
+    }
     if (args[0] === 'run') {
       this.runs.push(args);
       const source = /source=([^,]*)/.exec(args.find((a) => a.startsWith('type=bind'))!)![1]!;

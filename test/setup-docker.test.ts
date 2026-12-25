@@ -39,7 +39,9 @@ describe.skipIf(process.env.ACC_DOCKER_TESTS !== '1')('step 0 against real Docke
 
   it('detects and proves the host path of the real workspace without HOST_WORKSPACE_DIR', async () => {
     expect(ctx.translator.host).toBeNull();
-    for (const c of (await ctx.setup.run(['docker', 'host-path', 'workspace', 'claude-binaries'])).checks.slice(0, 4)) {
+    // The runner-image check is left out, because it would build the real acc-runner image.
+    const ids: ReadinessCheckId[] = ['docker', 'host-path', 'workspace', 'claude-binaries'];
+    for (const c of (await ctx.setup.run(ids)).checks.filter((x) => ids.includes(x.id))) {
       expect(c.state, `${c.title}: ${c.message}`).toBe('pass');
     }
     const found = ctx.translator.host!.root;

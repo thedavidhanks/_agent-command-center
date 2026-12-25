@@ -28,16 +28,20 @@ import type { CommandRunner } from '../runtime/command.js';
 import { isPlaceholderVertexProject, type Settings } from '../settings.js';
 import { checkGoogleSignIn, checkProvider, type ModelProbe } from './checks.js';
 import type { HostPathResult } from './host-path.js';
-import type { CheckResult, SetupAccounts, StoredCheck } from './types.js';
+import type { CheckResult, RunnerImage, SetupAccounts, StoredCheck } from './types.js';
 
 export const CHECK_TITLES: Record<ReadinessCheckId, string> = {
   docker: 'Docker',
+  'runner-image': 'Container image',
   'host-path': 'Host workspace path',
   workspace: 'Workspace folder',
   'claude-binaries': 'Claude binaries',
   provider: 'Model provider',
   'version-control': 'Version control account',
 };
+
+/** A stored Docker pass older than this is checked again before a project is added. */
+const DOCKER_FRESH_MS = 60_000;
 
 export type CheckFn = () => CheckResult | Promise<CheckResult>;
 
@@ -51,6 +55,7 @@ export interface SetupServiceDeps {
   docker: CheckFn;
   workspace: CheckFn;
   binaries: CheckFn;
+  runnerImage: RunnerImage;
   findHostPath: (fromEnv: string | null, stored: string | null) => Promise<HostPathResult>;
   /** Runs gcloud in ACC's own container. */
   runner: CommandRunner;
@@ -77,6 +82,7 @@ export class SetupService {
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly unsubscribe: () => void;
+  private building = false;
   private lastPublished = '';
   private stopped = false;
 
@@ -108,9 +114,13 @@ export class SetupService {
   }
 
   private view(id: ReadinessCheckId): ReadinessCheck {
-    const base = { id, title: CHECK_TITLES[id] };
+    const running = (id === 'runner-image' && this.building) || this.inFlight.has(this.slotOf(id));
+    const base = { id, title: CHECK_TITLES[id], ...(running ? { running } : {}) };
     if (this.d.alwaysReady) return { ...base, state: 'pass', message: 'This check is off in tests.', fix: null, checkedAt: null };
     if (id === 'version-control' && !this.d.overrides?.[id]) return { ...base, ...this.versionControl() };
+    if (id === 'runner-image' && this.building) {
+      return { ...base, state: 'unchecked', message: 'ACC is building the image that its containers run from. This takes a few minutes.', fix: null, checkedAt: null };
+    }
     const stored = this.stored(id);
     if (!stored) return { ...base, state: 'unchecked', message: 'ACC has not run this check yet.', fix: null, checkedAt: null };
     return {
@@ -132,6 +142,10 @@ export class SetupService {
     if (id !== 'provider') return undefined;
     const p = this.provider();
     return createHash('sha256').update(JSON.stringify([p.projectId, p.region, p.model, p.usable])).digest('hex').slice(0, 16);
+  }
+
+  private slotOf(id: ReadinessCheckId): string {
+    return `${id}\n${this.keyOf(id) ?? ''}`;
   }
 
   /**
@@ -183,8 +197,8 @@ export class SetupService {
   async run(ids: readonly ReadinessCheckId[] = READINESS_CHECKS): Promise<SetupStatus> {
     if (this.d.alwaysReady) return this.status();
     const want = new Set(ids);
-    // The host path check needs Docker, so a Docker fault would give it a misleading reason.
-    if (want.has('host-path') && this.view('docker').state !== 'pass') want.add('docker');
+    // These two checks need Docker, so a Docker fault would give them a misleading reason.
+    if ((want.has('host-path') || want.has('runner-image')) && this.view('docker').state !== 'pass') want.add('docker');
     if (want.delete('docker')) await this.runOne('docker');
     await Promise.all([...want].map((id) => this.runOne(id)));
     this.publish();
@@ -193,12 +207,12 @@ export class SetupService {
 
   private runOne(id: ReadinessCheckId): Promise<void> {
     const key = this.keyOf(id);
-    const slot = `${id}\n${key ?? ''}`;
+    const slot = this.slotOf(id);
     let p = this.inFlight.get(slot);
     if (!p) {
       p = this.perform(id)
-        .catch((err: unknown): CheckResult => ({ ok: false, message: `The check stopped with an error. ${(err as Error).message}`, fix: "Run this check again. If it fails again, look at ACC's log." }))
-        .then((r) => this.store(id, r, key))
+        .catch((err: unknown): CheckResult | null => ({ ok: false, message: `The check stopped with an error. ${(err as Error).message}`, fix: "Run this check again. If it fails again, look at ACC's log." }))
+        .then((r) => (r ? this.store(id, r, key) : undefined))
         .finally(() => this.inFlight.delete(slot));
       this.inFlight.set(slot, p);
     }
@@ -214,12 +228,15 @@ export class SetupService {
     this.d.settings.set('setup.checks', { ...this.d.settings.get('setup.checks'), [id]: entry });
   }
 
-  private async perform(id: ReadinessCheckId): Promise<CheckResult> {
+  /** Null means that the check goes on in the background and stores its own result. */
+  private async perform(id: ReadinessCheckId): Promise<CheckResult | null> {
     const override = this.d.overrides?.[id];
     if (override) return override();
     switch (id) {
       case 'docker':
         return this.d.docker();
+      case 'runner-image':
+        return this.checkRunnerImage();
       case 'workspace':
         return this.d.workspace();
       case 'claude-binaries':
@@ -231,6 +248,38 @@ export class SetupService {
       case 'version-control':
         return this.checkAccounts();
     }
+  }
+
+  /**
+   * Passes when the acc-runner image exists. Otherwise it starts one build in
+   * the background and returns at once, so no request waits for the build.
+   */
+  private async checkRunnerImage(): Promise<CheckResult | null> {
+    if (this.building) return null;
+    if (this.view('docker').state !== 'pass') {
+      return { ok: false, message: 'ACC needs Docker to find the image that its containers run from, and Docker does not answer.', fix: 'Fix the Docker check first.' };
+    }
+    if (await this.d.runnerImage.exists()) return { ok: true, message: 'The image that ACC containers run from is ready.' };
+    if (this.stopped) return null;
+    this.building = true;
+    this.soon(async () => {
+      let result: CheckResult;
+      try {
+        await this.d.runnerImage.build();
+        result = { ok: true, message: 'ACC built the image that its containers run from.' };
+      } catch (err) {
+        result = {
+          ok: false,
+          reason: 'build',
+          message: `ACC could not build the image that its containers run from. ${(err as Error).message}`,
+          fix: "Check this computer's network connection and free disk space. Then run this check again, which starts a new build.",
+        };
+      }
+      this.building = false;
+      this.store('runner-image', result, undefined);
+      this.publish();
+    });
+    return null;
   }
 
   private async checkHostPath(): Promise<CheckResult> {
@@ -270,11 +319,19 @@ export class SetupService {
   /**
    * Decides whether a project may be added. It runs the checks that never ran
    * and the failing step 0 checks, which cost nothing, so Docker that is back
-   * does not keep blocking Dave. It never repeats a passing model call.
+   * does not keep blocking Dave. An old Docker pass is checked again, so a
+   * stopped Docker is noticed. It never repeats a passing model call or a
+   * failed image build.
    * Returns null when ACC is ready.
    */
   async blocked(): Promise<NotReadyBody | null> {
-    const open = this.status().checks.filter((c) => c.state === 'unchecked' || (c.state === 'fail' && SYSTEM_CHECKS.includes(c.id)));
+    if (this.d.alwaysReady) return null;
+    const now = (this.d.now?.() ?? new Date()).getTime();
+    const open = this.status().checks.filter((c) => {
+      if (c.id === 'runner-image' && (this.building || this.stored(c.id)?.reason === 'build')) return false;
+      if (c.id === 'docker' && c.checkedAt && now - Date.parse(c.checkedAt) > DOCKER_FRESH_MS) return true;
+      return c.state === 'unchecked' || (c.state === 'fail' && SYSTEM_CHECKS.includes(c.id));
+    });
     const failing = (open.length > 0 ? await this.run(open.map((c) => c.id)) : this.status()).checks.filter((c) => c.state !== 'pass');
     if (failing.length === 0) return null;
     const names = failing.map((c) => c.title).join(', ');
@@ -352,7 +409,7 @@ export class SetupService {
   private publish(): void {
     if (this.stopped) return;
     const s = this.status();
-    const now = JSON.stringify([s.complete, s.checks.map((c) => [c.state, c.message])]);
+    const now = JSON.stringify([s.complete, s.checks.map((c) => [c.state, c.message, c.running])]);
     if (now === this.lastPublished) return;
     this.lastPublished = now;
     this.d.bus.publish('setup.changed', { complete: s.complete, ready: s.ready });

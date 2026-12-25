@@ -19,6 +19,7 @@ let docker: FakeDocker;
 let accounts: FakeAccounts;
 let probes: { projectId: string; region: string; model: string }[];
 let probeError: Error | null;
+let now: Date | null;
 let ctx: AppContext;
 let app: FastifyInstance;
 
@@ -40,6 +41,7 @@ async function open(opts: ContextOptions = {}): Promise<void> {
       checks: { 'claude-binaries': () => ({ ok: true, message: 'ready' }) },
       selfRefs: () => ['self'],
       retryMs: 1,
+      now: () => now ?? new Date(),
     },
     ...opts,
   });
@@ -70,6 +72,7 @@ beforeEach(async () => {
   accounts = new FakeAccounts();
   probes = [];
   probeError = null;
+  now = null;
   await open();
 });
 afterEach(async () => {
@@ -81,7 +84,7 @@ describe('a fresh instance', () => {
   it('starts with every check unchecked, and reading the status runs nothing', async () => {
     const s = await status();
     expect(s).toMatchObject({ complete: false, ready: false, skipped: [], prefill: { provider: null } });
-    expect(s.checks.map((c) => c.state)).toEqual(Array(6).fill('unchecked'));
+    expect(s.checks.map((c) => c.state)).toEqual(Array(7).fill('unchecked'));
     expect(docker.calls).toEqual([]);
   });
 
@@ -175,6 +178,72 @@ describe('the host path', () => {
     expect(state(await check('host-path'), 'host-path')).toMatchObject({ state: 'fail', fix: expect.stringMatching(/HOST_WORKSPACE_DIR/) });
     expect(ctx.translator.host?.root).toBe('/Users/example/wrong');
     expect(ctx.settings.get('setup.hostWorkspaceDir')).toBeNull();
+  });
+});
+
+describe('the acc-runner image', () => {
+  /** Makes the next build wait until the returned function ends it. */
+  const holdBuild = () => {
+    let end!: (error?: string) => void;
+    docker.build = () => new Promise((r) => (end = (error) => r(error ? { code: 1, stdout: '', stderr: error } : { code: 0, stdout: '', stderr: '' })));
+    return (error?: string) => end(error);
+  };
+  beforeEach(() => docker.images.delete('acc-runner:latest'));
+
+  it('builds a missing image once in the background, and add requests answer 409 meanwhile', async () => {
+    await saveProvider();
+    accounts.list = [fakeAccount('a', true)];
+    const end = holdBuild();
+    const s = state(await check(), 'runner-image');
+    expect(s).toMatchObject({ state: 'unchecked', running: true, message: expect.stringMatching(/building.*few minutes/) });
+    await check('runner-image');
+    const res = await post('/api/projects/add/folder', {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json<NotReadyBody>().failing).toMatchObject([{ id: 'runner-image', running: true }]);
+    expect(docker.builds).toBe(1);
+
+    const events: boolean[] = [];
+    ctx.bus.subscribe((e) => void (e.type === 'setup.changed' && events.push(e.data.ready)));
+    end();
+    await ctx.setup.settled();
+    expect(events).toEqual([true]);
+    expect(state(await status(), 'runner-image')).toMatchObject({ state: 'pass' });
+    expect(state(await status(), 'runner-image').running).toBeUndefined();
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(400);
+  });
+
+  it('reports a failed build, and only an explicit check builds again', async () => {
+    docker.build = async () => ({ code: 1, stdout: '', stderr: 'no space left on device' });
+    await check('runner-image');
+    await ctx.setup.settled();
+    expect(state(await status(), 'runner-image')).toMatchObject({ state: 'fail', message: expect.stringMatching(/no space left/), fix: expect.stringMatching(/run this check again/) });
+    await post('/api/projects/add/folder', {});
+    await ctx.setup.settled();
+    expect(docker.builds).toBe(1);
+    docker.build = async () => ({ code: 0, stdout: '', stderr: '' });
+    await check('runner-image');
+    await ctx.setup.settled();
+    expect(docker.builds).toBe(2);
+    expect(state(await status(), 'runner-image').state).toBe('pass');
+  });
+
+  it('builds nothing while Docker is down, and starts once it is back', async () => {
+    docker.down = true;
+    expect(state(await check('runner-image'), 'runner-image')).toMatchObject({ state: 'fail', fix: 'Fix the Docker check first.' });
+    expect(docker.builds).toBe(0);
+    docker.down = false;
+    await post('/api/projects/add/folder', {});
+    await ctx.setup.settled();
+    expect(docker.builds).toBe(1);
+  });
+
+  it('shares a build that another part of ACC started', async () => {
+    const end = holdBuild();
+    const other = ctx.runtime.buildRunner();
+    await check('runner-image');
+    end();
+    await Promise.all([other, ctx.setup.settled()]);
+    expect(docker.builds).toBe(1);
   });
 });
 
@@ -301,6 +370,17 @@ describe('after setup is complete', () => {
     ctx.setup.start();
     await ctx.setup.settled();
     expect(docker.calls).toEqual([]);
+  });
+
+  it('notices a stopped Docker once the stored pass is a minute old', async () => {
+    await makeReady();
+    docker.down = true;
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(400);
+    now = new Date(Date.now() + 61_000);
+    const res = await post('/api/projects/add/folder', {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json<NotReadyBody>().failing.map((c) => c.id)).toEqual(['docker']);
+    expect(probes).toHaveLength(1);
   });
 
   it('stops blocking once Docker is back', async () => {

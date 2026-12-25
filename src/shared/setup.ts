@@ -3,11 +3,11 @@
 import type { AccountPrefill } from './account-model.js';
 
 /** The required checks, in the order that the setup screen shows them. */
-export const READINESS_CHECKS = ['docker', 'host-path', 'workspace', 'claude-binaries', 'provider', 'version-control'] as const;
+export const READINESS_CHECKS = ['docker', 'runner-image', 'host-path', 'workspace', 'claude-binaries', 'provider', 'version-control'] as const;
 export type ReadinessCheckId = (typeof READINESS_CHECKS)[number];
 
 /** The checks of step 0, which run without any input. */
-export const SYSTEM_CHECKS: readonly ReadinessCheckId[] = ['docker', 'host-path', 'workspace', 'claude-binaries'];
+export const SYSTEM_CHECKS: readonly ReadinessCheckId[] = ['docker', 'runner-image', 'host-path', 'workspace', 'claude-binaries'];
 
 export interface ReadinessCheck {
   id: ReadinessCheckId;
@@ -18,6 +18,8 @@ export interface ReadinessCheck {
   /** How Dave fixes a failure. Null unless the state is fail. */
   fix: string | null;
   checkedAt: string | null;
+  /** True while the check, or the image build that it started, is in progress. */
+  running?: boolean;
 }
 
 export type SetupStepId = 'system' | 'provider' | 'version-control' | 'optional' | 'first-project';

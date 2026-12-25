@@ -191,7 +191,7 @@ const composeArgsWithoutHostPath = () => [...composeArgs(), '-f', path.join(TMP,
 
 /** Runs the setup checks of step 0 and returns the status. */
 async function runSystemChecks() {
-  const r = await get('/api/setup/check', { method: 'POST', body: { checks: ['docker', 'host-path', 'workspace', 'claude-binaries'] }, timeout: 90_000 });
+  const r = await get('/api/setup/check', { method: 'POST', body: { checks: ['docker', 'runner-image', 'host-path', 'workspace', 'claude-binaries'] }, timeout: 90_000 });
   return r.status === 200 ? JSON.parse(r.body) : { checks: [], error: `${r.status} ${r.body.slice(0, 200)}` };
 }
 const stateOf = (status, id) => status.checks.find((c) => c.id === id) ?? { state: 'none', message: status.error ?? 'no such check' };
@@ -252,6 +252,9 @@ async function main() {
       '    restart: "no"',
       '    labels:',
       '      acc.test: "true"',
+      // The setup check builds a missing acc-runner image. The test's own image stands in for it, so nothing is built.
+      '    environment:',
+      `      ACC_RUNNER_IMAGE: ${IMAGE}`,
       '',
     ].join('\n'),
   );
@@ -338,7 +341,7 @@ async function main() {
   const setup = await get('/api/setup/status');
   check('a fresh instance is not set up', setup.status === 200 && JSON.parse(setup.body).complete === false, setup.body.slice(0, 200));
   const system = await runSystemChecks();
-  for (const id of ['docker', 'host-path', 'workspace', 'claude-binaries']) {
+  for (const id of ['docker', 'runner-image', 'host-path', 'workspace', 'claude-binaries']) {
     check(`the setup check ${id} passes`, stateOf(system, id).state === 'pass', stateOf(system, id).message);
   }
   // `account` is the Phase 7 field, and the two IDs are the Phase 8 fields. The server drops a field that it does not know.
