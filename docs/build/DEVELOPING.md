@@ -72,8 +72,8 @@ The setting does not affect `npm test`, `npm run`, or a global install such as `
 6. `npm run typecheck` checks the server, the tests, and the front end with `tsc`.
 7. `ACC_LIVE=1 npx vitest run test/live-index.test.ts` runs the live indexing test.
    This test calls Claude Haiku on Vertex once for each project that it adds.
-   It adds the folders in `ACC_LIVE_PROJECTS`, a comma-separated list of workspace-relative paths, or a small default list.
-   It reads the real workspace and writes only to a temp database.
+   It indexes invented projects in a temp workspace, so it never reads Dave's folders.
+   It writes only to a temp database.
 8. `ACC_DOCKER_TESTS=1 ACC_LIVE=1 npx vitest run test/live-history.test.ts` runs the live history test.
    It starts a throwaway container with the labels `acc.test=true` and `acc.test.owner=m11-history`.
    It mounts the `gcloud-config` volume read-only and nothing else of Dave's.

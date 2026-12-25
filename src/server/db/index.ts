@@ -71,13 +71,23 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): number[] {
   return done;
 }
 
-/** Opens the database, turns on WAL and foreign keys, and applies migrations. */
-export function openDatabase(file: string, migrationsDir: string = MIGRATIONS_DIR): Db {
+/**
+ * Opens the database, turns on WAL and foreign keys, and applies migrations.
+ * `beforeMigrate` sees the database as the older version left it. When it
+ * throws, no migration runs and the database closes again.
+ */
+export function openDatabase(file: string, migrationsDir: string = MIGRATIONS_DIR, beforeMigrate?: (db: Db) => void): Db {
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
-  migrate(db, migrationsDir);
+  try {
+    beforeMigrate?.(db);
+    migrate(db, migrationsDir);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   return db;
 }

@@ -11,6 +11,8 @@ import type {
   ModelUsageTotals,
 } from '../../shared/sessions.js';
 import { salesforceProductionOrgs } from '../project-settings/targets.js';
+import { accountProblem } from '../accounts/remote.js';
+import { AccountsStore } from '../accounts/store.js';
 
 interface ConversationRow {
   id: number;
@@ -76,6 +78,8 @@ export interface ProjectFacts {
   containerPath: string;
   /** The project's version-control account, or null for none. */
   vcAccountId: string | null;
+  /** Why the account no longer fits the remote, or null. A session then gets nothing from it. */
+  accountProblem: string | null;
   providerJson: string | null;
   modelPin: string | null;
   productionTargets: string[];
@@ -402,12 +406,13 @@ export class ConversationsStore {
 
   project(id: number): ProjectFacts | null {
     const r = this.db
-      .prepare('SELECT id, name, container_path, vc_account_id, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
+      .prepare('SELECT id, name, container_path, git_remote, vc_account_id, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
       .get(id) as
       | {
           id: number;
           name: string;
           container_path: string;
+          git_remote: string | null;
           vc_account_id: string | null;
           provider_json: string | null;
           model_pin: string | null;
@@ -424,6 +429,7 @@ export class ConversationsStore {
       name: r.name,
       containerPath: r.container_path,
       vcAccountId: r.vc_account_id,
+      accountProblem: accountProblem({ vcAccountId: r.vc_account_id, gitRemote: r.git_remote }, new AccountsStore(this.db).list()),
       providerJson: r.provider_json,
       modelPin: r.model_pin,
       productionTargets: targets,

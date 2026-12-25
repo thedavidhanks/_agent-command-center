@@ -10,6 +10,8 @@ import {
   type RuntimeChoice,
   type SearchResult,
 } from '../shared/types.js';
+import { accountProblem } from './accounts/remote.js';
+import { AccountsStore, type StoredAccount } from './accounts/store.js';
 import type { Db } from './db/index.js';
 import type { ProjectFacts } from './project-folder.js';
 
@@ -50,7 +52,7 @@ function parseKeywords(json: string): string[] {
   }
 }
 
-function toProject(row: ProjectRow): Project {
+function toProject(row: ProjectRow, problem: string | null): Project {
   return {
     id: row.id,
     slug: row.slug,
@@ -64,6 +66,7 @@ function toProject(row: ProjectRow): Project {
     hasGit: row.has_git === 1,
     gitRemote: row.git_remote,
     vcAccountId: row.vc_account_id,
+    accountProblem: problem,
     asanaAccountId: row.asana_account_id,
     runtime: row.runtime,
     containerChoicePending: row.container_choice_pending === 1,
@@ -117,21 +120,31 @@ export interface ProjectAccounts {
 export class ProjectsStore {
   constructor(private readonly db: Db) {}
 
+  /** Turns rows into projects. It reads the accounts once, and only when a row needs them. */
+  private reader(): (row: ProjectRow) => Project {
+    let accounts: StoredAccount[] | null = null;
+    return (row) => {
+      if (!row.vc_account_id || !row.git_remote) return toProject(row, null);
+      accounts ??= new AccountsStore(this.db).list();
+      return toProject(row, accountProblem({ vcAccountId: row.vc_account_id, gitRemote: row.git_remote }, accounts));
+    };
+  }
+
   list(opts: { includeMissing?: boolean } = {}): Project[] {
     const rows = this.db
       .prepare(`SELECT * FROM projects WHERE removed_at IS NULL ${opts.includeMissing ? '' : 'AND missing = 0'} ORDER BY rel_path COLLATE NOCASE`)
       .all() as ProjectRow[];
-    return rows.map(toProject);
+    return rows.map(this.reader());
   }
 
   get(id: number): Project | null {
     const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
-    return row ? toProject(row) : null;
+    return row ? this.reader()(row) : null;
   }
 
   getByRelPath(relPath: string): Project | null {
     const row = this.db.prepare('SELECT * FROM projects WHERE rel_path = ?').get(relPath) as ProjectRow | undefined;
-    return row ? toProject(row) : null;
+    return row ? this.reader()(row) : null;
   }
 
   /** A slug made from the text that no project uses yet. */
@@ -421,7 +434,8 @@ export class ProjectsStore {
           ORDER BY rank LIMIT ?`)
         .all(query, limit) as (ProjectRow & { rank: number })[];
       if (rows.length > 0 || mode === 'or') {
-        return rows.map((r) => ({ project: toProject(r), rank: r.rank }));
+        const read = this.reader();
+        return rows.map((r) => ({ project: read(r), rank: r.rank }));
       }
     }
     return [];

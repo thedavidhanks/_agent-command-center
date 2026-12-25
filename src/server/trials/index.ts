@@ -17,6 +17,7 @@ import type { PathTranslator } from '../paths.js';
 import type { TaskOfferPort } from '../review/proposals.js';
 import type { ReviewService } from '../review/service.js';
 import { StructuredCaller } from '../review/vertex-call.js';
+import { vertexTarget } from '../vertex-target.js';
 import type { RuntimeManager } from '../runtime/index.js';
 import type { Settings } from '../settings.js';
 import { BinaryDelivery } from '../sessions/binary.js';
@@ -96,16 +97,25 @@ export function scratchRootFor(config: Config, env: NodeJS.ProcessEnv = process.
   return path.posix.resolve(env.ACC_TRIALS_DIR?.trim() || path.posix.join(config.accRepoDir, '.claude', 'worktrees', 'acc-trials', config.instance));
 }
 
+/** The advisor and the grader. They follow the saved provider at each call, and fail while none is set. */
+export function trialModels(
+  settings: Settings,
+  opts: Pick<TrialsOptions, 'advisor' | 'grader'> = {},
+): { advisor: AgentAdvisor; grader: RunGrader; caller: StructuredCaller } {
+  const underTest = Boolean(process.env.VITEST);
+  const caller = new StructuredCaller(() => vertexTarget(settings));
+  const why = 'Tests must inject an advisor and a grader. ACC never calls Vertex from a test.';
+  const opus = () => settings.get('models.opus');
+  return {
+    advisor: opts.advisor ?? (underTest ? new UnavailableAdvisor(why) : new VertexAgentAdvisor({ caller, model: opus })),
+    grader: opts.grader ?? (underTest ? new UnavailableGrader(why) : new VertexRunGrader({ caller, model: opus })),
+    caller,
+  };
+}
+
 export function createTrials(deps: TrialsDeps, opts: TrialsOptions = {}): TrialsModule {
   const underTest = Boolean(process.env.VITEST);
-  const target = deps.config.vertexProjectId ? { projectId: deps.config.vertexProjectId, region: deps.config.vertexRegion } : null;
-  const caller = new StructuredCaller(target);
-  const why = underTest
-    ? 'Tests must inject an advisor and a grader. ACC never calls Vertex from a test.'
-    : 'No Vertex project is set. Set ANTHROPIC_VERTEX_PROJECT_ID.';
-  const opus = () => deps.settings.get('models.opus');
-  const advisor = opts.advisor ?? (underTest || !target ? new UnavailableAdvisor(why) : new VertexAgentAdvisor({ caller, model: opus }));
-  const grader = opts.grader ?? (underTest || !target ? new UnavailableGrader(why) : new VertexRunGrader({ caller, model: opus }));
+  const { advisor, grader } = trialModels(deps.settings, opts);
   // Live tests opt in with ACC_LIVE=1 and inject what they need.
   const executor =
     opts.executor ??

@@ -268,7 +268,7 @@ export function parseAdvisorSuggestions(raw: unknown, input: AdvisorInput): { su
   return { suggestions: out, dropped };
 }
 
-/** Used under Vitest and when no Vertex project is set. */
+/** Used under Vitest. */
 export class UnavailableAdvisor implements AgentAdvisor {
   constructor(private readonly why: string) {}
   async advise(): Promise<AdvisorOutput> {

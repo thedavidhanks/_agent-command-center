@@ -8,7 +8,7 @@ import { createAuthModule, type AuthModule } from './auth/index.js';
 import type { RuntimeExec, RuntimeSource } from './auth/runtime-exec.js';
 import type { Config } from './config.js';
 import { openDatabase, type Db } from './db/index.js';
-import { UnconfiguredDescriber, VertexDescriber, type ProjectDescriber } from './indexing/describer.js';
+import { VertexDescriber, type ProjectDescriber } from './indexing/describer.js';
 import { Indexer } from './indexing/indexer.js';
 import { PathTranslator } from './paths.js';
 import { ProjectsStore } from './projects-store.js';
@@ -52,7 +52,7 @@ import type { HookServiceOptions } from './hook/service.js';
 import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
 import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
 import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
-import { convertAccounts } from './accounts/migrate.js';
+import { convertAccounts, prepareConversion } from './accounts/migrate.js';
 import { AccountsService } from './accounts/service.js';
 import { AccountsStore } from './accounts/store.js';
 import { VolumeTools } from './accounts/volume-tools.js';
@@ -65,6 +65,7 @@ import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 import { PushService } from './push/service.js';
 import { connectPushEvents } from './push/wiring.js';
+import { vertexTarget } from './vertex-target.js';
 import { createSetup, type SetupOptions, type SetupService } from './setup/index.js';
 
 export interface AppContext {
@@ -243,20 +244,23 @@ export interface ContextOptions {
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
-  const db = openDatabase(config.dbPath);
+  const defaultsPath = privateDefaultsPath(config.dataDir);
   const privateDefaults =
     opts.privateDefaults !== undefined
       ? opts.privateDefaults
       : process.env.VITEST
         ? null
-        : loadPrivateDefaults(privateDefaultsPath(config.dataDir), opts.log);
+        : loadPrivateDefaults(defaultsPath, opts.log);
+  // An instance from before Phase 8 gets a backup before anything changes, or
+  // ACC refuses to start (Phase 8 spec section 5.6).
+  const db = openDatabase(config.dbPath, undefined, (old) => prepareConversion(old, { dataDir: config.dataDir, privateDefaults, defaultsPath, log: opts.log }));
   // The default Vertex project ID and region fall back to ACC's own
   // environment when neither a saved setting nor the private defaults file
   // names one (spec section 6.14, item 2, and section 12). Tests skip this,
   // like the private defaults file above, so a Vitest run never picks up a
   // real value from the environment it runs in.
   const providerEnvFallback = process.env.VITEST ? null : { vertexProjectId: config.vertexProjectId, vertexRegion: config.vertexRegion };
-  // An instance from before Phase 8 turns its personal and work data into
+  // That instance then turns its personal and work data into
   // accounts here, before any service reads it (Phase 8 spec section 5.6).
   convertAccounts(db, { dataDir: config.dataDir, privateDefaults, log: opts.log });
   const accountsStore = new AccountsStore(db);
@@ -268,14 +272,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
 
   const describer =
     opts.describer ??
-    (config.vertexProjectId
-      ? new VertexDescriber({
-          projectId: config.vertexProjectId,
-          region: config.vertexRegion,
-          model: () => settings.get('models.haiku'),
-        })
-      : new UnconfiguredDescriber());
-
+    // The target follows the saved provider, and it is null under Vitest without ACC_LIVE=1.
+    new VertexDescriber({ target: () => vertexTarget(settings), model: () => settings.get('models.haiku') });
 
   // Tests never reach the real Docker daemon unless they inject a runner or
   // opt in with ACC_DOCKER_TESTS=1 (milestone M2).
@@ -422,13 +420,13 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bitbucketVolume: new BitbucketVolumeService(loginTools, (id) => bitbucket.gitCredentials(id)),
     asana,
     nas,
-    projectBusy: (projectId) => sessions.busyInProject(projectId) || runtime.activeCount(projectId) > 0,
-    releaseProject: async (projectId) => {
+    projectBusy: (projectId) => (sessions.busyInProject(projectId) || runtime.activeCount(projectId) > 0 ? 'agent' : runtime.isStarting(projectId) ? 'starting' : null),
+    releaseProject: async (projectId, login) => {
       await sessions.closeProject(projectId);
-      if (!dockerEnabled) return;
+      if (!dockerEnabled || !login) return;
       // A failure here is safe: the container's config hash no longer fits, so
       // the next start replaces it or refuses it.
-      await runtime.dropAccContainer(projectId).catch((err: unknown) => opts.log?.('could not remove the container after an account change', { projectId, error: String(err) }));
+      await runtime.dropAccContainer(projectId, login).catch((err: unknown) => opts.log?.('could not remove the container after an account change', { projectId, error: String(err) }));
     },
     projectChanged: (projectId) => bus.publish('project.updated', { projectId }),
     volumeName: opts.accounts?.volumeName,
@@ -587,7 +585,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       translator,
       dockerEnabled,
       // Outcomes wait for the correction classifier only when it can run (spec section 6.20, item 12.4).
-      classifierOn: () => review.settings().enabled && (opts.review?.classifier !== undefined || (!underTest && Boolean(config.vertexProjectId))),
+      classifierOn: () => review.settings().enabled && (opts.review?.classifier !== undefined || (!underTest && vertexTarget(settings) !== null)),
       network: opts.runtime?.network ?? null,
       log: opts.log,
     },

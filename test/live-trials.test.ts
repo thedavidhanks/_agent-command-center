@@ -20,6 +20,7 @@ import path from 'node:path';
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createContext, type AppContext } from '../src/server/context.js';
+import { saveLiveProvider } from './helpers/live-provider.js';
 import { PathTranslator } from '../src/server/paths.js';
 import { StructuredCaller } from '../src/server/review/vertex-call.js';
 import { Docker } from '../src/server/runtime/docker.js';
@@ -85,6 +86,7 @@ describe.skipIf(!LIVE)('live agent trial in throwaway containers', () => {
       },
       trials: { executor, grader: new VertexRunGrader({ caller, model: () => 'claude-opus-5-5', maxTokens: 1500 }), scratchRoot },
     });
+    saveLiveProvider(ctx);
     const cli = new CliDockerClient();
     const translator = new PathTranslator('/workspace', process.env.HOST_WORKSPACE_DIR!);
     real = new ContainerTrialExecutor({

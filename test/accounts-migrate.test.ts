@@ -2,11 +2,11 @@
 // Each test builds a real Phase 7 database from migrations 001 to 012, fills it
 // with invented data, and then starts ACC on it.
 import Database from 'better-sqlite3';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AsanaAccountSettings, BitbucketAccountSettings } from '../src/shared/account-model.js';
-import { convertAccounts } from '../src/server/accounts/migrate.js';
+import { convertAccounts, prepareConversion } from '../src/server/accounts/migrate.js';
 import { AccountsStore, type StoredAccount } from '../src/server/accounts/store.js';
 import { ASANA_TOKEN_FILE, BITBUCKET_FILE } from '../src/server/accounts/token-file.js';
 import { createContext, type AppContext } from '../src/server/context.js';
@@ -174,7 +174,8 @@ describe('converting a Phase 7 instance', () => {
       'home-nas': [id('nas'), id('asana', 'Personal')],
       'work-nas': [id('nas'), id('asana', 'Work')],
       'work-local': [id('github', 'Work'), id('asana', 'Work')],
-      elsewhere: [null, id('asana', 'Work')],
+      // ACC does not know that host, so the project keeps its old GitHub account.
+      elsewhere: [id('github', 'Work'), id('asana', 'Work')],
       plain: [null, null],
     };
     for (const [name, [vc, asana]] of Object.entries(want)) {
@@ -310,10 +311,10 @@ describe('a crash during the conversion', () => {
 });
 
 describe('values that never become accounts', () => {
-  it('turns no placeholder into an account, and gives those projects none', () => {
+  it('turns no placeholder into an account', () => {
     const f = phase7({
       settings: { 'accounts.identities': PLACEHOLDERS, 'nas.host': 'your-nas-host', 'nas.user': 'your-nas-user', 'accounts.ownerMap': { x: 'personal' } },
-      projects: [{ name: 'a', account: 'personal', remote: 'https://github.com/x/a.git' }],
+      projects: [{ name: 'a', account: 'none', remote: 'https://github.com/x/a.git' }],
     });
     const ctx = start(f);
     expect(accountsOf(ctx.db)).toEqual([]);
@@ -341,13 +342,12 @@ describe('values that never become accounts', () => {
       settings: { 'accounts.identities': { ...IDENTITIES, work: PLACEHOLDERS.work } },
       projects: [
         { name: 'a', account: 'personal' },
-        { name: 'b', account: 'work' },
+        { name: 'b', account: 'work', removed: true },
       ],
     });
     const ctx = start(f);
     expect(accountsOf(ctx.db).map((a) => a.label)).toEqual(['Personal']);
     expect(project(ctx, 'a').vcAccountId).not.toBeNull();
-    expect(project(ctx, 'b').vcAccountId).toBeNull();
     expect(ctx.settings.get('setup.complete')).toBe(true);
   });
 
@@ -412,5 +412,144 @@ describe('the private defaults file', () => {
     const ctx = start(f, file);
     expect(accountsOf(ctx.db)).toEqual([]);
     expect(hasOldColumn(ctx.db)).toBe(false);
+  });
+});
+
+describe('before the conversion', () => {
+  const PROJECTS: OldProject[] = [
+    { name: 'garden', account: 'personal' },
+    { name: 'office', account: 'work' },
+    { name: 'gone', account: 'work', removed: true },
+  ];
+  /** Everything in the data folder that the conversion could change. */
+  const snapshot = (f: Fixture) => {
+    const db = new Database(f.config.dbPath, { readonly: true });
+    const dump = ['projects', 'settings', 'schema_migrations'].map((t) => db.prepare(`SELECT * FROM ${t}`).all());
+    db.close();
+    return JSON.stringify([dump, ...[ASANA_TOKEN_FILE, BITBUCKET_FILE].map((n) => readFileSync(path.join(f.dataDir, n), 'utf8'))]);
+  };
+  const backups = (f: Fixture) => (existsSync(path.join(f.dataDir, 'backups')) ? readdirSync(path.join(f.dataDir, 'backups')) : []);
+
+  it.each([
+    ['is missing', null, /does not exist/],
+    ['is not valid JSON', '{ broken', /could not read it/],
+  ])('refuses to start and changes nothing when the private defaults file %s', (_name, content, why) => {
+    const f = phase7({ projects: PROJECTS, asana: true, bitbucket: true });
+    const file = path.join(f.dataDir, 'private-defaults.json');
+    if (content !== null) writeFileSync(file, content);
+    const before = snapshot(f);
+    const error = (() => {
+      try {
+        start(f);
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return '';
+    })();
+    expect(error).toMatch(/did not start and changed nothing/);
+    expect(error).toContain(file);
+    expect(error).toMatch(why);
+    expect(error).toMatch(/"personal", which these projects use: garden/);
+    expect(error).toMatch(/"work", which these projects use: office\b/);
+    expect(error).not.toContain('gone');
+    expect(snapshot(f)).toBe(before);
+    expect(backups(f)).toEqual([]);
+
+    // The fix that the message describes works.
+    const ctx = start(f, parsePrivateDefaults({ accounts: IDENTITIES }));
+    expect(project(ctx, 'office').vcAccountId).toBe(byKind(ctx.db, 'github', 'Work')!.id);
+  });
+
+  it('refuses when only one of the two logins is known', () => {
+    const f = phase7({ projects: PROJECTS, settings: { 'accounts.identities': { ...IDENTITIES, work: PLACEHOLDERS.work } } });
+    expect(() => start(f)).toThrow(/login of "work", which these projects use: office\./);
+  });
+
+  it('starts without any login when every project has the account "none" or is removed', () => {
+    const f = phase7({ projects: [{ name: 'a', account: 'none' }, { name: 'gone', account: 'work', removed: true }] });
+    const ctx = start(f);
+    expect(accountsOf(ctx.db)).toEqual([]);
+    expect(hasOldColumn(ctx.db)).toBe(false);
+  });
+
+  it('reads the logins and the NAS from the new list of accounts', () => {
+    const f = phase7({ projects: PROJECTS });
+    const ctx = start(
+      f,
+      parsePrivateDefaults({
+        accounts: [
+          { kind: 'bitbucket', label: 'Work', email: 'jane@work.invalid', workspace: 'team-ws' },
+          { kind: 'github', label: 'PERSONAL', login: 'octo-home', commitName: 'Jane Example', commitEmail: 'jane@home.invalid' },
+          { kind: 'github', label: 'work', login: 'octo-office' },
+          { kind: 'github', label: 'Volunteer', login: 'octo-volunteer' },
+          { kind: 'nas', host: 'nas.example.invalid', user: 'jane', port: 22, basePath: '/volume1/git' },
+        ],
+      }),
+    );
+    expect(accountsOf(ctx.db).map((a) => [a.kind, a.identifier, a.commitEmail])).toEqual([
+      ['github', 'octo-home', 'jane@home.invalid'],
+      ['github', 'octo-office', null],
+      ['nas', 'jane@nas.example.invalid:22', 'jane@home.invalid'],
+    ]);
+    expect(project(ctx, 'garden').vcAccountId).toBe(byKind(ctx.db, 'github', 'Personal')!.id);
+    expect(project(ctx, 'office').vcAccountId).toBe(byKind(ctx.db, 'github', 'Work')!.id);
+  });
+
+  it('backs up the old database and both token files with mode 600', async () => {
+    const f = phase7(FULL);
+    const tokens = [ASANA_TOKEN_FILE, BITBUCKET_FILE].map((n) => [n, readFileSync(path.join(f.dataDir, n), 'utf8')] as const);
+    const ctx = start(f);
+    expect(backups(f)).toHaveLength(1);
+    expect(backups(f)[0]).toMatch(/^before-accounts-\d{4}-\d\d-\d\dT/);
+    const dir = path.join(f.dataDir, 'backups', backups(f)[0]!);
+    expect(readdirSync(dir).sort()).toEqual(['acc.db', ASANA_TOKEN_FILE, BITBUCKET_FILE].sort());
+    for (const n of readdirSync(dir)) expect(statSync(path.join(dir, n)).mode & 0o777, n).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    for (const [n, text] of tokens) expect(readFileSync(path.join(dir, n), 'utf8')).toBe(text);
+    // The copy is the Phase 7 database, from before any new migration.
+    const old = new Database(path.join(dir, 'acc.db'), { readonly: true });
+    expect(old.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 12 });
+    expect(old.prepare("SELECT account FROM projects WHERE name = 'work-gh'").get()).toEqual({ account: 'work' });
+    expect(old.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'accounts.identities'").get()).toEqual({ n: 1 });
+    old.close();
+    await ctx.close();
+    await start(f).close();
+    expect(backups(f)).toHaveLength(1);
+  });
+
+  it('refuses to start and changes nothing when the backup fails', () => {
+    const f = phase7(FULL);
+    writeFileSync(path.join(f.dataDir, 'backups'), 'a file where the folder should be');
+    const before = snapshot(f);
+    expect(() => start(f)).toThrow(/could not back up/);
+    expect(snapshot(f)).toBe(before);
+  });
+
+  it('keeps one copy when the same start fails again and again', () => {
+    const f = phase7(FULL);
+    const db = new Database(f.config.dbPath);
+    const run = (second: number) =>
+      prepareConversion(db, { dataDir: f.dataDir, privateDefaults: null, defaultsPath: 'x', now: () => new Date(Date.UTC(2026, 11, 24, 1, 0, second)) }).backup;
+    const first = run(1);
+    expect(run(2)).toBe(first);
+    expect(backups(f)).toHaveLength(1);
+    db.exec("UPDATE projects SET description = 'changed'");
+    expect(run(3)).not.toBe(first);
+    expect(backups(f)).toHaveLength(2);
+    db.close();
+  });
+
+  it('gives a personal Bitbucket project no account, and names it in the log', () => {
+    const f = phase7({ ...FULL, projects: [{ name: 'home-bb', account: 'personal', remote: 'https://bitbucket.org/octo-home/x.git' }] });
+    const db = openDatabase(f.config.dbPath);
+    const logs: string[] = [];
+    convertAccounts(db, { dataDir: f.dataDir, privateDefaults: null, log: (m) => logs.push(m) });
+    expect(db.prepare('SELECT vc_account_id AS vc FROM projects').get()).toEqual({ vc: null });
+    expect(byKind(db, 'bitbucket')).toBeDefined();
+    expect(logs.join(' ')).toContain('home-bb');
+    // The owner of that repo does not point to the work account either.
+    const map = db.prepare("SELECT value_json AS v FROM settings WHERE key = 'accounts.ownerMap'").get() as { v: string };
+    expect(JSON.parse(map.v)).not.toHaveProperty('octo-home');
+    db.close();
   });
 });

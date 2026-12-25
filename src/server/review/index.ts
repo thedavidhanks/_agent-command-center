@@ -12,6 +12,7 @@ import { UnavailableJudge, VertexConversationJudge, type ConversationJudge } fro
 import type { GlobalFiles, TaskOfferPort } from './proposals.js';
 import { ReviewService } from './service.js';
 import { StructuredCaller } from './vertex-call.js';
+import { vertexTarget } from '../vertex-target.js';
 import type { RuntimeGlobalFilesReader } from './runtime-globals.js';
 
 export { ReviewService } from './service.js';
@@ -58,18 +59,19 @@ export function globalFilesFromEnv(config: Config, env: NodeJS.ProcessEnv = proc
   };
 }
 
-export function createReview(deps: ReviewDeps, opts: ReviewOptions = {}): ReviewService {
+/** The classifier and the judge. They follow the saved provider at each call, and fail while none is set. */
+export function reviewModels(settings: Settings, opts: Pick<ReviewOptions, 'classifier' | 'judge'> = {}): { classifier: CorrectionClassifier; judge: ConversationJudge } {
   const underTest = Boolean(process.env.VITEST);
-  const target = deps.config.vertexProjectId ? { projectId: deps.config.vertexProjectId, region: deps.config.vertexRegion } : null;
-  const caller = new StructuredCaller(target);
-  const why = underTest
-    ? 'Tests must inject a classifier and a judge. ACC never calls Vertex from a test.'
-    : 'No Vertex project is set. Set ANTHROPIC_VERTEX_PROJECT_ID.';
-  const classifier =
-    opts.classifier ??
-    (underTest || !target ? new UnavailableClassifier(why) : new VertexCorrectionClassifier({ caller, model: () => deps.settings.get('models.haiku') }));
-  const judge =
-    opts.judge ?? (underTest || !target ? new UnavailableJudge(why) : new VertexConversationJudge({ caller, model: () => deps.settings.get('models.opus') }));
+  const caller = new StructuredCaller(() => vertexTarget(settings));
+  const why = 'Tests must inject a classifier and a judge. ACC never calls Vertex from a test.';
+  return {
+    classifier: opts.classifier ?? (underTest ? new UnavailableClassifier(why) : new VertexCorrectionClassifier({ caller, model: () => settings.get('models.haiku') })),
+    judge: opts.judge ?? (underTest ? new UnavailableJudge(why) : new VertexConversationJudge({ caller, model: () => settings.get('models.opus') })),
+  };
+}
+
+export function createReview(deps: ReviewDeps, opts: ReviewOptions = {}): ReviewService {
+  const { classifier, judge } = reviewModels(deps.settings, opts);
   const review = new ReviewService({
     db: deps.db,
     bus: deps.bus,

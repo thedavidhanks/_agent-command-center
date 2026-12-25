@@ -32,11 +32,13 @@ import type { BitbucketVolumeService } from '../bitbucket/volume.js';
 import { validateNasSettings, type NasConnection, type NasService } from '../creation/nas.js';
 import { ConflictError, InvalidInputError, NotFoundError, UnavailableError } from '../git/errors.js';
 import type { ProjectAccounts, ProjectsStore } from '../projects-store.js';
+import { loginMount } from '../runtime/constants.js';
 import { isPlaceholderLogin, type PrivateDefaultsFile, type Settings } from '../settings.js';
 import { GITHUB_LOGIN, type GhVolumeService } from './gh-volumes.js';
 import { accountMismatch, remoteHost, remoteKind, suggestAccount } from './remote.js';
 import {
   displayNameOf,
+  isVcAccount,
   newAccountId,
   type AccountsStore,
   type AccountUpdate,
@@ -64,10 +66,10 @@ export interface AccountsServiceDeps {
   bitbucketVolume: BitbucketVolumeService;
   asana: AsanaService;
   nas: NasService;
-  /** Whether an agent works in the project right now. A change of accounts waits for it. */
-  projectBusy: (projectId: number) => boolean;
-  /** Ends what still holds the old account's login: idle Claude processes and the project's ACC container. */
-  releaseProject: (projectId: number) => Promise<void>;
+  /** Whether an agent works in the project or its container starts right now. A change of accounts waits for it. */
+  projectBusy: (projectId: number) => 'agent' | 'starting' | null;
+  /** Ends what still holds the old account's login: idle Claude processes, and the project's ACC container when it mounts that login volume. */
+  releaseProject: (projectId: number, loginVolume: string | null) => Promise<void>;
   /** Tells the browser that a project changed. */
   projectChanged: (projectId: number) => void;
   /** Names a new login volume. Tests replace it, so they never touch a real volume. */
@@ -531,6 +533,15 @@ export class AccountsService {
 
   // ---- Removing (Phase 8 spec section 5.2, item 3) --------------------------------------------
 
+  /**
+   * Whether ACC named the account's volume or key folder for this account. An
+   * older version's store, such as gh-config-work, also serves the other ACC
+   * instance on this computer, so ACC never deletes it.
+   */
+  private ownsStore(a: VcAccount): boolean {
+    return a.loginStore === (a.kind === 'nas' ? `acc-nas-${a.id}` : (this.d.volumeName ?? loginVolumeName)(a.kind, a.id));
+  }
+
   removalPreview(id: string): AccountRemovalPreview {
     const a = this.must(id);
     const view = this.view(a);
@@ -543,14 +554,24 @@ export class AccountsService {
     const old = this.d.store.removedProjectsOf(id);
     if (old.length > 0) actions.push(`ACC removes the ACC containers of projects that you removed earlier, because they may still mount this login: ${old.map((p) => p.name).join(', ')}. The project files stay.`);
     if (a.kind === 'github' || a.kind === 'bitbucket') {
-      actions.push(`ACC deletes the Docker volume ${a.loginStore}, which holds only this account's login.`);
+      actions.push(
+        this.ownsStore(a)
+          ? `ACC deletes the Docker volume ${a.loginStore}, which holds only this account's login.`
+          : `The Docker volume ${a.loginStore} stays with its login, because an older version of ACC made it and the other ACC instance on this computer may still use it. Delete it yourself once nothing needs it.`,
+      );
     }
     if (a.kind === 'github') actions.push(`ACC's own shared GitHub login keeps ${a.identifier}. ACC changes nothing on GitHub.`);
     const tokens = this.tokensOf(a.kind);
     if (tokens) actions.push(`ACC deletes this account's token from ${path.basename(tokens.file)}. The token itself stays valid until you revoke it at ${KIND_NAMES[a.kind]}.`);
     if (a.kind === 'nas') {
       const files = this.d.nas.for(a).files();
-      if (files.length > 0) actions.push(`ACC deletes its key files for this account: ${files.join(', ')}. The public key stays on the NAS until you remove it there.`);
+      if (files.length > 0) {
+        actions.push(
+          this.ownsStore(a)
+            ? `ACC deletes its key files for this account: ${files.join(', ')}. The public key stays on the NAS until you remove it there.`
+            : `The key files stay: ${files.join(', ')}. An older version of ACC made them, and the other ACC instance on this computer may still use them. Delete them yourself once nothing needs them.`,
+        );
+      }
     }
     const owners = Object.entries(this.ownerMap()).filter(([, v]) => v === id).map(([o]) => o);
     if (owners.length > 0) actions.push(`ACC drops the owner map entries that point to this account: ${owners.join(', ')}.`);
@@ -563,9 +584,10 @@ export class AccountsService {
     const preview = this.removalPreview(id);
     if (preview.problems.length > 0) throw new ConflictError(preview.problems.join(' '), { preview });
     if (planKey !== preview.planKey) throw new ConflictError('The account changed since the preview. Check the new preview and confirm again.', { preview });
-    for (const p of this.d.store.removedProjectsOf(id)) await this.d.releaseProject(p.id);
+    for (const p of this.d.store.removedProjectsOf(id)) await this.d.releaseProject(p.id, isVcAccount(a) ? (loginMount(a)?.volume ?? null) : null);
     // The secret goes first, so a failure never leaves a secret without its account.
-    if (a.kind === 'github' || a.kind === 'bitbucket') {
+    const deletesVolume = (a.kind === 'github' || a.kind === 'bitbucket') && this.ownsStore(a);
+    if (deletesVolume) {
       try {
         await this.d.tools.remove(a.loginStore);
       } catch (err) {
@@ -574,11 +596,11 @@ export class AccountsService {
     }
     // A project may have picked the account while Docker worked.
     if (this.d.store.projectsUsing(id).length > 0) {
-      this.d.store.update(id, { loginFilled: false });
-      throw new ConflictError('A project picked this account a moment ago, so ACC kept it. Its login volume is empty now, so fill it again.', { preview: this.removalPreview(id) });
+      if (deletesVolume) this.d.store.update(id, { loginFilled: false });
+      throw new ConflictError(`A project picked this account a moment ago, so ACC kept it.${deletesVolume ? ' Its login volume is empty now, so fill it again.' : ''}`, { preview: this.removalPreview(id) });
     }
     this.tokensOf(a.kind)?.remove(id);
-    if (a.kind === 'nas') this.d.nas.for(a).removeFiles();
+    if (a.kind === 'nas' && this.ownsStore(a)) this.d.nas.for(a).removeFiles();
     const map = this.ownerMap();
     if (this.d.settings.hasSaved('accounts.ownerMap')) this.d.settings.set('accounts.ownerMap', Object.fromEntries(Object.entries(map).filter(([, v]) => v !== id)));
     this.d.store.delete(id);
@@ -671,12 +693,16 @@ export class AccountsService {
     }
     if (patch.asanaAccountId !== undefined) next.asanaAccountId = this.asanaFrom(patch.asanaAccountId)?.id ?? null;
     const vcChanged = next.vcAccountId !== project.vcAccountId;
-    if (vcChanged && this.d.projectBusy(projectId)) {
+    const busy = vcChanged ? this.d.projectBusy(projectId) : null;
+    if (busy === 'starting') {
+      throw new ConflictError("The project's container is starting right now with the old account. Wait until it runs, then change the account.");
+    }
+    if (busy) {
       throw new ConflictError('An agent works in this project right now and still uses the old account. Stop its conversations, then change the account.');
     }
     if (!vcChanged && next.asanaAccountId === project.asanaAccountId) return project;
     this.d.projects.setAccounts(projectId, next);
-    if (vcChanged) await this.d.releaseProject(projectId);
+    if (vcChanged) await this.d.releaseProject(projectId, loginMount(this.d.store.vc(project.vcAccountId))?.volume ?? null);
     this.d.projectChanged(projectId);
     return this.d.projects.get(projectId)!;
   }

@@ -232,7 +232,7 @@ export function parseProposal(raw: unknown): ProposedChange | null {
   };
 }
 
-/** Used under Vitest and when no Vertex project is set. */
+/** Used under Vitest. */
 export class UnavailableJudge implements ConversationJudge {
   constructor(private readonly why: string) {}
   async judge(): Promise<JudgeOutput> {
