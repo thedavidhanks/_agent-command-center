@@ -383,6 +383,41 @@ describe('after setup is complete', () => {
     expect(probes).toHaveLength(1);
   });
 
+  it('retries a failed account check on an add request once the failure is a minute old', async () => {
+    await makeReady();
+    accounts.list = [fakeAccount('a', null)];
+    accounts.outcome = false;
+    now = new Date('2026-12-25T01:00:00.000Z');
+    await check('version-control');
+    accounts.outcome = true;
+    now = new Date('2026-12-25T01:00:30.000Z');
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(409);
+    expect(accounts.checked).toEqual(['a']);
+    now = new Date('2026-12-25T01:01:30.000Z');
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(400);
+    expect(accounts.checked).toEqual(['a', 'a']);
+    expect(probes).toHaveLength(1);
+  });
+
+  it.each([
+    ['the network', () => void (probeError = new Error('Connection error.')), 400],
+    ['the sign-in', () => void (docker.gcloud = { code: 1, stdout: '', stderr: 'Reauthentication failed.' }), 400],
+    ['a sign-in check cut off by the network', () => void (docker.gcloud = { code: 1, stdout: '', stderr: '', timedOut: true }), 400],
+    ['refused access', () => void (probeError = Object.assign(new Error('denied'), { status: 403 })), 409],
+  ])('on an add request, handles an old provider failure that came from %s', async (_name, breakIt, want) => {
+    await makeReady();
+    breakIt();
+    await check('provider');
+    const failed = probes.length;
+    probeError = null;
+    docker.gcloud = { code: 0, stdout: 't', stderr: '' };
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(409);
+    expect(probes).toHaveLength(failed);
+    now = new Date(Date.now() + 61_000);
+    expect((await post('/api/projects/add/folder', {})).statusCode).toBe(want);
+    expect(probes).toHaveLength(want === 400 ? failed + 1 : failed);
+  });
+
   it('stops blocking once Docker is back', async () => {
     await makeReady();
     await post('/api/setup/complete');
