@@ -1,13 +1,11 @@
-// The shared bitbucket-config volume (milestone M24, spec sections 6.10,
-// item 6, and 12, item 51).
+// The Bitbucket login volumes (spec section 6.10, item 6, and Phase 8 spec
+// sections 5.1, item 2.2, and 5.2, item 1).
 //
-// The "Bitbucket login" add-on mounts this one volume into every ACC
-// container that picks it (containers/<slug> definitions in
-// src/server/runtime/definitions.ts). The add-on's own GIT_CONFIG_* env vars
-// point git's credential helper at a "store" file inside that volume
-// (TARGETS.bitbucket + "/credentials"). This module reports what the volume
-// holds and fills it from the Bitbucket token that Settings already stores
-// (milestone M19), after Dave confirms a preview.
+// Each Bitbucket account has its own volume, which only the containers of its
+// own projects mount. git's "store" credential helper reads the file
+// TARGETS.bitbucket + "/credentials" in it (BITBUCKET_GIT_ENV in
+// runtime/constants.ts). This module reports what a volume holds and fills it
+// from the account's saved API token, after Dave confirms a preview.
 //
 // Safety rules in code, mirrored from accounts/gh-volumes.ts:
 //   1. The status check reads only the credentials file, in a throwaway
@@ -17,58 +15,28 @@
 //      a malformed or unexpected file can't leak a token no matter its shape.
 //      A missing volume is never mounted, because a mount would create it.
 //   2. The fill writes exactly one line: the git credential store line for
-//      https://bitbucket.org. It refuses when there is no stored Bitbucket
-//      token, and when the work identity still holds its ship-time
-//      placeholder, because every Bitbucket commit uses that identity (spec
-//      section 6.10, item 5).
+//      https://bitbucket.org with the account's own token.
 //   3. The token reaches the throwaway container only over stdin, inside a
 //      line that ACC already percent-encodes, so neither a literal ":" nor a
 //      literal "@" inside the username or the token can be mistaken for the
 //      line's own separators.
-//   4. The fill container runs with --cap-drop ALL, --security-opt
-//      no-new-privileges, --user vscode, and no network, and it mounts only
-//      the bitbucket-config volume. ACC never stores the token in SQLite, a
-//      second file, or a log.
+//   4. The fill container has no network and mounts only the account's volume.
+//      ACC never stores the token in SQLite, a second file, or a log.
 //   5. The confirm call must carry the preview's plan key. ACC checks the
 //      volume again and answers 409 with the new preview when anything
 //      changed.
-import { createHash, randomBytes } from 'node:crypto';
-import type {
-  BitbucketFillPreview,
-  BitbucketFillResult,
-  BitbucketImageStatus,
-  BitbucketVolumeReport,
-  BitbucketVolumeState,
-  BitbucketVolumeStatus,
-} from '../../shared/bitbucket.js';
-import type { Instance } from '../config.js';
+import { createHash } from 'node:crypto';
+import type { AccountFillPreview } from '../../shared/account-model.js';
+import type { FillResult, LoginVolumeState, LoginVolumeStatus } from '../accounts/gh-volumes.js';
+import type { BitbucketAccount } from '../accounts/store.js';
+import { errorText, scrubSecrets, type VolumeTools } from '../accounts/volume-tools.js';
 import { ConflictError } from '../git/errors.js';
-import { LABELS, TARGETS, VSCODE_USER } from '../runtime/constants.js';
-import type { Docker } from '../runtime/docker.js';
+import { TARGETS } from '../runtime/constants.js';
 import { firstLine } from '../runtime/docker.js';
-import { scrubSecrets } from '../accounts/gh-volumes.js';
 import { BITBUCKET_GIT_USER } from './client.js';
 
-/** One account's Bitbucket credentials, from BitbucketService.gitCredentials(). Null when no token is saved. */
-export type BitbucketCredentialsReader = () => { username: string; token: string } | null;
-
-export interface BitbucketVolumeServiceOptions {
-  docker: Docker;
-  instance: Instance;
-  /** The shared volume's name (spec section 6.10, item 6). */
-  volume: () => string;
-  credentials: BitbucketCredentialsReader;
-  /** True while the work identity still holds its ship-time placeholder (milestone M23). */
-  workIdentityIsPlaceholder: () => boolean;
-  /** The image of the throwaway containers. It must have sh. */
-  image: string;
-  /** Labels added to every container, such as acc.test=true in tests. */
-  extraLabels?: Record<string, string>;
-  /** Builds the image when Dave asks. The runtime manager's buildRunner. */
-  buildImage?: () => Promise<void>;
-  now?: () => Date;
-  log?: (msg: string, extra?: Record<string, unknown>) => void;
-}
+/** One account's git credentials, from BitbucketService.gitCredentials(). Null when no token is saved. */
+export type BitbucketCredentialsReader = (accountId: string) => { username: string; token: string; savedAt: string } | null;
 
 /** The kind labels of the throwaway containers. */
 export const BITBUCKET_CHECK_KIND = 'bitbucket-volume-check';
@@ -158,27 +126,16 @@ export function credentialLine(username: string, token: string): string {
   return `https://${encodeCredentialPart(username)}:${encodeCredentialPart(token)}@${HOST}`;
 }
 
-/** Decides the volume's state from what the check found. */
-export function volumeState(input: { volume: string; exists: boolean; parsed: ParsedCheck | null }): Pick<
-  BitbucketVolumeStatus,
-  'hasCredentials' | 'username' | 'host' | 'state' | 'message'
-> {
-  const { volume } = input;
-  if (!input.exists) {
-    return {
-      hasCredentials: false,
-      username: null,
-      host: null,
-      state: 'missing',
-      message: `Docker has no volume named ${volume}. Filling it creates the volume and writes the credential line.`,
-    };
-  }
-  const parsed = input.parsed;
-  let state: BitbucketVolumeState;
+/** Decides the volume's state from what the check found. Null means the volume does not exist. */
+export function volumeState(volume: string, parsed: ParsedCheck | null): LoginVolumeStatus {
+  let state: LoginVolumeState;
   let message: string;
-  if (!parsed || !parsed.present) {
+  if (!parsed) {
+    state = 'missing';
+    message = `Docker has no volume named ${volume}. Filling it creates the volume and writes the credential line.`;
+  } else if (!parsed.present) {
     state = 'empty';
-    message = `The volume ${volume} exists but holds no Bitbucket credentials. Fill it so ACC containers with the Bitbucket login add-on can reach Bitbucket.`;
+    message = `The volume ${volume} exists but holds no Bitbucket credentials. Fill it so the account's projects can reach Bitbucket.`;
   } else if (parsed.badShape) {
     state = 'wrong';
     message = `The volume ${volume} holds a credentials file that ACC does not recognize. Remove the volume or the file, then fill it again.`;
@@ -192,197 +149,65 @@ export function volumeState(input: { volume: string; exists: boolean; parsed: Pa
     state = 'ready';
     message = `The volume ${volume} holds a Bitbucket credential line for ${BITBUCKET_GIT_USER}.`;
   }
-  return { hasCredentials: Boolean(parsed?.present && !parsed.badShape), username: parsed?.username ?? null, host: parsed?.host ?? null, state, message };
+  return { volume, state, logins: parsed?.username ? [parsed.username] : [], message };
 }
 
+const NO_TOKEN = 'ACC has no Bitbucket token for this account. Paste one on the Settings page, under Accounts, first.';
+
 export class BitbucketVolumeService {
-  private last: BitbucketVolumeReport | null = null;
-  private building: Promise<void> | null = null;
-  private buildError: string | null = null;
-  private filling = false;
-  private readonly now: () => Date;
-  private readonly log: (msg: string, extra?: Record<string, unknown>) => void;
+  private readonly filling = new Set<string>();
 
-  constructor(private readonly o: BitbucketVolumeServiceOptions) {
-    this.now = o.now ?? (() => new Date());
-    this.log = o.log ?? (() => {});
-  }
+  constructor(
+    private readonly tools: VolumeTools,
+    private readonly credentials: BitbucketCredentialsReader,
+  ) {}
 
-  private labels(kind: string): string[] {
-    const out = ['--label', `${LABELS.kind}=${kind}`, '--label', `${LABELS.instance}=${this.o.instance}`];
-    for (const [k, v] of Object.entries(this.o.extraLabels ?? {})) out.push('--label', `${k}=${v}`);
-    return out;
-  }
-
-  private containerName(kind: 'check' | 'fill'): string {
-    return `${this.o.instance === 'daily' ? 'acc' : 'acc-dev'}-bitbucket-${kind}-${randomBytes(4).toString('hex')}`;
-  }
-
-  private async removeContainer(name: string): Promise<void> {
+  /** Checks one account's volume. It never creates the volume and never reads the token. */
+  async checkVolume(account: BitbucketAccount): Promise<LoginVolumeStatus> {
+    const volume = account.loginStore;
+    const status = (state: LoginVolumeState, message: string): LoginVolumeStatus => ({ volume, state, logins: [], message });
+    const exists = await this.tools.exists(volume);
+    if (typeof exists === 'string') return status('error', `ACC could not ask Docker about the volume ${volume}. Docker said: ${scrubSecrets(exists)}`);
+    if (!exists) return volumeState(volume, null);
+    if (!(await this.tools.imageStatus()).ready) {
+      return status('unknown', `The volume ${volume} exists. ACC needs the ${this.tools.image} image to read it, and that image is not built yet.`);
+    }
     try {
-      await this.o.docker.raw(['rm', '-f', name], { timeoutMs: 20_000 });
+      const r = await this.tools.run({ slot: `bitbucket-check-${account.id}`, kind: BITBUCKET_CHECK_KIND, volume, target: CHECK_MOUNT, readonly: true, script: CHECK_SCRIPT });
+      if (r.code !== 0) return status('error', `ACC could not read the credentials file in the volume ${volume}. The check said: ${scrubSecrets(firstLine(r.stderr)) || `exit ${r.code}`}`);
+      return volumeState(volume, parseCheckOutput(r.stdout));
     } catch (err) {
-      this.log('could not remove a Bitbucket volume container', { name, error: err instanceof Error ? err.message : String(err) });
+      return status('error', `ACC could not read the volume ${volume}. ${scrubSecrets(errorText(err))}`);
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // The image
-
-  async imageStatus(): Promise<BitbucketImageStatus> {
-    let ready = false;
-    if (!this.building) {
-      try {
-        ready = await this.o.docker.imageExists(this.o.image);
-      } catch {
-        ready = false;
-      }
-    }
-    return { tag: this.o.image, ready, building: this.building !== null, error: this.buildError };
-  }
-
-  /** Starts building the image in the background. The status reports progress. */
-  async buildImage(): Promise<BitbucketImageStatus> {
-    if (!this.o.buildImage) throw new ConflictError('ACC has no way to build the image here.');
-    if (!this.building) {
-      const status = await this.imageStatus();
-      if (status.ready) return status;
-      this.buildError = null;
-      this.building = this.o
-        .buildImage()
-        .catch((err: unknown) => {
-          this.buildError = err instanceof Error ? err.message : String(err);
-          this.log('building the image for the Bitbucket volume failed', { error: this.buildError });
-        })
-        .finally(() => {
-          this.building = null;
-          this.last = null;
-        });
-    }
-    return this.imageStatus();
-  }
-
-  /** Waits for a build that is running, for tests. */
-  async settled(): Promise<void> {
-    await this.building;
-  }
-
-  // ---------------------------------------------------------------------------
-  // The status check
-
-  private async volumeExists(volume: string): Promise<boolean | string> {
-    const r = await this.o.docker.raw(['volume', 'inspect', '--format', '{{.Name}}', volume], { timeoutMs: 20_000 });
-    if (r.code === 0) return true;
-    if (/no such volume/i.test(r.stderr)) return false;
-    return firstLine(r.stderr) || `docker volume inspect exited with ${r.code}`;
-  }
-
-  /** Checks the volume. It never creates the volume and never reads the token. */
-  async checkVolume(imageReady?: boolean): Promise<BitbucketVolumeStatus> {
-    const volume = this.o.volume();
-    const status = (exists: boolean | null, state: BitbucketVolumeState, message: string): BitbucketVolumeStatus => ({
-      volume,
-      exists,
-      hasCredentials: false,
-      username: null,
-      host: null,
-      state,
-      message,
-    });
-    let exists: boolean | string;
-    try {
-      exists = await this.volumeExists(volume);
-    } catch (err) {
-      exists = err instanceof Error ? err.message : String(err);
-    }
-    if (typeof exists === 'string') return status(null, 'error', `ACC could not ask Docker about the volume ${volume}. Docker said: ${scrubSecrets(exists)}`);
-    if (!exists) return { volume, exists: false, ...volumeState({ volume, exists: false, parsed: null }) };
-    const ready = imageReady ?? (await this.imageStatus()).ready;
-    if (!ready) {
-      return status(true, 'unknown', `The volume ${volume} exists. ACC needs the ${this.o.image} image to read it, and that image is not built yet.`);
-    }
-
-    const name = this.containerName('check');
-    const args = [
-      'run',
-      '--rm',
-      '-i',
-      '--name',
-      name,
-      ...this.labels(BITBUCKET_CHECK_KIND),
-      '--network',
-      'none',
-      '--cap-drop',
-      'ALL',
-      '--security-opt',
-      'no-new-privileges',
-      '--user',
-      VSCODE_USER,
-      '--mount',
-      `type=volume,source=${volume},target=${CHECK_MOUNT},readonly`,
-      '--entrypoint',
-      'sh',
-      this.o.image,
-      '-c',
-      CHECK_SCRIPT,
-    ];
-    try {
-      const r = await this.o.docker.raw(args, { timeoutMs: 60_000 });
-      if (r.code !== 0) {
-        return status(true, 'error', `ACC could not read the credentials file in the volume ${volume}. The check said: ${scrubSecrets(firstLine(r.stderr)) || `exit ${r.code}`}`);
-      }
-      const parsed = parseCheckOutput(r.stdout);
-      return { volume, exists: true, ...volumeState({ volume, exists: true, parsed }) };
-    } finally {
-      await this.removeContainer(name);
-    }
-  }
-
-  /** The status of the volume. ACC keeps the last report until Dave checks again or a fill runs. */
-  async report(refresh = false): Promise<BitbucketVolumeReport> {
-    if (this.last && !refresh) return { ...this.last, image: await this.imageStatus() };
-    const image = await this.imageStatus();
-    const status = await this.checkVolume(image.ready);
-    this.last = { checkedAt: this.now().toISOString(), image, status };
-    return this.last;
-  }
-
-  // ---------------------------------------------------------------------------
-  // The fill
 
   /** Plans the fill. It reads the volume and writes nothing. */
-  async preview(): Promise<BitbucketFillPreview> {
-    const volume = this.o.volume();
-    const current = await this.checkVolume();
-    this.last = this.last ? { ...this.last, checkedAt: this.now().toISOString(), status: current } : this.last;
-
+  async preview(account: BitbucketAccount): Promise<AccountFillPreview> {
+    const volume = account.loginStore;
+    const current = await this.checkVolume(account);
+    const creds = this.credentials(account.id);
     const problems: string[] = [];
     const warnings: string[] = [];
-    const creds = this.o.credentials();
-    if (!creds) problems.push('ACC has no Bitbucket token yet. Save one in the Bitbucket section of Settings first.');
-    if (this.o.workIdentityIsPlaceholder()) {
-      problems.push(
-        'Filling the Bitbucket login volume needs the real work identity, not the placeholder, because every Bitbucket commit uses it. Set it on the Settings page, under Accounts, or in the private defaults file.',
-      );
-    }
+    if (!creds) problems.push(NO_TOKEN);
     if (current.state === 'wrong' || current.state === 'error') problems.push(current.message);
-    if (current.state === 'unknown') problems.push(`Build the ${this.o.image} image first. ACC needs it to check and fill the volume.`);
+    if (current.state === 'unknown') warnings.push(`ACC builds the ${this.tools.image} image first, which takes a few minutes. It then checks the volume and stops when it holds something else.`);
+    if (current.state === 'missing' && !(await this.tools.imageStatus()).ready) warnings.push(`ACC builds the ${this.tools.image} image first, which takes a few minutes.`);
     if (current.state === 'ready') warnings.push(`The volume ${volume} already holds a credential line. ACC replaces it.`);
-
     const actions = [
-      'ACC reads the Bitbucket API token that Settings already stores. It reads no other value.',
+      "ACC reads this account's saved Bitbucket API token. It reads no other account's token.",
       ...(current.state === 'missing' ? [`Docker creates the volume ${volume}, because it does not exist yet.`] : []),
-      `ACC starts a throwaway container from ${this.o.image}. The container mounts only the volume ${volume}, with no network access.`,
-      `The container writes one line to ${TARGETS.bitbucket}/credentials: the git credential store line for https://${HOST}, with the git user name ${BITBUCKET_GIT_USER} and the stored token. The line travels over the container's standard input, never on a command line or in a log.`,
+      `ACC starts a throwaway container from ${this.tools.image}. The container mounts only the volume ${volume}, with no network access.`,
+      `The container writes one line to ${TARGETS.bitbucket}/credentials: the git credential store line for https://${HOST}, with the git user name ${BITBUCKET_GIT_USER} and the saved token. The line travels over the container's standard input, never on a command line or in a log.`,
       'ACC sets the file\u2019s permissions to 600 and leaves its owner as the container\u2019s vscode user. It writes nothing else.',
       'ACC removes the container afterward. It keeps the token in no database, additional file, or log.',
-      `ACC then reads the volume again to confirm that it holds the credential line.`,
+      'ACC then reads the volume again to confirm that it holds the credential line.',
     ];
+    // A new token has a new save time, which changes the plan. The key never depends on the token itself.
     const planKey = createHash('sha256')
-      .update(JSON.stringify([volume, this.o.image, current.state, current.exists, current.username, current.host, current.hasCredentials, Boolean(creds)]))
+      .update(JSON.stringify([account.id, volume, this.tools.image, current.state, current.logins, creds?.savedAt ?? null]))
       .digest('hex')
       .slice(0, 32);
-    return { volume, username: BITBUCKET_GIT_USER, actions, warnings, problems, current, planKey };
+    return { accountId: account.id, volume, actions, warnings, problems, planKey };
   }
 
   /**
@@ -390,75 +215,48 @@ export class BitbucketVolumeService {
    * stale key or a preview with problems gives a ConflictError that carries
    * the new preview, and ACC writes nothing.
    */
-  async fill(planKey: string): Promise<{ preview: BitbucketFillPreview; result: BitbucketFillResult }> {
-    if (this.filling) throw new ConflictError('A fill is already running. Wait for it to finish.');
-    this.filling = true;
+  async fill(account: BitbucketAccount, planKey: string): Promise<FillResult> {
+    if (this.filling.has(account.id)) throw new ConflictError('A fill of this account is already running. Wait for it to finish.');
+    this.filling.add(account.id);
     try {
-      const preview = await this.preview();
+      const preview = await this.preview(account);
       if (preview.planKey !== planKey) {
-        throw new ConflictError('The volume changed after you saw the preview, so ACC wrote nothing. Check the new preview.', { preview });
+        throw new ConflictError('The volume or the token changed after you saw the preview, so ACC wrote nothing. Check the new preview.', { preview });
       }
       if (preview.problems.length > 0) throw new ConflictError(preview.problems[0]!, { preview });
-      const volume = this.o.volume();
-      if (volume !== preview.volume) throw new ConflictError('The volume changed. Check the new preview.', { preview });
+      const volume = account.loginStore;
+      await this.tools.ensureImage();
+      // Without the image, the preview could not see what the volume holds.
+      const before = await this.checkVolume(account);
+      if (!['missing', 'empty', 'ready'].includes(before.state)) return { ok: false, message: before.message, status: before };
+      const creds = this.credentials(account.id);
+      if (!creds) throw new ConflictError(NO_TOKEN, { preview });
 
-      const creds = this.o.credentials();
-      if (!creds) throw new ConflictError('ACC has no Bitbucket token yet. Save one in the Bitbucket section of Settings first.', { preview });
-
-      let token: string | null = creds.token;
       let failure: string | null = null;
-      const name = this.containerName('fill');
       try {
-        const line = credentialLine(creds.username, creds.token);
-        const args = [
-          'run',
-          '--rm',
-          '-i',
-          '--name',
-          name,
-          ...this.labels(BITBUCKET_FILL_KIND),
-          '--network',
-          'none',
-          '--cap-drop',
-          'ALL',
-          '--security-opt',
-          'no-new-privileges',
-          '--user',
-          VSCODE_USER,
-          '--mount',
-          `type=volume,source=${volume},target=${TARGETS.bitbucket}`,
-          '--entrypoint',
-          'sh',
-          this.o.image,
-          '-c',
-          fillScript(TARGETS.bitbucket),
-        ];
-        const r = await this.o.docker.raw(args, { input: `${line}\n`, holdStdin: true, timeoutMs: 60_000 });
+        const r = await this.tools.run({
+          slot: `bitbucket-fill-${account.id}`,
+          kind: BITBUCKET_FILL_KIND,
+          volume,
+          target: TARGETS.bitbucket,
+          script: fillScript(TARGETS.bitbucket),
+          input: `${credentialLine(creds.username, creds.token)}\n`,
+        });
         if (r.code !== 0 || !r.stdout.includes(FILLED)) {
-          failure = `ACC could not write the credentials in the volume ${volume}. The container said: ${scrubSecrets(firstLine(r.stderr), token) || `exit ${r.code}`}`;
+          failure = `ACC could not write the credentials in the volume ${volume}. The container said: ${scrubSecrets(firstLine(r.stderr), creds.token) || `exit ${r.code}`}`;
         }
       } catch (err) {
-        failure = scrubSecrets(err instanceof Error ? err.message : String(err), token);
-      } finally {
-        token = null;
-        await this.removeContainer(name);
+        failure = scrubSecrets(errorText(err), creds.token);
       }
-
-      const status = await this.checkVolume();
-      this.last = this.last ? { ...this.last, checkedAt: this.now().toISOString(), status } : this.last;
+      const status = await this.checkVolume(account);
       if (failure) {
-        this.log('filling the Bitbucket volume failed', { volume, error: failure });
-        return { preview, result: { ok: false, message: failure, status } };
+        this.tools.log('filling a Bitbucket volume failed', { account: account.id, volume, error: failure });
+        return { ok: false, message: failure, status };
       }
-      if (status.state !== 'ready') {
-        return { preview, result: { ok: false, message: `ACC wrote the file, but the check afterward found a problem. ${status.message}`, status } };
-      }
-      return {
-        preview,
-        result: { ok: true, message: `The volume ${volume} now holds a Bitbucket credential line. ACC containers with the Bitbucket login add-on can now reach Bitbucket.`, status },
-      };
+      if (status.state !== 'ready') return { ok: false, message: `ACC wrote the file, but the check afterward found a problem. ${status.message}`, status };
+      return { ok: true, message: `The volume ${volume} now holds the account's Bitbucket credential line.`, status };
     } finally {
-      this.filling = false;
+      this.filling.delete(account.id);
     }
   }
 }

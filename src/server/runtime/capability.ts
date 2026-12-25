@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { CapabilityItem, CapabilityResult, CheckStatus } from '../../shared/runtime.js';
-import type { Account } from '../../shared/types.js';
+import { displayNameOf, type VcAccount } from '../accounts/store.js';
 import { VSCODE_HOME, type VolumeNames } from './constants.js';
 import type { Definition } from './definitions.js';
 import { hostRelative } from './devcontainer.js';
@@ -19,10 +19,11 @@ export interface CapabilityFacts {
   probe: ProbeFacts;
   mounts: MountInfo[];
   env: Record<string, string>;
-  account: Account;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  account: VcAccount | null;
   volumes: VolumeNames;
-  /** The GitHub login of each account, from Settings (milestone M23). */
-  githubLogins: Record<'personal' | 'work', string>;
+  /** The login volumes of every GitHub and Bitbucket account. */
+  loginVolumes: string[];
   /** The project's ACC definition, when it has one or Dave picked a template. */
   accDefinition: Pick<Definition, 'template' | 'addons' | 'mounts'> | null;
   /** The global CLAUDE.md inside the container, or null when it has none. */
@@ -122,35 +123,36 @@ export function evaluateCapability(f: CapabilityFacts): CapabilityResult {
     const target = f.env.GH_CONFIG_DIR || `${home}/.config/gh`;
     const m = mountAt(f.mounts, target);
     const sharedMounted = m?.type === 'volume' && m.name === f.volumes.ghShared;
-    if (f.account === 'none') {
-      const anyLogin = Object.values(f.probe.ghLogins).some(Boolean);
+    const logins = Object.keys(f.probe.ghLogins).filter((l) => f.probe.ghLogins[l]);
+    const own = f.account?.kind === 'github' ? f.account.identifier : null;
+    const others = logins.filter((l) => l.toLowerCase() !== own?.toLowerCase());
+    // A login volume of another account counts even when gh can't read it.
+    const foreign = f.mounts.filter((x) => x.type === 'volume' && x.name !== null && x.name !== f.account?.loginStore && f.loginVolumes.includes(x.name)).map((x) => `the volume "${x.name}"`);
+    const extra = [...others.map((l) => `the GitHub login ${l}`), ...foreign];
+    if (own === null) {
+      const why = f.account ? `The project's account is ${displayNameOf(f.account)}, which is not a GitHub account` : 'The project has no version control account';
       items.push(
-        anyLogin
-          ? item('github', title, 'warn', 'The project uses no GitHub account, but the container holds a GitHub login.')
-          : item('github', title, 'pass', 'The project uses no GitHub account.'),
+        extra.length > 0
+          ? item('github', title, 'warn', `${why}, but the container holds ${joinList(extra)}. ACC can't change this container.`)
+          : item('github', title, 'pass', `${why}, and the container holds no other login.`),
+      );
+    } else if (!f.probe.tools.gh) {
+      items.push(item('github', title, 'fail', `The container has no GitHub CLI, so ACC can't fetch the token for ${own}.`));
+    } else if (!m) {
+      items.push(item('github', title, 'fail', `Nothing is mounted at ${target}, so the GitHub login for ${own} would not survive a rebuild.`));
+    } else if (!logins.some((l) => l.toLowerCase() === own.toLowerCase())) {
+      items.push(item('github', title, 'fail', `The GitHub login volume does not hold ${own}, the login of the project's account.`));
+    } else if (extra.length > 0 || sharedMounted) {
+      items.push(
+        item(
+          'github',
+          title,
+          'warn',
+          `The container holds ${extra.length > 0 ? joinList(extra) : 'the shared GitHub volume'} besides ${own}. An agent here could use an account that is not the project's. ACC can't change this container.`,
+        ),
       );
     } else {
-      const login = f.githubLogins[f.account];
-      const otherAccount = f.account === 'work' ? 'personal' : 'work';
-      const otherLogin = f.githubLogins[otherAccount];
-      if (!f.probe.tools.gh) {
-        items.push(item('github', title, 'fail', `The container has no GitHub CLI, so ACC can't fetch the token for ${login}.`));
-      } else if (!m) {
-        items.push(item('github', title, 'fail', `Nothing is mounted at ${target}, so the GitHub login for ${login} would not survive a rebuild.`));
-      } else if (!f.probe.ghLogins[login]) {
-        items.push(item('github', title, 'fail', `The GitHub login volume does not hold ${login}, the project's ${f.account} account.`));
-      } else if (f.probe.ghLogins[otherLogin] || sharedMounted) {
-        items.push(
-          item(
-            'github',
-            title,
-            'warn',
-            `The container holds both GitHub accounts. An agent here could fetch the token for ${otherLogin}, Dave's ${otherAccount} account. ACC can't change this container.`,
-          ),
-        );
-      } else {
-        items.push(item('github', title, 'pass', `The container has the GitHub CLI and a login for ${login} only.`));
-      }
+      items.push(item('github', title, 'pass', `The container has the GitHub CLI and a login for ${own} only.`));
     }
   }
 

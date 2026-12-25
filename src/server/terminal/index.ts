@@ -1,11 +1,12 @@
 // The browser terminal for sign-in (milestone M21). context.ts builds it once
 // with createTerminals(), and app.ts registers terminalRoutes.
-import type { GhAccount } from '../../shared/accounts.js';
 import type { Alert } from '../../shared/alerts.js';
 import type { Clock } from '../alerts/clock.js';
 import type { AuthModule } from '../auth/index.js';
 import type { MonitoredRuntime, RuntimeSource } from '../auth/runtime-exec.js';
 import type { GhVolumeService } from '../accounts/gh-volumes.js';
+import type { AccountsService } from '../accounts/service.js';
+import type { VolumeTools } from '../accounts/volume-tools.js';
 import type { Instance } from '../config.js';
 import type { Docker } from '../runtime/docker.js';
 import type { RuntimeRecord } from '../runtime/store.js';
@@ -57,10 +58,10 @@ export interface CreateTerminalsOptions {
   /** Replaces the runtime list, for tests. */
   runtimes?: TerminalRuntimeSource;
   records: () => RuntimeRecord[];
-  ghVolumes: GhVolumeService;
+  accounts: Pick<AccountsService, 'github' | 'check'>;
+  ghVolumes: Pick<GhVolumeService, 'checkVolume'>;
+  tools: Pick<VolumeTools, 'ensureImage'>;
   gcloudVolume: () => string;
-  ghVolumeNames: () => Record<GhAccount, string>;
-  ghLogins: () => Record<GhAccount, string>;
   image: () => string;
   extraLabels?: () => Record<string, string>;
   network?: string | null;
@@ -79,8 +80,8 @@ export function createTerminals(o: CreateTerminalsOptions): TerminalService {
     runtimes,
     sfAlias: (alert) => sfAliasFor(o.auth, alert),
     gcloudVolume: o.gcloudVolume,
-    ghVolumes: o.ghVolumeNames,
-    ghLogins: o.ghLogins,
+    github: (id) => o.accounts.github(id),
+    ensureImage: () => o.tools.ensureImage(),
     ghVolumeStatus: (account) => o.ghVolumes.checkVolume(account),
     image: o.image,
     imageExists: async () => {
@@ -115,8 +116,8 @@ export function createTerminals(o: CreateTerminalsOptions): TerminalService {
         recheck(f.runtimeId);
         return `ACC checks the sign-ins in ${f.runtimeId} again now. The alert closes when the check passes.`;
       case 'gh-volume': {
-        const status = await o.ghVolumes.refreshVolume(f.account);
-        return status.message;
+        const { account } = await o.accounts.check(f.accountId);
+        return account.lastCheck?.message ?? null;
       }
       case 'none':
         return null;

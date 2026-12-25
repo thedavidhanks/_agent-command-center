@@ -9,11 +9,12 @@
 //   2. A reminder, and the Settings page's Google sign-in, use a running
 //      runtime that mounts the shared gcloud volume. Without one, they use a
 //      throwaway container that mounts only that volume.
-//   3. A split GitHub volume uses a throwaway container that mounts only that
-//      account's volume. The account picks the volume, so the other
-//      account's volume can never be mounted.
+//   3. A GitHub account's login volume uses a throwaway container that mounts
+//      only that volume. The account picks the volume, so another account's
+//      volume can never be mounted.
 // Every terminal runs as vscode, never as root.
-import { GH_ACCOUNTS, type GhAccount, type GhVolumeStatus } from '../../shared/accounts.js';
+import type { LoginVolumeStatus } from '../accounts/gh-volumes.js';
+import { displayNameOf, type GitHubAccount } from '../accounts/store.js';
 import type { Alert } from '../../shared/alerts.js';
 import {
   alertTerminalSignin,
@@ -74,7 +75,7 @@ export type TerminalTarget =
   | { kind: 'runtime'; containerId: string; name: string }
   | {
       kind: 'throwaway';
-      /** A short word for the container name, such as gcloud or gh-work. */
+      /** A short word for the container name, such as gcloud or gh-<account ID>. */
       slot: string;
       volume: string;
       mountTarget: string;
@@ -85,7 +86,7 @@ export type TerminalTarget =
 export type TerminalFollowUp =
   | { kind: 'google'; runtimeId: string | null }
   | { kind: 'runtime-check'; runtimeId: string }
-  | { kind: 'gh-volume'; account: GhAccount }
+  | { kind: 'gh-volume'; accountId: string }
   | { kind: 'none' };
 
 export interface TerminalPlan {
@@ -109,12 +110,12 @@ export interface TerminalResolverDeps {
   sfAlias?: (alert: Alert) => string | null;
   /** The shared gcloud volume's name. */
   gcloudVolume: () => string;
-  /** Each account's split GitHub volume. */
-  ghVolumes: () => Record<GhAccount, string>;
-  /** Each account's GitHub login, for the panel's words. */
-  ghLogins: () => Record<GhAccount, string>;
-  /** Reads what a split volume holds. M18's GhVolumeService.checkVolume. */
-  ghVolumeStatus: (account: GhAccount) => Promise<GhVolumeStatus>;
+  /** A GitHub account by its ID, or null. */
+  github: (id: string) => GitHubAccount | null;
+  /** Reads what an account's login volume holds. */
+  ghVolumeStatus: (account: GitHubAccount) => Promise<LoginVolumeStatus>;
+  /** Builds the throwaway containers' image when it is missing, and waits for it. */
+  ensureImage: () => Promise<void>;
   /** The throwaway containers' image. It must hold sh, gh, and gcloud. */
   image: () => string;
   imageExists: () => Promise<boolean>;
@@ -254,7 +255,7 @@ export class TerminalResolver {
     }
     if (!(await this.d.imageExists())) {
       throw new TerminalRefused(
-        `No runtime that mounts the ${volume} volume is running, and the ${this.d.image()} image is not built yet. Start a project's runtime, or build the image on the Settings page, then try again.`,
+        `No runtime that mounts the ${volume} volume is running, and the ${this.d.image()} image is not built yet. Start a project's runtime, or fill a GitHub account's login on the Settings page, which builds the image. Then try again.`,
       );
     }
     return {
@@ -267,30 +268,30 @@ export class TerminalResolver {
   }
 
   private async ghVolume(id: string | undefined): Promise<TerminalPlan> {
-    if (!id || !(GH_ACCOUNTS as readonly string[]).includes(id)) throw new TerminalRefused('The account must be personal or work.');
-    const account = id as GhAccount;
-    // The account picks the volume. The other account's volume is never part of the plan.
-    const volume = this.d.ghVolumes()[account];
-    const login = this.d.ghLogins()[account] ?? '';
-    const status = await this.d.ghVolumeStatus(account);
-    if (status.state === 'wrong' || status.state === 'mixed' || status.state === 'error') throw new TerminalRefused(status.message);
-    if (status.state === 'unknown' || !(await this.d.imageExists())) {
-      throw new TerminalRefused(`Build the ${this.d.image()} image first. The sign-in container runs from it.`);
+    const account = id ? this.d.github(id) : null;
+    if (!account) throw new TerminalRefused('ACC has no GitHub account with that ID.');
+    // The account picks the volume. No other account's volume is ever part of the plan.
+    const { loginStore: volume, identifier: login } = account;
+    try {
+      await this.d.ensureImage();
+    } catch (err) {
+      throw new TerminalRefused((err as Error).message);
     }
+    const status = await this.d.ghVolumeStatus(account);
+    if (!['missing', 'empty', 'ready'].includes(status.state)) throw new TerminalRefused(status.message);
     return {
       key: `volume:${volume}`,
       purpose: 'github-volume',
       signin: 'gh',
-      title: `Sign in to GitHub for the ${account} account`,
+      title: `Sign in to GitHub as ${login}`,
       argv: GH_TERMINAL_ARGV,
       env: { GH_CONFIG_DIR: TARGETS.gh, GH_NO_UPDATE_NOTIFIER: '1' },
-      target: { kind: 'throwaway', slot: `gh-${account}`, volume, mountTarget: TARGETS.gh, image: this.d.image() },
+      target: { kind: 'throwaway', slot: `gh-${account.id}`, volume, mountTarget: TARGETS.gh, image: this.d.image() },
       account:
-        `The container mounts only the ${volume} volume, which belongs to the ${account} account.` +
-        (login ? ` Sign in as ${login}.` : '') +
-        ` The other account's volume is not mounted.` +
+        `The container mounts only the ${volume} volume, which belongs to the account ${displayNameOf(account)}. Sign in as ${login}.` +
+        " No other account's volume is mounted." +
         (status.state === 'missing' ? ` Docker creates ${volume}, because it does not exist yet.` : ''),
-      followUp: { kind: 'gh-volume', account },
+      followUp: { kind: 'gh-volume', accountId: account.id },
     };
   }
 }

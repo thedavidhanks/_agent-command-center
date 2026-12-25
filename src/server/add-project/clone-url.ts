@@ -35,11 +35,11 @@ const SCP = /^([A-Za-z0-9._-]{1,64})@([A-Za-z0-9.-]{1,253}):(.+)$/;
 
 const fail = (problem: string): CloneUrlResult => ({ ok: false, problem });
 
-export function providerOf(host: string, nasHost: string | null): CloneProvider {
+export function providerOf(host: string, nasHosts: readonly string[]): CloneProvider {
   const h = host.toLowerCase();
   if (h === 'github.com' || h === 'www.github.com') return 'github';
   if (h === 'bitbucket.org' || h === 'www.bitbucket.org') return 'bitbucket';
-  if (nasHost && h === nasHost.toLowerCase()) return 'nas';
+  if (nasHosts.some((n) => n.toLowerCase() === h)) return 'nas';
   return 'other';
 }
 
@@ -52,7 +52,7 @@ function checkPath(rawPath: string): string | null {
   return p;
 }
 
-export function parseCloneUrl(input: string, opts: { nasHost: string | null }): CloneUrlResult {
+export function parseCloneUrl(input: string, opts: { nasHosts: readonly string[] }): CloneUrlResult {
   const raw = input.trim();
   if (!raw) return fail('Type the clone URL.');
   if (raw.length > 500) return fail('The URL is longer than 500 characters.');
@@ -107,7 +107,7 @@ export function parseCloneUrl(input: string, opts: { nasHost: string | null }): 
   const parts = path.split('/').filter(Boolean);
   const repoName = parts[parts.length - 1]!.replace(/\.git$/i, '');
   if (!repoName) return fail('The URL does not name a repo.');
-  const provider = providerOf(host, opts.nasHost);
+  const provider = providerOf(host, opts.nasHosts);
   return {
     ok: true,
     parsed: { url, scheme, host, port, user, path, owner: parts.length > 1 ? parts[0]! : null, repoName, provider },

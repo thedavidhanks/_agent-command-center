@@ -1,7 +1,6 @@
 // SQLite access for conversations, messages, and helper usage (spec sections
 // 6.6, 6.18, and 6.20, item 12).
 import type { Db } from '../db/index.js';
-import type { Account } from '../../shared/types.js';
 import type {
   Conversation,
   ConversationMessage,
@@ -75,7 +74,8 @@ export interface ProjectFacts {
   id: number;
   name: string;
   containerPath: string;
-  account: Account;
+  /** The project's version-control account, or null for none. */
+  vcAccountId: string | null;
   providerJson: string | null;
   modelPin: string | null;
   productionTargets: string[];
@@ -402,13 +402,13 @@ export class ConversationsStore {
 
   project(id: number): ProjectFacts | null {
     const r = this.db
-      .prepare('SELECT id, name, container_path, account, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
+      .prepare('SELECT id, name, container_path, vc_account_id, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
       .get(id) as
       | {
           id: number;
           name: string;
           container_path: string;
-          account: Account;
+          vc_account_id: string | null;
           provider_json: string | null;
           model_pin: string | null;
           production_targets_json: string;
@@ -423,7 +423,7 @@ export class ConversationsStore {
       id: r.id,
       name: r.name,
       containerPath: r.container_path,
-      account: r.account,
+      vcAccountId: r.vc_account_id,
       providerJson: r.provider_json,
       modelPin: r.model_pin,
       productionTargets: targets,

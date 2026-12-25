@@ -127,8 +127,7 @@ export function trialEnv(settings: Settings, providerJson: string | null, model:
     models,
     // Helpers that the agent starts use the trial's model too.
     subagentModel: model,
-    account: 'none',
-    identity: null,
+    account: null,
     ghToken: null,
   });
   delete env.ANTHROPIC_MODEL;

@@ -3,6 +3,7 @@
 import type { EventBus } from '../../shared/events.js';
 import type { AlertService } from '../alerts/alert-service.js';
 import { systemClock, type Clock } from '../alerts/clock.js';
+import { AccountsStore } from '../accounts/store.js';
 import type { Db } from '../db/index.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { AuthMonitor } from './monitor.js';
@@ -37,6 +38,7 @@ export function createAuthModule(deps: AuthModuleDeps): AuthModule {
   const log = deps.log ?? (() => {});
   const settings = new SigninSettings(deps.db);
   const reminders = new ReminderScheduler({ settings, alerts: deps.alerts, bus: deps.bus, clock, log });
+  const accounts = new AccountsStore(deps.db);
   const monitor = new AuthMonitor({
     alerts: deps.alerts,
     exec: deps.exec,
@@ -45,7 +47,7 @@ export function createAuthModule(deps: AuthModuleDeps): AuthModule {
     log,
     project: (id) => {
       const p = deps.store?.get(id);
-      return p ? { containerPath: p.containerPath, gitRemote: p.gitRemote } : null;
+      return p ? { containerPath: p.containerPath, gitRemote: p.gitRemote, usesGitHub: accounts.vc(p.vcAccountId)?.kind === 'github' } : null;
     },
     onGoogleSignIn: (at) => reminders.recordSignIn(at, 'auth_check'),
     lastGoogleSignIn: () => {

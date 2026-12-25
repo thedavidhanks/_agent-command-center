@@ -12,7 +12,7 @@ import { UnavailableError } from '../git/errors.js';
 export interface AsanaTaskSource {
   /**
    * Fetches one Asana task for a project. It refuses a task whose workspace
-   * is not the Asana workspace of the project's account (spec 6.10, item 8).
+   * is not the workspace of the project's Asana account (spec 6.10, item 8).
    */
   getTaskForProject(project: Project, gid: string): Promise<AsanaTask>;
 }

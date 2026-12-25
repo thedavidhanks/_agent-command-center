@@ -52,6 +52,10 @@ import type { HookServiceOptions } from './hook/service.js';
 import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
 import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
 import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
+import { convertAccounts } from './accounts/migrate.js';
+import { AccountsService } from './accounts/service.js';
+import { AccountsStore } from './accounts/store.js';
+import { VolumeTools } from './accounts/volume-tools.js';
 import { Docker } from './runtime/docker.js';
 import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
 import { AddProjectService } from './add-project/service.js';
@@ -88,9 +92,11 @@ export interface AppContext {
   clock: Clock;
   /** The plugin, skill, agent, and MCP server catalog, plus permission bundles (milestone M9). */
   catalog: CatalogService;
+  /** The accounts and which project uses which (Phase 8 spec section 5). */
+  accounts: AccountsService;
   /** The read-only Asana client and its token file (milestone M9). */
   asana: AsanaService;
-  /** NAS settings, ACC's SSH key, and the connection test (milestone M9). */
+  /** Each NAS account's SSH key and connection test (milestone M9). */
   nas: NasService;
   /** Project creation (milestone M9). */
   creation: CreationService;
@@ -102,18 +108,14 @@ export interface AppContext {
   review: ReviewService;
   /** Usage records, agent suggestions, agent trials, and adopted agents (milestone M14). */
   trials: TrialsModule;
-  /** The split GitHub login volumes on the Settings page (milestone M18). */
-  ghVolumes: GhVolumeService;
   /** Reads a running runtime's effective Claude setup (milestone M17). */
   effectiveSetup: EffectiveSetupService;
   /** Adding projects by folder or git origin, and removing them (milestone M19). */
   addProject: AddProjectService;
   /** The Docker volumes of cloned projects (milestone M19). */
   projectVolumes: ProjectVolumes;
-  /** The Bitbucket token file, the connection test, and repo creation (milestone M19). */
+  /** The Bitbucket token file, the account check, and repo creation (milestone M19). */
   bitbucket: BitbucketService;
-  /** The shared bitbucket-config volume that the Bitbucket login add-on mounts (milestone M24). */
-  bitbucketVolume: BitbucketVolumeService;
   /** The browser terminal for sign-in (milestone M21). */
   terminals: TerminalService;
   /** The phone push channel through ntfy (milestone M25, GitHub issue #1). */
@@ -165,7 +167,7 @@ export interface ContextOptions {
   githubExecutor?: GitHubExecutor;
   /** Pushes the first commit of a created project (milestone M9). Under Vitest the default refuses every call. */
   pushExecutor?: PushExecutor;
-  /** The folder for ACC's NAS key. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
+  /** The folder for ACC's NAS keys. Defaults to ACC_SSH_DIR, then /home/vscode/.ssh. Under Vitest it defaults to <data dir>/ssh. */
   sshDir?: string;
   /** Scans the NAS for its SSH host key (milestone M23). Under Vitest the default refuses every call. */
   hostKeyScanner?: HostKeyScanner;
@@ -180,18 +182,20 @@ export interface ContextOptions {
   /** Replaces the advisor, the grader, the trial executor, or the scratch root (milestone M14). Under Vitest the defaults refuse every call. */
   trials?: TrialsOptions;
   /**
-   * Replaces the GitHub login volume parts, for tests (milestone M18). Under
+   * Replaces the login volume parts, for tests (milestones M18 and M24). Under
    * Vitest the default token reader refuses every call, and Docker is off
-   * unless a test opts in.
+   * unless a test opts in. `volumeName` names new volumes, so a Docker test
+   * uses only acc-test- names.
    */
-  ghVolumes?: { runner?: CommandRunner; tokenReader?: TokenReader; image?: string; buildImage?: () => Promise<void> };
+  accounts?: {
+    runner?: CommandRunner;
+    tokenReader?: TokenReader;
+    image?: string;
+    buildImage?: () => Promise<void>;
+    volumeName?: (kind: 'github' | 'bitbucket', id: string) => string;
+  };
   /** Replaces fetch for the Bitbucket client, for tests (milestone M19). Under Vitest the default refuses every call. */
   bitbucketFetch?: FetchLike;
-  /**
-   * Replaces the bitbucket-config volume's Docker runner, image, or build
-   * step, for tests (milestone M24). Docker is off unless a test opts in.
-   */
-  bitbucketVolume?: { runner?: CommandRunner; image?: string; buildImage?: () => Promise<void> };
   /**
    * Replaces fetch for the ntfy push sender, for tests (milestone M25). Under
    * Vitest the default refuses every call unless ACC_LIVE_PUSH=1 is set, and
@@ -243,6 +247,10 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   // like the private defaults file above, so a Vitest run never picks up a
   // real value from the environment it runs in.
   const providerEnvFallback = process.env.VITEST ? null : { vertexProjectId: config.vertexProjectId, vertexRegion: config.vertexRegion };
+  // An instance from before Phase 8 turns its personal and work data into
+  // accounts here, before any service reads it (Phase 8 spec section 5.6).
+  convertAccounts(db, { dataDir: config.dataDir, privateDefaults, log: opts.log });
+  const accountsStore = new AccountsStore(db);
   const settings = new Settings(db, privateDefaults, providerEnvFallback);
   const store = new ProjectsStore(db);
   const bus = new EventBus();
@@ -314,6 +322,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     dataDir: config.dataDir,
     fetch: opts.asanaFetch ?? (process.env.VITEST ? refusingFetch : fetch),
     projects: store,
+    accounts: accountsStore,
     log: opts.log,
   });
   const claudeConfigDir =
@@ -358,7 +367,6 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     },
   };
   const nas = new NasService({
-    settings,
     sshDir: opts.sshDir ?? (underTest ? path.join(config.dataDir, 'ssh') : process.env.ACC_SSH_DIR?.trim() || '/home/vscode/.ssh'),
     ssh,
     hostKeyScanner: opts.hostKeyScanner ?? (underTest ? refusingHostKeyScanner : new SshKeyscanScanner()),
@@ -367,6 +375,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   // Bitbucket unless they inject a fetch or set ACC_BITBUCKET_LIVE=1.
   const bitbucket = new BitbucketService({
     dataDir: config.dataDir,
+    accounts: accountsStore,
     fetch: opts.bitbucketFetch ?? (underTest && process.env.ACC_BITBUCKET_LIVE !== '1' ? refusingBitbucketFetch : fetch),
     log: opts.log,
   });
@@ -380,7 +389,43 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     fetch: opts.pushFetch ?? (underTest && process.env.ACC_LIVE_PUSH !== '1' ? refusingPushFetch : fetch),
     log: opts.log,
   });
+  // The accounts (Phase 8 spec section 5). An account picks both its login and
+  // its volume, so no caller can pair a login with another account's volume.
+  const loginTools = new VolumeTools({
+    docker: opts.accounts?.runner ? new Docker(opts.accounts.runner) : runtime.docker,
+    instance: config.instance,
+    image: opts.accounts?.image ?? runtime.runnerImage,
+    extraLabels: runtime.extraLabels,
+    network: opts.runtime?.network ?? null,
+    buildImage: opts.accounts?.buildImage ?? (() => runtime.buildRunner()),
+    log: opts.log,
+  });
+  const ghVolumes = new GhVolumeService(loginTools, opts.accounts?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader));
+  const accounts = new AccountsService({
+    store: accountsStore,
+    projects: store,
+    settings,
+    privateDefaults,
+    tools: loginTools,
+    github: ghVolumes,
+    bitbucket,
+    bitbucketVolume: new BitbucketVolumeService(loginTools, (id) => bitbucket.gitCredentials(id)),
+    asana,
+    nas,
+    projectBusy: (projectId) => sessions.busyInProject(projectId) || runtime.activeCount(projectId) > 0,
+    releaseProject: async (projectId) => {
+      await sessions.closeProject(projectId);
+      if (!dockerEnabled) return;
+      // A failure here is safe: the container's config hash no longer fits, so
+      // the next start replaces it or refuses it.
+      await runtime.dropAccContainer(projectId).catch((err: unknown) => opts.log?.('could not remove the container after an account change', { projectId, error: String(err) }));
+    },
+    projectChanged: (projectId) => bus.publish('project.updated', { projectId }),
+    volumeName: opts.accounts?.volumeName,
+    log: opts.log,
+  });
   const creation = new CreationService({
+    accounts,
     db,
     bus,
     config,
@@ -393,11 +438,12 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     nas,
     ssh,
     github: opts.githubExecutor ?? (underTest ? refusingGitHub : new GhCliExecutor()),
-    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor(() => bitbucket.gitCredentials())),
+    push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor((id) => bitbucket.gitCredentials(id))),
     bitbucket,
     log: opts.log,
   });
   const addProject = new AddProjectService({
+    accounts,
     config,
     store,
     settings,
@@ -537,38 +583,6 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     opts.trials,
   );
 
-  // The split GitHub login volumes (spec section 6.10, item 1a). The account
-  // picks both the login and the volume.
-  const ghVolumes = new GhVolumeService({
-    docker: opts.ghVolumes?.runner ? new Docker(opts.ghVolumes.runner) : runtime.docker,
-    instance: config.instance,
-    volumes: () => ({ personal: runtime.volumes.ghPersonal, work: runtime.volumes.ghWork }),
-    logins: () => {
-      const ids = settings.get('accounts.identities');
-      return { personal: ids.personal?.login ?? '', work: ids.work?.login ?? '' };
-    },
-    image: opts.ghVolumes?.image ?? runtime.runnerImage,
-    extraLabels: runtime.extraLabels,
-    network: opts.runtime?.network ?? null,
-    tokenReader: opts.ghVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader),
-    buildImage: opts.ghVolumes?.buildImage ?? (() => runtime.buildRunner()),
-    log: opts.log,
-  });
-
-  // The shared bitbucket-config volume that the "Bitbucket login" add-on
-  // mounts (milestone M24, spec section 6.10, item 6, and 12, item 51).
-  const bitbucketVolume = new BitbucketVolumeService({
-    docker: opts.bitbucketVolume?.runner ? new Docker(opts.bitbucketVolume.runner) : runtime.docker,
-    instance: config.instance,
-    volume: () => runtime.volumes.bitbucket,
-    credentials: () => bitbucket.gitCredentials(),
-    workIdentityIsPlaceholder: () => settings.placeholderStatus().workIdentity,
-    image: opts.bitbucketVolume?.image ?? runtime.runnerImage,
-    extraLabels: runtime.extraLabels,
-    buildImage: opts.bitbucketVolume?.buildImage ?? (() => runtime.buildRunner()),
-    log: opts.log,
-  });
-
   // The browser terminal for sign-in (milestone M21). The browser names a
   // purpose and an ACC id, and the terminal module picks the container.
   const refusingBackend: TtyBackend = {
@@ -584,13 +598,10 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     monitorRuntimes: opts.runtimeSource ?? runtimeMonitor,
     runtimes: opts.terminals?.runtimes,
     records: () => runtime.store.list(),
+    accounts,
     ghVolumes,
+    tools: loginTools,
     gcloudVolume: () => runtime.volumes.gcloud,
-    ghVolumeNames: () => ({ personal: runtime.volumes.ghPersonal, work: runtime.volumes.ghWork }),
-    ghLogins: () => {
-      const ids = settings.get('accounts.identities');
-      return { personal: ids.personal?.login ?? '', work: ids.work?.login ?? '' };
-    },
     image: () => opts.terminals?.image ?? runtime.runnerImage,
     extraLabels: () => runtime.extraLabels,
     network: opts.runtime?.network ?? null,
@@ -620,6 +631,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     history,
     clock,
     catalog,
+    accounts,
     asana,
     nas,
     creation,
@@ -628,11 +640,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     hook,
     review,
     trials,
-    ghVolumes,
     addProject,
     projectVolumes,
     bitbucket,
-    bitbucketVolume,
     terminals,
     push,
     async close() {

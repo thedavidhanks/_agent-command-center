@@ -20,7 +20,7 @@ import { RuntimeManager, type RuntimeManagerOptions } from './manager.js';
 export { RuntimeManager, RuntimeError, type RuntimeExecOptions, type StopResult } from './manager.js';
 export { Docker, type ContainerInfo, type ExecOptions } from './docker.js';
 export { ExecFileRunner, type CommandRunner, type CommandResult, type CommandOptions } from './command.js';
-export { DEFAULT_VOLUMES, ghVolumeFor, type VolumeNames } from './constants.js';
+export { DEFAULT_VOLUMES, loginMount, type VolumeNames } from './constants.js';
 export { runtimeRoutes } from './routes.js';
 
 /** Walks up from a folder to the nearest folder that holds package.json. */
@@ -84,10 +84,6 @@ export function createRuntimeManager(o: CreateRuntimeOptions): RuntimeManager {
         ANTHROPIC_MODEL: o.settings.get('models.opus'),
       };
     },
-    // The GitHub login and commit identity of each account (milestone M23). The repo
-    // ships no real one; Dave's come from Settings, which a private defaults file
-    // or a saved setting can fill in (spec section 12, item 70).
-    identities: () => o.settings.get('accounts.identities'),
     log: o.log,
     ...o.overrides,
   });

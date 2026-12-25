@@ -2,8 +2,8 @@
 // (milestone M9) and the clone of a project that Dave adds by its origin
 // (milestone M19).
 //
-// Each command gets exactly one account's credentials, so a work project
-// never uses the personal account (anti-goal 1). ACC first removes every
+// Each command gets exactly one account's credentials, so a project never
+// uses another project's account (anti-goal 1). ACC first removes every
 // token and helper that its own environment might hold. A token travels only
 // in the child's environment. It never appears on a command line, in a
 // preview, or in a log.
