@@ -59,6 +59,7 @@ import type { BitbucketVolumeService } from './bitbucket/volume.js';
 import { terminalRoutes, type TerminalService } from './terminal/index.js';
 import { pushRoutes } from './push/routes.js';
 import type { PushService } from './push/service.js';
+import { createReadinessHook, setupRoutes, type SetupService } from './setup/index.js';
 
 export interface AppDeps {
   config: Config;
@@ -101,6 +102,8 @@ export interface AppDeps {
   terminals?: TerminalService;
   /** Milestone M25. Optional, so older callers still build an app. */
   push?: PushService;
+  /** Phase 8. Required, so no app can start without the readiness guard. */
+  setup: SetupService;
   logger?: boolean;
 }
 
@@ -119,6 +122,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // routes with a valid secret may do that (spec 6.7, item 15, and 10, item 6).
   const hook = deps.hook;
   app.addHook('onRequest', createLocalOnlyHook(hook ? { hookSecretValid: (req) => hook.verify(req.headers[SECRET_HEADER]) } : {}));
+
+  // No route adds a project while a readiness check fails (Phase 8 spec section 4.1, item 3).
+  app.addHook('onRequest', createReadinessHook(deps.setup));
 
   app.get('/api/health', async () => ({ ok: true, instance: deps.config.instance, version: VERSION }));
 
@@ -143,6 +149,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(modelChoicesRoutes, { settings: deps.settings });
   if (deps.addProject) await app.register(addProjectRoutes, { add: deps.addProject });
   if (deps.bitbucket) await app.register(bitbucketRoutes, { bitbucket: deps.bitbucket, volume: deps.bitbucketVolume });
+  await app.register(setupRoutes, { setup: deps.setup });
   if (deps.push) await app.register(pushRoutes, { push: deps.push });
   if (deps.terminals) {
     const terminals = deps.terminals;

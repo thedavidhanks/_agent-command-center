@@ -8,7 +8,9 @@
 // private file and the placeholder.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { OptionalItem, ReadinessCheckId } from '../shared/setup.js';
 import type { Db } from './db/index.js';
+import type { StoredCheck } from './setup/types.js';
 
 /**
  * Default settings. The model IDs were confirmed on 2026-12-23 against a
@@ -65,6 +67,14 @@ export const DEFAULT_SETTINGS = {
     personal: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' },
     work: { login: 'your-work-login', name: 'Your Name', email: 'you@work.example' },
   } as Record<'personal' | 'work', { login: string; name: string; email: string }>,
+  /** True once Dave has finished the setup screen (Phase 8 spec section 3, item 2). */
+  'setup.complete': false as boolean,
+  /** The last result of each readiness check. Only src/server/setup writes it. */
+  'setup.checks': {} as Partial<Record<ReadinessCheckId, StoredCheck>>,
+  /** The optional setup items that Dave skipped. */
+  'setup.skipped': [] as OptionalItem[],
+  /** The host path of the workspace that ACC detected, for when HOST_WORKSPACE_DIR is unset (Phase 8 spec section 4.3). */
+  'setup.hostWorkspaceDir': null as string | null,
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;

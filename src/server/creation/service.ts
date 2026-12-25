@@ -64,6 +64,8 @@ export interface CreationServiceDeps {
   push: PushExecutor;
   /** Bitbucket repo creation (milestone M19). Without it, the Bitbucket remote is refused. */
   bitbucket?: BitbucketService;
+  /** The shared translator, which follows a detected host path (Phase 8 spec section 4.3). Defaults to one built from the config. */
+  translator?: PathTranslator;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   now?: () => Date;
 }
@@ -572,7 +574,7 @@ export class CreationService {
     //    ACC reads only this one folder. It never scans the workspace (milestone M19).
     let projectId: number | null = null;
     try {
-      const translator = new PathTranslator(this.deps.config.workspaceDir, this.deps.config.hostWorkspaceDir ?? null);
+      const translator = this.deps.translator ?? new PathTranslator(this.deps.config.workspaceDir, this.deps.config.hostWorkspaceDir ?? null);
       const facts = inspectProjectFolder(projectDir.split(path.sep).join('/'), {
         translator,
         records: new RecordFolderIndex(this.deps.config.hostClaudeProjectsDir ?? path.join(this.deps.config.workspaceDir, '.no-records')),

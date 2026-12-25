@@ -61,6 +61,7 @@ import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
 import { PushService } from './push/service.js';
 import { connectPushEvents } from './push/wiring.js';
+import { createSetup, type SetupOptions, type SetupService } from './setup/index.js';
 
 export interface AppContext {
   config: Config;
@@ -118,6 +119,8 @@ export interface AppContext {
   terminals: TerminalService;
   /** The phone push channel through ntfy (milestone M25, GitHub issue #1). */
   push: PushService;
+  /** Readiness checks and the first-run setup flag (Phase 8 spec sections 3 and 4). */
+  setup: SetupService;
   /** Ends live sessions, then closes the database. */
   close(): Promise<void>;
 }
@@ -227,6 +230,12 @@ export interface ContextOptions {
     maxOpen?: number;
     idleMs?: number;
   };
+  /**
+   * The setup module's parts, or "ready" to make every readiness check pass
+   * (Phase 8). When VITEST is set, as in the browser test server, the default
+   * is "ready". Pass an object with fakes to simulate a fresh instance.
+   */
+  setup?: SetupOptions | 'ready';
 }
 
 export function createContext(config: Config, opts: ContextOptions = {}): AppContext {
@@ -246,7 +255,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   const settings = new Settings(db, privateDefaults, providerEnvFallback);
   const store = new ProjectsStore(db);
   const bus = new EventBus();
-  const translator = new PathTranslator(config.workspaceDir, config.hostWorkspaceDir);
+  // Without HOST_WORKSPACE_DIR, ACC uses the path that an earlier setup check proved (Phase 8 spec section 4.3).
+  const translator = new PathTranslator(config.workspaceDir, config.hostWorkspaceDir ?? settings.get('setup.hostWorkspaceDir'));
 
   const describer =
     opts.describer ??
@@ -395,6 +405,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     github: opts.githubExecutor ?? (underTest ? refusingGitHub : new GhCliExecutor()),
     push: opts.pushExecutor ?? (underTest ? refusingPush : new GitPushExecutor(() => bitbucket.gitCredentials())),
     bitbucket,
+    translator,
     log: opts.log,
   });
   const addProject = new AddProjectService({
@@ -601,6 +612,25 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
 
+  // Readiness and the first-run setup (Phase 8). INTEGRATION: the accounts
+  // service goes in as `accounts`. Until then the real module sees no account,
+  // so the version-control check never passes.
+  const setup = createSetup(
+    {
+      config,
+      settings,
+      bus,
+      translator,
+      docker: runtime.docker,
+      runnerImage: () => runtime.runnerImage,
+      extraLabels: runtime.extraLabels,
+      // Projects that ACC added without a host path get one at the next index run.
+      onHostPath: () => void indexer.run('host-path').catch((err: unknown) => opts.log?.('the index run after a new host path failed', { error: String(err) })),
+      log: opts.log,
+    },
+    opts.setup,
+  );
+
   return {
     config,
     db,
@@ -635,7 +665,9 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     bitbucketVolume,
     terminals,
     push,
+    setup,
     async close() {
+      setup.stop();
       await terminals.closeAll();
       hook.stop();
       review.stop();
