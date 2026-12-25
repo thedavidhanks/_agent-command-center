@@ -11,7 +11,7 @@ import path from 'node:path';
 import type { AccountView } from '../../src/shared/account-model.js';
 import type { SetupStatus } from '../../src/shared/setup.js';
 import { accounts, asanaAccount, bitbucketAccount, ensureAccount, expectAccessible, fixtureWorkspace, homeAccount, officeAccount, portOf, projectId, projects, setAccounts } from './helpers.js';
-import { account, freshState, mockPhase8, project, providerDone, readyState } from './phase8-mocks.js';
+import { account, freshState, mockPhase8, mockStatus, project, providerDone, readyState } from './phase8-mocks.js';
 
 const SHOTS = process.env.ACC_SCREENS_DIR;
 async function look(page: Page, name: string): Promise<void> {
@@ -369,6 +369,29 @@ for (const n of NARROW) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+test('A slow status answer does not undo a check that finished after it', async ({ page }) => {
+  await mockPhase8(page, providerDone());
+  let checked!: () => void;
+  const checkDone = new Promise<void>((r) => (checked = r));
+  let held = 0;
+  // The second read starts before the check, and its answer arrives after the check's.
+  await page.route('**/api/setup/status', async (route) => {
+    if (++held !== 2) return route.fallback();
+    const fresh = freshState();
+    await checkDone;
+    await page.waitForTimeout(200);
+    return route.fulfill({ json: mockStatus(fresh) });
+  });
+  page.on('response', (r) => {
+    if (r.url().endsWith('/api/setup/check')) checked();
+  });
+  await page.goto('/setup?step=provider');
+  await expect(page.getByTestId('setup-provider')).toBeVisible();
+  await expect.poll(() => held).toBeGreaterThan(2);
+  await expect(step(page, 'system')).toContainText('Done');
+  await expect(page.getByTestId('setup-provider')).toBeVisible();
+});
 
 test('A project whose remote moved to another host says why its account no longer fits', async ({ page, request, baseURL }) => {
   const pid = await projectId(request, 'climbing-log');

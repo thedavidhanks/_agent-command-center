@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { READINESS_CHECKS, type OptionalItem, type ReadinessCheckId, type SetupStatus } from '../shared/setup';
 import { subscribeEvents } from './api';
+import { createLatest } from './lib/latest';
 import { setupApi } from './setup-api';
 
 interface SetupContextValue {
@@ -48,18 +49,22 @@ export function SetupProvider({ children }: { children: ReactNode }) {
     setRunning(new Set([...counts.current].filter(([, n]) => n > 0).map(([id]) => id)));
   }, []);
 
-  const adopt = useCallback((s: SetupStatus) => {
-    setStatus(s);
-    setError(null);
-  }, []);
+  // A read that started before a check must not replace the check's answer.
+  const [latest] = useState(() =>
+    createLatest<SetupStatus>((s) => {
+      setStatus(s);
+      setError(null);
+    }),
+  );
+  const adopt = latest.wrote;
 
   const refresh = useCallback(
     () =>
-      setupApi
-        .status()
-        .then(adopt, (e: Error) => setError(e.message))
+      latest
+        .read(setupApi.status)
+        .catch((e: Error) => setError(e.message))
         .finally(() => setLoading(false)),
-    [adopt],
+    [latest],
   );
 
   const check = useCallback(

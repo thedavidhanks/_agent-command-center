@@ -125,7 +125,7 @@ function checks(s: MockState): ReadinessCheck[] {
   });
 }
 
-function status(s: MockState): SetupStatus {
+export function mockStatus(s: MockState): SetupStatus {
   const list = checks(s);
   return {
     complete: s.complete,
@@ -161,21 +161,21 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
     if (m !== 'GET' && !/\/(check|preview)$/.test(p)) s.writes.push({ method: m, path: p, body });
 
     // ---- Setup
-    if (p === '/api/setup/status') return reply(status(s));
+    if (p === '/api/setup/status') return reply(mockStatus(s));
     if (p === '/api/setup/check') {
       for (const id of (body?.checks as ReadinessCheckId[] | undefined) ?? READINESS_CHECKS) s.ran.add(id);
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/setup/skip') {
       s.skipped = s.skipped.filter((i) => i !== body!.item);
       if (body!.skipped) s.skipped.push(body!.item as OptionalItem);
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/setup/complete') {
       const no = notReady(s);
       if (no) return reply(no, 409);
       s.complete = true;
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/settings/provider') {
       if (m === 'PUT') {
