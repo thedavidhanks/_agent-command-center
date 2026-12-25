@@ -6,7 +6,8 @@
 // 1). Dave asked on 2026-12-24 that Add project offer a default model
 // provider, with a way to configure a different one, matching the choice that
 // milestone M36a already added to a project's own settings page.
-import type { Account, Project, ProjectKind, RuntimeChoice } from './types.js';
+import type { RemoteKind } from './account-model.js';
+import type { Project, ProjectKind, RuntimeChoice } from './types.js';
 import type { DetectedProvider, ProviderKind, ProviderSetting } from './providers.js';
 
 /**
@@ -78,7 +79,10 @@ export interface FolderFactsView {
 export interface AddFolderInput {
   /** A host path, a path under the workspace mount, or a path relative to the workspace. */
   path: string;
-  account: Account;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
   /** Defaults to "own" when the folder's own setup names a provider, and to "default" otherwise (spec section 6.14, item 1). */
   modelProvider?: ProviderChoice;
 }
@@ -86,9 +90,14 @@ export interface AddFolderInput {
 export interface AddFolderPreview {
   /** Null when ACC could not resolve the path. */
   folder: FolderFactsView | null;
-  account: Account;
-  /** The account that the remote's owner suggests, or null. */
-  suggestedAccount: Account | null;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
+  /** The account that the owner map suggests for the remote, or null (Phase 8 spec section 5.5). */
+  suggestedVcAccountId: string | null;
+  /** The kind of account that the remote needs. */
+  remoteKind: RemoteKind;
   /** Each step as one plain-English sentence. */
   actions: string[];
   warnings: string[];
@@ -108,7 +117,10 @@ export type CloneProvider = 'github' | 'bitbucket' | 'nas' | 'other';
 
 export interface AddCloneInput {
   url: string;
-  account: Account;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
   /** The project's slug, which also names its volume. The default comes from the repo name. */
   slug?: string | null;
   /** Defaults to "own", because ACC can't read the repo's own setup before it clones it (spec section 6.14, item 1). */
@@ -130,8 +142,14 @@ export interface AddClonePreview {
   url: string | null;
   provider: CloneProvider | null;
   host: string | null;
-  account: Account;
-  suggestedAccount: Account | null;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
+  /** The account that the owner map suggests for the remote, or null (Phase 8 spec section 5.5). */
+  suggestedVcAccountId: string | null;
+  /** The kind of account that the remote needs. */
+  remoteKind: RemoteKind;
   /** The slug, or null when ACC can't propose one. */
   slug: string | null;
   /** The volume and container, or null when ACC refused the slug. */
