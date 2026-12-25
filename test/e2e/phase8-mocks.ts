@@ -60,7 +60,7 @@ export function account(over: Partial<AccountView> & Pick<AccountView, 'id' | 'k
 export function project(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 1, slug: 'trip-notes', name: 'trip-notes', relPath: 'trip-notes', kind: 'repo', containerPath: '/workspace/trip-notes', hostPath: null, parentId: null,
-    hasDevcontainer: false, hasGit: true, gitRemote: 'https://github.com/octo-club/trip-notes.git', vcAccountId: null, asanaAccountId: null, runtime: 'acc',
+    hasDevcontainer: false, hasGit: true, gitRemote: 'https://github.com/octo-club/trip-notes.git', vcAccountId: null, accountProblem: null, asanaAccountId: null, runtime: 'acc',
     containerChoicePending: false, description: 'Notes for a trip.', keywords: [], descriptionLocked: false, indexedAt: AT, indexError: null, storage: 'workspace',
     volumeName: null, phoneAlertsEnabled: false, ...over,
   };
@@ -125,7 +125,7 @@ function checks(s: MockState): ReadinessCheck[] {
   });
 }
 
-function status(s: MockState): SetupStatus {
+export function mockStatus(s: MockState): SetupStatus {
   const list = checks(s);
   return {
     complete: s.complete,
@@ -161,21 +161,21 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
     if (m !== 'GET' && !/\/(check|preview)$/.test(p)) s.writes.push({ method: m, path: p, body });
 
     // ---- Setup
-    if (p === '/api/setup/status') return reply(status(s));
+    if (p === '/api/setup/status') return reply(mockStatus(s));
     if (p === '/api/setup/check') {
       for (const id of (body?.checks as ReadinessCheckId[] | undefined) ?? READINESS_CHECKS) s.ran.add(id);
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/setup/skip') {
       s.skipped = s.skipped.filter((i) => i !== body!.item);
       if (body!.skipped) s.skipped.push(body!.item as OptionalItem);
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/setup/complete') {
       const no = notReady(s);
       if (no) return reply(no, 409);
       s.complete = true;
-      return reply(status(s));
+      return reply(mockStatus(s));
     }
     if (p === '/api/settings/provider') {
       if (m === 'PUT') {
@@ -263,11 +263,11 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
           return reply(key(true));
         case 'GET host-key':
           return reply({
-            status: 'no-key', ok: false, message: 'ACC trusts no host key for this NAS yet.', pinned: null,
+            status: 'no-key', ok: false, message: 'ACC has not trusted a host key for this NAS yet. It currently offers ssh-ed25519 SHA256:example.', pinned: null,
             scanned: { keyType: 'ssh-ed25519', fingerprint: 'SHA256:example', line: 'x' },
           });
         case 'POST host-key':
-          return reply({ status: 'match', ok: true, message: 'ACC now trusts the host key SHA256:example.', pinned: null, scanned: null });
+          return reply({ status: 'match', ok: true, message: 'ACC now trusts the NAS host key: ssh-ed25519 SHA256:example.', pinned: null, scanned: null });
       }
     }
 

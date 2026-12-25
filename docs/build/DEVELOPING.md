@@ -473,8 +473,11 @@ These pages follow sections 3 to 5 of the Phase 8 spec.
 5. `components/AccountForm.tsx` is the one account form. Settings, setup, and the pickers share it.
    Its `nested` prop renders a group instead of a form, because HTML forms can't nest.
 6. `components/AccountPicker.tsx` draws the version control and Asana pickers. It lists only the kind that the project's remote needs.
-7. `components/ActionError.tsx` turns a `setup-not-ready` 409 into a sentence with a link to the failing step.
-8. `test/e2e/phase8.spec.ts` answers every API route from `test/e2e/phase8-mocks.ts`, so it tests the pages without the server's part.
+7. A project whose remote moved away from its account carries `accountProblem`. The project page and Project settings show it.
+8. `components/ActionError.tsx` turns a `setup-not-ready` 409 into a sentence with a link to the failing step.
+9. The first half of `test/e2e/phase8.spec.ts` answers the API from `test/e2e/phase8-mocks.ts`.
+   The second half starts the real server as a fresh instance on port 4397, once per test, with `ACC_E2E_FRESH=1`.
+   `/__e2e/setup` steers its fake Docker check, gcloud, model probe, and image build.
    The account helpers in `test/e2e/helpers.ts` add accounts through the real routes for the other specs.
 
 ### The session manager's API

@@ -524,6 +524,13 @@ export class AccountsService {
     return this.nasFor(id).trustHostKey(fingerprint);
   }
 
+  /** Forgets the trusted host key. ACC then refuses to sign in, so the last check no longer counts. */
+  forgetHostKey(id: string): AccountResult {
+    this.nasFor(id).removeHostKey();
+    this.d.store.update(id, { lastCheck: null });
+    return this.result(id);
+  }
+
   // ---- Removing (Phase 8 spec section 5.2, item 3) --------------------------------------------
 
   /**

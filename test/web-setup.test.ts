@@ -1,5 +1,6 @@
 // Pure logic of the setup screen and its banner (Phase 8 spec section 4), in src/web/lib/setup-logic.ts.
 import { describe, expect, it } from 'vitest';
+import { createLatest } from '../src/web/lib/latest.js';
 import type { AccountView } from '../src/shared/account-model.js';
 import { OPTIONAL_ITEMS, READINESS_CHECKS, SYSTEM_CHECKS, type ReadinessCheck, type ReadinessCheckId, type SetupStatus } from '../src/shared/setup.js';
 import {
@@ -44,6 +45,9 @@ describe('the setup steps', () => {
     expect(stepState(make({ provider: 'unchecked' }), 'provider', facts, idle)).toBe('needs-you');
     expect(stepLabel('needs-you', true)).toBe('Needs you');
     expect(stepLabel('needs-you', false)).toBe('Not yet');
+    expect(stepLabel('failed', false)).toBe('Not yet');
+    expect(stepLabel('failed', true)).toBe('Failed');
+    expect(stepLabel('done', false)).toBe('Done');
   });
 
   it('shows an image build on the server as in progress', () => {
@@ -121,5 +125,37 @@ describe('the takeover, the banner, and the 409', () => {
     expect(notReadyBody(body)).toBe(body);
     expect(notReadyBody({ error: 'x', preview: {} })).toBeNull();
     expect(notReadyBody(null)).toBeNull();
+  });
+});
+
+describe('overlapping answers', () => {
+  const later = () => {
+    let resolve!: (v: string) => void;
+    const promise = new Promise<string>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+
+  it('reads again when a check answered during the read', async () => {
+    const shown: string[] = [];
+    const latest = createLatest<string>((v) => shown.push(v));
+    const old = later();
+    const answers = [old.promise, Promise.resolve('fresh read')];
+    const done = latest.read(() => answers.shift()!);
+    latest.wrote('check passed');
+    old.resolve('not checked');
+    await done;
+    expect(shown).toEqual(['check passed', 'fresh read']);
+  });
+
+  it('drops a read that a later read overtook', async () => {
+    const shown: string[] = [];
+    const latest = createLatest<string>((v) => shown.push(v));
+    const [first, second] = [later(), later()];
+    const reads = [latest.read(() => first.promise), latest.read(() => second.promise)];
+    second.resolve('new');
+    await reads[1];
+    first.resolve('old');
+    await reads[0];
+    expect(shown).toEqual(['new']);
   });
 });

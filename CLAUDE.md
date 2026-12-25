@@ -69,7 +69,7 @@ dev container's Python lacks the `shlex` module, so the rebuild and `npm ci`
 would fail. `better-sqlite3` does not need the rebuild, because it ships
 prebuilt binaries for x64 and arm64.
 
-The browser tests always use ports 4398 and 4399. Two e2e runs from different
+The browser tests always use ports 4397, 4398, and 4399. Two e2e runs from different
 worktrees therefore collide. Run them one at a time, and pass
 `--output=<folder>` to `playwright test` to keep each run's results apart.
 

@@ -206,6 +206,28 @@ describe('NAS keys', () => {
     expect((await call('GET', '/api/accounts/personal/nas-key')).status).toBe(400);
   });
 
+  it('forgets a trusted host key, so the last check no longer counts and ACC refuses to sign in', async () => {
+    const one = await add(NAS_INPUT);
+    const two = await add({ ...NAS_INPUT, host: 'nas-two.invalid' });
+    const url = `/api/accounts/${one.id}`;
+    for (const { id } of [one, two]) {
+      await call('POST', `/api/accounts/${id}/nas-key`, {});
+      const { scanned } = (await call<{ scanned: { fingerprint: string } }>('GET', `/api/accounts/${id}/host-key`)).body;
+      await call('POST', `/api/accounts/${id}/host-key`, { fingerprint: scanned.fingerprint });
+    }
+    expect((await call<AccountResult>('POST', `${url}/check`)).body.account.lastCheck).toMatchObject({ ok: true });
+
+    const r = await call<AccountResult>('DELETE', `${url}/host-key`);
+    expect(r.status).toBe(200);
+    expect(r.body.account).toMatchObject({ id: one.id, secretConfigured: true, lastCheck: null });
+    expect((await call('GET', `${url}/host-key`)).body).toMatchObject({ status: 'no-key', pinned: null });
+    expect((await call<AccountResult>('POST', `${url}/check`)).body.account.lastCheck).toMatchObject({ ok: false });
+    expect((await call('GET', `/api/accounts/${two.id}/host-key`)).body).toMatchObject({ status: 'match' });
+    expect((await call('DELETE', '/api/accounts/missing/host-key')).status).toBe(404);
+    seedAccounts(ctx, PERSONAL);
+    expect((await call('DELETE', '/api/accounts/personal/host-key')).status).toBe(400);
+  });
+
   it('keeps the key files of a migrated account, because the other ACC instance shares them', async () => {
     seedAccounts(ctx, { ...NAS, loginStore: '.' });
     await call('POST', '/api/accounts/nas/nas-key', {});

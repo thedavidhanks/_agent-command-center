@@ -5,7 +5,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { asanaAccount, clearAlerts, expectAccessible, fixtureWorkspace, homeAccount, portOf, projectId, removeAccount, setAccounts, writeFixture } from './helpers.js';
+import { asanaAccount, ensureAccount, clearAlerts, expectAccessible, fixtureWorkspace, homeAccount, portOf, projectId, removeAccount, setAccounts, writeFixture } from './helpers.js';
 
 interface FakeCall {
   kind: string;
@@ -286,11 +286,49 @@ test('Dave adds a NAS account with its key, and a failed check lists the setup s
   await expect(mine.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519 ');
   await mine.getByRole('button', { name: 'Read the host key' }).click();
   await mine.getByRole('button', { name: 'Trust this key' }).click();
-  await expect(mine).toContainText('ACC now trusts the host key');
+  await expect(mine).toContainText('ACC now trusts the NAS host key');
   await mine.getByRole('button', { name: 'Check now' }).click();
   await expect(mine.locator('.tag')).toHaveText('check failed');
   await expect(mine).toContainText('Open DSM on the Synology');
   await bothSchemes(page, 'Settings with a failed NAS check');
+  await removeAccount(request, 'Attic NAS');
+});
+
+test('A NAS whose host key changed works again after Dave forgets the old key and trusts the new one', async ({ page, request }) => {
+  await removeAccount(request, 'Attic NAS');
+  const fakes = (data: object) => request.post('/__e2e/fakes', { data });
+  await fakes({ sshTest: 'ok', hostKey: 'first' });
+  const { id } = await ensureAccount(request, {
+    kind: 'nas', label: 'Attic NAS', host: 'nas.example.invalid', user: 'builder', port: 22, basePath: '/volume1/git',
+    commitName: 'Test Person', commitEmail: 'builder@example.invalid',
+  });
+  await request.post(`/api/accounts/${id}/nas-key`, { data: {} });
+  const { scanned } = (await (await request.get(`/api/accounts/${id}/host-key`)).json()) as { scanned: { fingerprint: string } };
+  expect((await request.post(`/api/accounts/${id}/host-key`, { data: { fingerprint: scanned.fingerprint } })).ok()).toBeTruthy();
+  await request.post(`/api/accounts/${id}/check`);
+
+  await page.goto('/settings#accounts');
+  const mine = page.getByTestId('accounts-nas').getByRole('listitem', { name: 'Attic NAS', exact: true });
+  await expect(mine.locator('.tag')).toHaveText('check passed');
+  await fakes({ hostKey: 'changed' });
+  await mine.getByText('SSH key and host key').click();
+  const read = mine.getByRole('button', { name: 'Read the host key' });
+  await read.click();
+  await expect(mine).toContainText('The NAS host key changed.');
+  await mine.getByRole('button', { name: 'Forget the trusted key' }).click();
+  await expect(mine).toContainText('can\u2019t sign in to this NAS until you trust a host key again');
+  await bothSchemes(page, 'The question before ACC forgets a host key');
+  await mine.getByRole('button', { name: 'Forget the key' }).click();
+  await expect(mine).toContainText('ACC forgot the host key.');
+  await expect(mine.locator('.tag')).toHaveText('not checked');
+  await expect(read).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await mine.getByRole('button', { name: 'Trust this key' }).click();
+  await expect(mine).toContainText('ACC now trusts the NAS host key');
+  await mine.getByRole('button', { name: 'Check now' }).click();
+  await expect(mine.locator('.tag')).toHaveText('check passed');
+  await fakes({ sshTest: 'fail', hostKey: 'first' });
   await removeAccount(request, 'Attic NAS');
 });
 

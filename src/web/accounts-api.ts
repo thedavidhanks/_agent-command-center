@@ -44,6 +44,8 @@ export const accountsApi = {
   hostKey: (id: string) => call<HostKeyCheckResult>('GET', `${one(id)}/host-key`),
   /** Trusts the key with this fingerprint, which must be the one that Dave saw. */
   trustHostKey: (id: string, fingerprint: string) => call<HostKeyCheckResult>('POST', `${one(id)}/host-key`, { fingerprint }),
+  /** Forgets the trusted key. ACC then refuses to sign in to the NAS until Dave trusts a key again. */
+  forgetHostKey: (id: string) => call<AccountResult>('DELETE', `${one(id)}/host-key`),
   ownerMap: () => call<{ ownerMap: OwnerMap }>('GET', '/api/accounts/owner-map').then((r) => r.ownerMap),
   saveOwnerMap: (ownerMap: OwnerMap) => call<{ ownerMap: OwnerMap }>('PUT', '/api/accounts/owner-map', { ownerMap }).then((r) => r.ownerMap),
   setForProject: (projectId: number, patch: { vcAccountId?: string | null; asanaAccountId?: string | null }) =>

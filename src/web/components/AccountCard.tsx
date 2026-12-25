@@ -44,7 +44,17 @@ function NasSetup({ account }: { account: AccountView }) {
   const [hostKey, setHostKey] = useState<HostKeyCheckResult | null>(null);
   const [replacing, setReplacing] = useState(false);
   const { busy, error, run } = useAction();
-  const { reload } = useAccounts();
+  const { reload, apply } = useAccounts();
+  const [forgetting, setForgetting] = useState(false);
+  const [forgotten, setForgotten] = useState(false);
+  const readButton = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  // The button takes focus only once the action ends and enables it again.
+  useEffect(() => {
+    if (busy !== null || !refocus.current) return;
+    refocus.current = false;
+    readButton.current?.focus();
+  }, [busy]);
 
   useEffect(() => {
     void run('load', async () => setKey(await accountsApi.nasKey(account.id)));
@@ -109,28 +119,74 @@ function NasSetup({ account }: { account: AccountView }) {
         <strong>Trust the NAS&rsquo;s host key</strong>
         <p className="hint">ACC refuses to sign in until the NAS shows the key that you trusted here. Reading the key never trusts it.</p>
         <div className="actions">
-          <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void run('scan', async () => setHostKey(await accountsApi.hostKey(account.id)))}>
+          <button
+            type="button"
+            ref={readButton}
+            className="btn btn-sm"
+            disabled={busy !== null}
+            onClick={() =>
+              void run('scan', async () => {
+                setForgotten(false);
+                setForgetting(false);
+                setHostKey(await accountsApi.hostKey(account.id));
+              })
+            }
+          >
             {busy === 'scan' ? 'Reading…' : 'Read the host key'}
           </button>
+          {hostKey?.pinned && !forgetting && (
+            <button type="button" className="btn btn-sm btn-quiet" disabled={busy !== null} onClick={() => setForgetting(true)}>
+              Forget the trusted key
+            </button>
+          )}
         </div>
+        {forgetting && (
+          <div className="decision">
+            <p>ACC can&rsquo;t sign in to this NAS until you trust a host key again.</p>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={busy !== null}
+                onClick={() =>
+                  void run('forget', async () => {
+                    apply(await accountsApi.forgetHostKey(account.id));
+                    setHostKey(null);
+                    setForgetting(false);
+                    setForgotten(true);
+                    refocus.current = true;
+                  })
+                }
+              >
+                Forget the key
+              </button>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setForgetting(false)}>
+                Keep the key
+              </button>
+            </div>
+          </div>
+        )}
         <div aria-live="polite" className="account-live">
-          {hostKey && <p className={hostKey.ok ? 'saved-note' : hostKey.status === 'no-key' ? 'hint' : 'error'}>{hostKey.message}</p>}
+          {forgotten && <p className="saved-note">ACC forgot the host key. Read it again to trust the key that the NAS shows now.</p>}
+          {hostKey && (
+            <p className={hostKey.ok ? 'saved-note' : hostKey.status === 'no-key' ? 'hint' : 'error'}>
+              {/* The server's sentence for a new key sends Dave to Settings, and he may be here from the setup screen. */}
+              {hostKey.status === 'no-key' && scanned
+                ? `ACC trusts no host key for this NAS yet. The NAS shows ${scanned.keyType} ${scanned.fingerprint}. Compare it with the key on the NAS, then trust it here.`
+                : hostKey.message}
+            </p>
+          )}
           {scanned && (
-            <>
-              <p>
-                The NAS shows <code className="code-inline">{scanned.keyType}</code> <code className="code-inline">{scanned.fingerprint}</code>.
-              </p>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy !== null}
-                  onClick={() => void run('trust', async () => setHostKey(await accountsApi.trustHostKey(account.id, scanned.fingerprint)))}
-                >
-                  Trust this key
-                </button>
-              </div>
-            </>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={busy !== null}
+                onClick={() => void run('trust', async () => setHostKey(await accountsApi.trustHostKey(account.id, scanned.fingerprint)))}
+              >
+                Trust this key
+              </button>
+            </div>
           )}
         </div>
       </li>
@@ -158,6 +214,8 @@ export function AccountCard({
   const [editing, setEditing] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // A NAS account that is not ready opens its steps. They stay open when a check passes, so nothing moves under Dave.
+  const [showKeys, setShowKeys] = useState(!accountReady(account));
   const [picking, setPicking] = useState(false);
   const terminal = useTerminal();
   const opener = useRef<HTMLElement | null>(null);
@@ -283,14 +341,12 @@ export function AccountCard({
 
       {account.kind === 'nas' &&
         !editing &&
-        (accountReady(account) ? (
-          <details className="preview-details">
+        (
+          <details className="preview-details" open={showKeys} onToggle={(e) => setShowKeys(e.currentTarget.open)}>
             <summary>SSH key and host key</summary>
             <NasSetup account={account} />
           </details>
-        ) : (
-          <NasSetup account={account} />
-        ))}
+        )}
 
       {editing ? (
         <AccountForm

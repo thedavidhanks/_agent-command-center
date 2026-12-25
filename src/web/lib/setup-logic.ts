@@ -96,8 +96,8 @@ export const STEP_STATE_LABEL: Record<StepState, string> = {
   skipped: 'Skipped',
   checking: 'Checking',
 };
-/** A step that Dave can't open yet does not need him yet, so the list does not say so. */
-export const stepLabel = (state: StepState, open: boolean): string => (!open && state === 'needs-you' ? 'Not yet' : STEP_STATE_LABEL[state]);
+/** A step that Dave can't open yet neither needs him nor failed him, even when a blocked add already ran its check. */
+export const stepLabel = (state: StepState, open: boolean): string => (!open && (state === 'needs-you' || state === 'failed') ? 'Not yet' : STEP_STATE_LABEL[state]);
 
 export function stepState(status: SetupStatus, step: SetupStepId, facts: SetupFacts, running: ReadonlySet<ReadinessCheckId>): StepState {
   const checks = stepChecks(status, step);
