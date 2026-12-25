@@ -18,6 +18,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/server/app.js';
 import { encodeRecordFolderName } from '../src/server/claude-records.js';
 import { createContext, type AppContext } from '../src/server/context.js';
+import { saveLiveProvider } from './helpers/live-provider.js';
 import { readSdkManifest } from '../src/server/sessions/binary.js';
 import { CliDockerClient } from '../src/server/sessions/docker.js';
 import { StaticRuntimeProvider, type RuntimeHandle } from '../src/server/sessions/runtime-port.js';
@@ -89,6 +90,7 @@ describe.skipIf(!LIVE)('live history in a throwaway container', () => {
       },
       sessions: { runtime: new StaticRuntimeProvider(handle), docker: dockerClient, extraOptions: { maxTurns: 3 } },
     });
+    saveLiveProvider(ctx);
     app = await buildApp(ctx);
     await addProjects(ctx, ['demo']);
     projectId = ctx.store.getByRelPath('demo')!.id;

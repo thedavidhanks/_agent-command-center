@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
+import { saveLiveProvider } from './helpers/live-provider.js';
 import type { ServerEvent } from '../src/shared/events.js';
 import type { Prompt } from '../src/shared/sessions.js';
 import { readSdkManifest } from '../src/server/sessions/binary.js';
@@ -96,6 +97,7 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
       },
       sessions: { runtime: new StaticRuntimeProvider(handle), extraOptions: { maxTurns: 6 } },
     });
+    saveLiveProvider(ctx);
     ctx.bus.subscribe((e) => events.push(e));
     app = await buildApp(ctx);
     await addProjects(ctx, ['demo']);
