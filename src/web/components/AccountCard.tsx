@@ -168,7 +168,14 @@ function NasSetup({ account }: { account: AccountView }) {
         )}
         <div aria-live="polite" className="account-live">
           {forgotten && <p className="saved-note">ACC forgot the host key. Read it again to trust the key that the NAS shows now.</p>}
-          {hostKey && <p className={hostKey.ok ? 'saved-note' : hostKey.status === 'no-key' ? 'hint' : 'error'}>{hostKey.message}</p>}
+          {hostKey && (
+            <p className={hostKey.ok ? 'saved-note' : hostKey.status === 'no-key' ? 'hint' : 'error'}>
+              {/* The server's sentence for a new key sends Dave to Settings, and he may be here from the setup screen. */}
+              {hostKey.status === 'no-key' && scanned
+                ? `ACC trusts no host key for this NAS yet. The NAS shows ${scanned.keyType} ${scanned.fingerprint}. Compare it with the key on the NAS, then trust it here.`
+                : hostKey.message}
+            </p>
+          )}
           {scanned && (
             <div className="actions">
               <button

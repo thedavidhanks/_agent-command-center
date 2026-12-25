@@ -867,6 +867,7 @@
   margin-top: var(--s-1);
 }
 /* Fields side by side start at the same height. */
+.start-form .field-row > .field,
 .new-grid > .panel .field-row > .field,
 .new-grid > .panel .form-grid > .field {
   margin-top: 0;

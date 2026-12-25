@@ -274,7 +274,7 @@ export function ProviderSection() {
             <p>A change applies to new sessions. A conversation that already runs keeps its provider until its Claude process restarts.</p>
             <p>A project with its own setup keeps it. A project that ACC created keeps its own Vertex project too. It already names that project in its own Claude settings.</p>
             <p>ACC rebuilds each idle ACC container with the new values.</p>
-            <p>ACC&rsquo;s own calls, such as the indexer and the judge, still use the Vertex project from ACC&rsquo;s own container.</p>
+            <p>ACC&rsquo;s own calls, such as the indexer and the judge, use the new values on their next call.</p>
           </div>
           <div className="actions form-grid-actions">
             <button type="submit" className="btn" disabled={busy} data-testid="provider-save">

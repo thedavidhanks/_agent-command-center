@@ -44,6 +44,9 @@ describe('the setup steps', () => {
     expect(stepState(make({ provider: 'unchecked' }), 'provider', facts, idle)).toBe('needs-you');
     expect(stepLabel('needs-you', true)).toBe('Needs you');
     expect(stepLabel('needs-you', false)).toBe('Not yet');
+    expect(stepLabel('failed', false)).toBe('Not yet');
+    expect(stepLabel('failed', true)).toBe('Failed');
+    expect(stepLabel('done', false)).toBe('Done');
   });
 
   it('shows an image build on the server as in progress', () => {
