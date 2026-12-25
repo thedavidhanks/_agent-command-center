@@ -140,6 +140,7 @@ export class RuntimeManager {
   private readonly active = new Map<number, Set<string>>();
   private timer: NodeJS.Timeout | null = null;
   private sweeping = false;
+  private runnerBuild: Promise<void> | null = null;
 
   constructor(private readonly opts: RuntimeManagerOptions) {
     this.store = new RuntimeStore(opts.db);
@@ -504,8 +505,13 @@ export class RuntimeManager {
     return { ...(this.opts.extraLabels ?? {}) };
   }
 
-  /** Builds the acc-runner base image (spec section 6.4, item 3). */
-  async buildRunner(): Promise<void> {
+  /** Builds the acc-runner base image (spec section 6.4, item 3). Calls that overlap share one build. */
+  buildRunner(): Promise<void> {
+    this.runnerBuild ??= this.buildRunnerNow().finally(() => (this.runnerBuild = null));
+    return this.runnerBuild;
+  }
+
+  private async buildRunnerNow(): Promise<void> {
     const dockerfile = path.join(this.opts.runnerContextDir, 'Dockerfile');
     if (!existsSync(dockerfile)) throw new RuntimeError(`The acc-runner Dockerfile is missing at ${dockerfile}.`);
     const args = ['build', '--tag', this.opts.baseImage, '--label', `${LABELS.kind}=acc-runner`];

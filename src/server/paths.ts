@@ -72,7 +72,7 @@ export function hostPathsEqual(a: string, b: string): boolean {
 
 export class PathTranslator {
   readonly containerRoot: string;
-  readonly host: HostRoot | null;
+  private hostRoot: HostRoot | null = null;
 
   /**
    * @param containerRoot The workspace inside the app container, such as /workspace.
@@ -80,7 +80,21 @@ export class PathTranslator {
    */
   constructor(containerRoot: string, hostWorkspaceDir: string | null) {
     this.containerRoot = path.posix.resolve(containerRoot);
-    this.host = hostWorkspaceDir ? normalizeHostWorkspaceDir(hostWorkspaceDir) : null;
+    this.setHost(hostWorkspaceDir);
+  }
+
+  /** The workspace on the host, or null while ACC does not know it. */
+  get host(): HostRoot | null {
+    return this.hostRoot;
+  }
+
+  /**
+   * Changes the host path of the workspace. Every service shares one
+   * translator, so a path that the setup check detects works at once, without
+   * a restart (Phase 8 spec section 4.3, step 0, item 2).
+   */
+  setHost(hostWorkspaceDir: string | null): void {
+    this.hostRoot = hostWorkspaceDir ? normalizeHostWorkspaceDir(hostWorkspaceDir) : null;
   }
 
   /** Path relative to the workspace, with forward slashes, or null when outside it. */
