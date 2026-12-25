@@ -16,3 +16,4 @@
 !src/
 !deploy/claude-bins.mjs
 !deploy/entrypoint.sh
+!containers/acc-runner/

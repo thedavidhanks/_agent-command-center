@@ -147,7 +147,18 @@
 
 	"customizations": {
 		"vscode": {
-			"extensions": ["anthropic.claude-code"]
+			"extensions": ["anthropic.claude-code"],
+			// These become the container's Remote settings, which override the
+			// host's User settings. The host's User settings may name a
+			// claudeProcessWrapper, such as a claude-wrapper script that exists
+			// only on the host. Inside the container that name is not found,
+			// and the Claude extension fails with "spawn ENOENT". The container
+			// needs no wrapper, because containerEnv and .env already supply
+			// the Vertex settings, so the extension runs the claude CLI that the
+			// claude-code feature installs.
+			"settings": {
+				"claudeCode.claudeProcessWrapper": "claude"
+			}
 		}
 	},
 

@@ -144,6 +144,9 @@ RUN chmod 755 /opt/acc/entrypoint.sh
 COPY --from=build /app/package.json /opt/acc/app/package.json
 COPY --from=build /app/node_modules /opt/acc/app/node_modules
 COPY --from=build /app/dist /opt/acc/app/dist
+# The server builds the acc-runner base image from this folder (spec section
+# 6.4, item 3). It looks for it under the app root, beside dist.
+COPY containers/acc-runner /opt/acc/app/containers/acc-runner
 
 USER vscode
 
