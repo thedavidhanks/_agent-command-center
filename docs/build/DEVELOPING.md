@@ -110,7 +110,7 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ACC_PORT` | by instance | Overrides the port. |
 | `ACC_LISTEN_HOST` | `127.0.0.1` | The listen address. Only `127.0.0.1` and `0.0.0.0` are accepted. `0.0.0.0` needs the next variable and a container (see "Daily instance"). |
 | `ACC_PUBLISHED_ON_HOST_LOOPBACK` | none | Set it to `1` only in a container whose port Docker publishes on the host's `127.0.0.1` alone. |
-| `ACC_SELF_CONTAINER` | the hostname | The name or ID of the app's own container. The listen check runs `docker inspect` on it. |
+| `ACC_SELF_CONTAINER` | the hostname | The name or ID of the app's own container. The listen check runs `docker inspect` on it. The setup check of the host path inspects it too, to find the source of the workspace mount. |
 | `ACC_CLAUDE_BIN_DIR` | none | Folder with one Claude binary per Linux platform. The daily image sets `/opt/acc/claude-bin`. |
 | `ACC_DATA_DIR` | `/home/vscode/.local/share/agent-command-center` | Folder for the SQLite file `acc-<instance>.db`. |
 | `ACC_PRIVATE_DEFAULTS` | `<ACC_DATA_DIR>/private-defaults.json` | The private defaults file. See "Private defaults file" below. |
@@ -119,10 +119,10 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 | `ACC_REPO_DIR` | `<workspace>/_agent-command-center` | ACC's own repo. Its `projects/` folder holds created projects. |
 | `ACC_HOST_CLAUDE_PROJECTS` | `/host/claude-projects` | The host's `~/.claude/projects`, mounted read-only. |
 | `ACC_CLAUDE_CONFIG_PROJECTS` | `$CLAUDE_CONFIG_DIR/projects` | The projects folder of the shared `claude-code-config` volume. ACC only reads it. Without `CLAUDE_CONFIG_DIR`, the default is `/home/vscode/.claude/projects`. |
-| `HOST_WORKSPACE_DIR` | none | Host path of the workspace. The app normalizes a trailing `/..`. |
+| `HOST_WORKSPACE_DIR` | detected | Host path of the workspace. The app normalizes a trailing `/..`. The variable is optional. Without it, ACC detects the path, proves it, and saves it in the `setup.hostWorkspaceDir` setting. A set value wins over the detected one, but ACC still proves it. `deploy/compose.yaml` still needs the variable for the mount itself. |
 | `HOST_USERPROFILE` | none | Host home folder. Later milestones use it. |
-| `ANTHROPIC_VERTEX_PROJECT_ID` | none | Vertex project for the indexer. Without it, indexing records an error and search uses names only. |
-| `CLOUD_ML_REGION` | `global` | Vertex region. |
+| `ANTHROPIC_VERTEX_PROJECT_ID` | none | Default for the default provider's Vertex project. A saved provider and the private defaults file both win over it. On a fresh instance it only pre-fills the setup screen. |
+| `CLOUD_ML_REGION` | `global` | Default for the default provider's Vertex region, under the same rules. |
 | `ACC_WEB_DIST_DIR` | `dist/web` | Folder of the built front end. |
 | `TZ` | none | The container's time zone. The sign-in reminders use it unless the `signin.timeZone` setting names a zone. Without `TZ`, Node uses UTC. |
 | `ACC_HOOK_CONFIG_DIR` | `CLAUDE_CONFIG_DIR`, then `~/.claude` | The `claude-code-config` volume as the app sees it. The dev container hook install writes here after Dave confirms a preview. Tests ignore this variable. |
@@ -132,72 +132,73 @@ The workspace sits on a bind mount from the host, so loading `node_modules` is s
 Tests never use the real data folder.
 Each test builds its own temp folder under the system temp folder.
 
-### Private defaults file (milestone M23, spec section 12, item 70)
+### Private defaults file (milestone M23, and Phase 8 spec section 5.7)
 
-The repo is public, so its code ships only placeholder personal details: a login
-of `your-personal-login`, a name of `Your Name`, an email of `you@example.com`, a
-NAS user of `your-nas-user`, and a Vertex project of `your-gcp-project`.
-Dave's real values never go into a commit. Instead:
+The repo is public, so its code ships no real account. Its only default for the
+Vertex project is the placeholder `your-gcp-project`. Dave's real values never
+go into a commit. Instead:
 
 1. `src/server/settings.ts` exports `loadPrivateDefaults`. At startup,
    `createContext` reads the file at `ACC_PRIVATE_DEFAULTS`, or else
    `<ACC_DATA_DIR>/private-defaults.json`. That folder is the `acc-data` or
    `acc-data-dev` Docker volume (section 6.18), never a bind mount, so nothing
    in it can be committed by accident.
-2. A missing file is normal. Every setting then keeps its placeholder default.
-3. A file that exists becomes the default for any setting Dave has not saved
-   on a settings page. A value Dave already saved always wins, both over the
-   file and over the placeholder, so existing installs keep working.
-4. A file with the wrong shape logs one warning and is ignored. ACC never
-   crashes on a bad file; it falls back to the placeholder defaults.
-5. ACC validates the file's shape and ignores unknown keys, so the file can
-   grow across releases without a migration.
+2. A missing file is normal. The setup screen then starts with empty forms.
+3. A file with the wrong shape logs one warning and is ignored. ACC never
+   crashes on a bad file.
+4. ACC ignores unknown keys, so the file can grow across releases without a
+   migration.
+5. Under Vitest, ACC never reads the file. A test passes `privateDefaults` to
+   `createContext` instead.
 
-The file's JSON shape, with placeholder values Dave would replace with his own:
+The file's JSON shape, with placeholder values:
 
 ```json
 {
-  "accounts": {
-    "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
-    "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
-  },
-  "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
-  "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
+  "accounts": [
+    { "kind": "github", "label": "Personal", "login": "your-personal-login", "commitName": "Your Name", "commitEmail": "you@example.com" },
+    { "kind": "bitbucket", "label": "Team", "email": "you@work.example", "workspace": "your-workspace", "projectKey": "KEY", "commitName": "Your Name", "commitEmail": "you@work.example" },
+    { "kind": "nas", "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace", "commitName": "Your Name", "commitEmail": "you@example.com" },
+    { "kind": "asana", "label": "Tasks", "workspaceGid": "1234567890" }
+  ],
+  "ownerMap": { "your-personal-login": "Personal", "your-workspace": "Team" },
   "vertexProjectId": "your-gcp-project"
 }
 ```
 
-Every field is optional. `ownerMap` extends `accounts.ownerMap` (spec section
-6.10, item 2), the map of GitHub and Bitbucket owners that suggest a new
-project's account. `vertexProjectId` becomes
-`sessions.defaultProvider.env.ANTHROPIC_VERTEX_PROJECT_ID`, the default
-provider's Vertex project (spec section 6.14, item 2).
+Every top-level key is optional. A list entry needs only its `kind`.
 
-`parsePrivateDefaults()` reads only the named fields of each nested object
-(`accounts.<account>.login`, `.name`, `.email`; `nas.host`, `.user`, `.port`,
-`.basePath`) and drops anything else, so an unknown nested key never reaches
-the merged settings. `src/server/accounts/identity-settings.ts`'s
-`cleanIdentityPatch()` applies the same rule to a PUT body.
+1. `accounts` is a list with any number of entries of each kind.
+   1. The parser keeps only the fields that the example shows for each kind.
+   2. The file never holds a token. The parser drops a `token` key like any other unknown key.
+2. `ownerMap` maps a GitHub or Bitbucket owner to the label of an account.
+   1. `AccountsService.ownerMap()` turns each label into an account ID. It ignores case.
+   2. When a GitHub and a Bitbucket account share the label, the GitHub account wins.
+   3. An entry whose label no account has is left out.
+   4. The file's map counts only until Dave saves an owner map in Settings.
+3. `vertexProjectId` becomes the default of
+   `sessions.defaultProvider.env.ANTHROPIC_VERTEX_PROJECT_ID` (spec section
+   6.14, item 2).
 
-Settings has its own Accounts section, which reads and writes these same
-values on a running instance through `GET /api/settings/accounts`,
-`PUT /api/settings/accounts/:account`, and `PUT /api/settings/accounts/owner-map`.
-A value saved there is the same "a saved value always wins" row as a value
-saved anywhere else on Settings. `GET /api/settings/placeholders` reports
-which values that matter — the two identities, the NAS host and user when some
-project uses a NAS (`ssh://`) remote, and the Vertex project ID — are still the
-ship-time placeholder; Settings and Home both show its `messages` in a banner
-when `hasWarning` is true, so an instance upgraded from before this milestone
-does not silently run on fake values. Every consumer of `accounts.identities`
-that would hand a placeholder login or a placeholder commit name and email to
-a real action refuses instead of running with the fake value: `gh` for a
-running task or session, creation's `gh repo create` and its `git config
-user.name`/`user.email`, and cloning a project by its GitHub origin. A session
-or an ACC container gets no `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` at all while
-an account's identity is still the placeholder, so a commit refuses with
-git's own "Please tell me who you are" instead of committing as "Your Name
-<you@example.com>". See "Accounts, the owner map, and the placeholder
-warning" below for the full list and the reasoning behind each decision.
+The older shape from milestone M23 still works.
+
+1. `accounts` may be an object with `personal` and `work`, each with `login`,
+   `name`, and `email`. ACC reads them as two GitHub entries with the labels
+   "Personal" and "Work".
+2. A top-level `nas` object with `host`, `user`, `port`, and `basePath` counts as
+   a NAS entry, unless the list already has one.
+
+On a fresh instance, the file only fills in forms.
+
+1. `AccountsService.prefills()` returns the entries as form values. It leaves
+   out a placeholder GitHub login and every account that already exists.
+2. `GET /api/setup/status` returns them in `prefill`, next to the Vertex
+   project ID and region.
+3. ACC saves nothing until Dave confirms a form. The file never creates an
+   account on a fresh instance, and the provider check waits until Dave has
+   saved the project ID and region.
+4. An instance from before Phase 8 differs. Its one-time conversion also reads
+   the file for values that Dave never saved, and it can refuse to start without them. See "The account conversion" below.
 
 ## Layout
 
@@ -224,19 +225,26 @@ warning" below for the full list and the reasoning behind each decision.
    17. `sessions/` runs conversations (spec section 6.6). Its parts are listed below.
    18. `prompts/` holds the prompt broker and the baseline deny check (spec section 6.7).
    19. `catalog/` holds the catalog scanner, the catalog store, permission bundles, and rule validation (spec section 6.12).
-   20. `creation/` holds project creation, the NAS key and settings, and the SSH, GitHub, and push executors (spec section 6.11).
+   20. `creation/` holds project creation, the NAS keys and host keys, and the SSH, GitHub, and push executors (spec section 6.11).
    21. `project-settings/` holds the project settings page and its file diff (spec section 6.12, items 4 and 5).
-   22. `asana/` holds the read-only Asana client, its token file, and its routes (spec section 6.10, items 8 to 10).
+   22. `asana/` holds the read-only Asana client, its service, and the task routes (spec section 6.10, items 8 to 10).
    23. `hook/` holds the app side of the outside-session hook: its service, routes, cwd mapping, and install plans (spec section 6.7, items 6 to 15).
    24. `history/` lists host conversations and runs the VS Code handoff (spec section 6.15). The section "Host conversations and the VS Code handoff" below describes it.
    25. `review/` holds warning signs, Went wrong flags, the judge and its schedule, proposed changes, and the Review page's data (spec sections 6.19 and 6.20, items 1 and 3).
    26. `usage/` fills in helper usage records, decides what happened after each helper call, and writes task records (spec section 6.20, items 12 and 13).
    27. `trials/` holds the advisor, agent suggestions, agent trials, Apply, and the adopted agents' live numbers (spec section 6.20, items 14 to 32).
+   28. `accounts/` holds the accounts, their login volumes and token files, the account conversion, and the model and provider settings.
+       The section "Accounts (Phase 8)" below describes it.
+   29. `bitbucket/` holds the Bitbucket client, its token service, and the Bitbucket login volumes.
+   30. `setup/` holds the readiness checks, the host path proof, and the guard on the routes that add a project.
+       The section "Setup and readiness (Phase 8)" below describes it.
+   31. `vertex-target.ts` names the Vertex project and region of ACC's own Claude calls.
 2. `src/shared/` holds types that the server and the browser share.
    `alerts.ts` holds the alert types and the pure ordering functions of the "needs you" list.
    `events.ts` defines the event bus. A module adds events by augmenting `ServerEventMap`.
    `tasks.ts` defines the task, git, and worktree types and adds the task events.
    `catalog.ts`, `creation.ts`, and `asana.ts` hold the Phase 3 types for the browser.
+   `account-model.ts` and `setup.ts` hold the account and setup types of Phase 8. `accounts.ts` holds only the model and provider settings.
 3. `src/web/` holds the React front end. The section "Front end (milestone M7)" lists its parts.
 4. `deploy/` holds the daily instance's image, compose file, entrypoint, and smoke test.
    `docs/build/DAILY.md` explains how to run it.
@@ -303,7 +311,8 @@ The command keeps running in the container.
 2. `sessions.defaultProvider` holds the default provider's variables and model.
 3. `sessions.subagentModel` sets `CLAUDE_CODE_SUBAGENT_MODEL`. The alias `sonnet` maps to `models.sonnet`.
 4. `sessions.modelGuidance` replaces ACC's default helper-model guidance when it is not empty.
-5. `accounts.identities` holds the GitHub login, commit name, and commit email for each account.
+5. The commit name and email and the GitHub login come from the project's version-control account in the `accounts` table, not from a setting.
+   A session of a project without an account gets no token and no commit identity.
 
 ### Conversation and prompt API
 
@@ -671,6 +680,8 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
    It also adds advisor runs, agent suggestions, trials, trial cases, trial runs, and adopted agents.
    It rebuilds `findings` so that the source `adoption` is allowed. The rebuild keeps every reference to a finding.
    Its last step changes the built-in "trial-safe" bundle's `Glob` and `Grep` rules to `Glob(./**)` and `Grep(./**)`. It keeps the bundle's description and Dave's other rules.
+10. `013_accounts.sql` adds the `accounts` table and the two account columns of `projects`.
+    `accounts/migrate.ts` then converts the older data. See "The account conversion" below.
 
 ## Model IDs on Vertex
 
@@ -688,7 +699,7 @@ The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `mo
 1. `GET /api/health` returns the instance and version.
 2. `GET /api/projects` lists the projects that Dave added and has not removed.
 3. `GET /api/projects/:id` returns one project.
-4. `PATCH /api/projects/:id` edits `description`, `keywords`, `descriptionLocked`, or `account`.
+4. `PATCH /api/projects/:id` edits `description`, `keywords`, or `descriptionLocked`.
    An edit to the description or keywords locks them against the indexer (spec section 6.3, item 5).
 5. `GET /api/search?q=` searches with FTS5 and ranks by bm25.
    Every word must match first. If nothing matches every word, any word may match.
@@ -725,7 +736,9 @@ Import types from `src/shared/runtime.ts` and helpers from `src/server/runtime/i
 7. `stop(projectId, { force })` stops a container within the safety rules below.
 8. `status(projectId)` returns what the project page shows.
 9. `checkCapability(projectId)` runs the capability check on the repo's own dev container now.
-10. `identities()` reads `accounts.identities` from Settings and returns each account's GitHub login, commit name, and commit email (milestone M23, spec section 12, item 70). `ghVolumeFor()` gives each account's login volume. Nothing hardcodes a login or a commit identity; the repo ships only placeholders for `accounts.identities`, which a private defaults file or the Settings page's Accounts section can replace (see "Private defaults file" below).
+10. `accountOf(project)` returns the project's version-control account, or null for none. An account that no longer fits the remote also gives null.
+    `loginMount(account)` in `runtime/constants.ts` gives the one login volume that the project's container mounts.
+    A NAS account has no such volume, because its key stays in ACC's own container.
 
 A `RuntimeHandle` has these fields.
 
@@ -753,7 +766,7 @@ A `RuntimeHandle` has these fields.
    2. `run()` runs a command in the project's container.
       A `gh` command runs as the project's own account (spec sections 6.10 and 6.13, item 1.3).
       The shell in the container reads the token with `gh auth token --user <login>` and passes it as `GH_TOKEN`, so the token never leaves the container.
-      A project with the account "none" gets a 503 error instead.
+      A project without a GitHub account gets a 503 error instead.
 3. `connectRuntimeEvents()` subscribes to two events.
    1. `task.created` starts the task's container in the background (spec section 12, item 39). A failure is logged and never thrown.
    2. `runtime.ready` runs `auth.monitor.beforeFirstConversation()` in the new container (spec section 6.8, item 2).
@@ -781,7 +794,7 @@ A `RuntimeHandle` has these fields.
    When git reports dubious ownership, the manager adds a `safe.directory` entry.
 4. An ACC container is named `acc-<slug>` by the daily instance and `acc-dev-<slug>` by the development instance.
    It runs from `acc-runner`, or from a project image when the project has a template or add-ons.
-   It mounts only the project folder, the two shared volumes, one GitHub volume for the project's account, and the host's global `CLAUDE.md` and `style-examples.md` read-only.
+   It mounts only the project folder, the two shared volumes, at most one login volume (the one of the project's own GitHub or Bitbucket account), and the host's global `CLAUDE.md` and `style-examples.md` read-only.
    It mounts an empty volume over each nested project.
 5. The capability check returns seven items with pass, warn, or fail.
    The first five are the items in spec section 6.4.
@@ -796,9 +809,11 @@ A `RuntimeHandle` has these fields.
    Any other running container counts as attached to VS Code, so ACC never stops it.
 3. The idle timer stops an ACC-started container 30 minutes after its last conversation goes idle.
    It skips any container where VS Code server processes run.
-4. A definition file can add only the `sf-config` and `bitbucket-config` volumes.
-   The core mounts always come from code.
-5. The Salesforce template and the Bitbucket add-on need a work project.
+4. A definition file can add only the `sf-config` volume. The core mounts always come from code.
+   ACC drops an older definition's mount of a shared Bitbucket login, because a login comes only from the project's own account.
+5. Any project may use the Salesforce template and each add-on. Dave confirmed this for Salesforce on 2026-12-25.
+   A Bitbucket project gets its login without the Bitbucket add-on, which now only prepares the folder.
+6. A container that still mounts another account's login never serves a project. ACC replaces it, or refuses it with a reason when the container is in use.
 
 ### Container definitions
 
@@ -1124,10 +1139,14 @@ It checks these things.
 4. git is 2.48 or later. Node 22, gh, gcloud, the devcontainer CLI, buildx, and compose run.
 5. `TZ` reaches the container.
 6. All four Claude binaries match the manifest, and the native binary runs.
-7. The app adds the fixture project by its folder through the preview and confirm routes, which proves that the workspace bind mount works.
-8. The host's `CLAUDE.md` is mounted read-only.
-9. A saved setting survives a container restart and a new container.
-10. The server refuses to start when its port is published on `127.0.0.2`, and it refuses `0.0.0.0` without the flag.
+7. A fresh instance is not set up, and its system checks pass.
+8. The preview route reads the fixture project, which proves that the workspace bind mount works.
+   Adding the project answers 409 and names the provider and version control checks, because the test has no login.
+9. The host's `CLAUDE.md` is mounted read-only.
+10. A saved setting survives a container restart and a new container.
+11. With an empty `HOST_WORKSPACE_DIR` in the container, ACC detects the host path, proves it, and uses it without a restart.
+    The path survives a restart, and the proof leaves no container behind.
+12. The server refuses to start when its port is published on `127.0.0.2`, and it refuses `0.0.0.0` without the flag.
 
 Use `--skip-build` to reuse an image, `--keep` to leave everything running, and `--cleanup-only` to remove what a kept run left.
 
@@ -1159,15 +1178,15 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
    It writes `containers/<slug>/` through the runtime manager's `setDefinition`, after the creation preview showed the files.
 5. A GitHub repo needs its own confirmation.
    The create call must send `confirmGitHubRepo` with the exact `owner/name` from the preview (spec section 6.11, item 5).
-6. A project can use only its own account's GitHub login. A personal project can't pick the work GitHub remote.
+6. A project can use only its own accounts. The version-control account must be of the kind that the project's remote needs (Phase 8 spec section 5.4).
 7. ACC pushes once, to send a created project's first commit. It never pushes on a schedule (spec section 6.11, item 7).
 8. ACC's own container runs the NAS command, `gh repo create`, and the first push.
-   For GitHub, it reads only the chosen account's token with `gh auth token --user <login>` and passes it as `GH_TOKEN`.
+   For GitHub, it reads only the token of the project's own account with `gh auth token --user <login>` and passes it as `GH_TOKEN`.
    The token never appears on a command line or in a log.
 9. The catalog stores only the names of an MCP server's env variables and headers, never their values.
    A created project's `.mcp.json` gets `${NAME}` placeholders instead.
 10. The Asana client can send only GET requests. Its fetch wrapper throws before the network for any other method or any body (CLAUDE.md rule 7).
-11. Asana tokens live in `<data dir>/asana-tokens.json` with mode 600, never in SQLite (spec section 6.10, item 9). No route returns a token.
+11. Asana tokens live, keyed by account ID, in `<data dir>/asana-tokens.json` with mode 600, never in SQLite (spec section 6.10, item 9). No route returns a token.
 
 ### Catalog and bundles API (spec section 6.12, items 1 to 3)
 
@@ -1201,14 +1220,15 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
 ### Project creation API (spec section 6.11)
 
 1. `POST /api/creation/preview` takes the creation form and returns `{ preview }`. It writes nothing.
-   1. The form holds `name`, `slug` (optional), `description`, `instructions`, `kind` (`code` or `topic`), and `account` (`personal` or `work`).
-   2. It also holds `remote` (`nas`, `github-personal`, or `github-work`), `template` (`none`, `node`, `python`, or `salesforce`), and `addons`.
+   1. The form holds `name`, `slug` (optional), `description`, `instructions`, `kind` (`code` or `topic`), `vcAccountId`, and `asanaAccountId`.
+   2. It also holds `remote` (`github`, `bitbucket`, or `nas`), `template` (`none`, `node`, `python`, or `salesforce`), and `addons`.
    3. It also holds `catalogItems` (catalog keys) and `bundles` (names or IDs).
    4. The preview lists every file with its contents, every git command, the remote and its commands, the push, and the container definition.
    5. It also holds `enabledPlugins`, `mcpServers`, the merged `permissions`, plain-English `actions`, `warnings`, `problems`, and `planKey`.
 2. Only approved catalog items may be chosen. A skill, an agent, or a plugin's MCP server enables its plugin, and that plugin must be approved too.
    A user-level MCP server goes into `.mcp.json`.
-3. The Salesforce template and the Bitbucket add-on need a work project (spec section 6.4, item 5).
+3. Creation needs a version-control account of the remote's kind with a commit name and email, because ACC pushes the first commit with it.
+   The Asana account is optional. Any project may use the Salesforce template.
 4. `POST /api/creation` takes the form plus `planKey`, and `confirmGitHubRepo` for a GitHub remote.
    1. It answers 409 with `{ error, preview }` when the preview has problems or the plan changed.
    2. It answers 400 when a GitHub remote lacks the matching `confirmGitHubRepo`.
@@ -1217,50 +1237,46 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
    5. Each step is `files`, `git`, `remote`, `push`, `index`, or `definition`, with `ok` and a full-sentence `message`.
    6. A failed remote or push leaves a `partial` project with its files and first commit. The push is skipped when the remote failed.
 5. Creation writes `CLAUDE.md`, `.claude/settings.json`, `.gitignore`, and `.mcp.json` when MCP servers were chosen. It writes no `.devcontainer/`.
-6. The repo gets a local `user.name` and `user.email` for the account (spec section 2, item 5) and one commit on `main`.
+6. The repo gets a local `user.name` and `user.email` from the version-control account (spec section 2, item 5) and one commit on `main`.
 7. A NAS remote is `ssh://<user>@<host>[:<port>]<base>/<slug>.git`. The NAS command stops when that folder exists.
 8. `GET /api/creation` lists creation records, newest first.
 9. The bus carries `project.created`.
 
-### NAS settings API (spec section 6.11, item 5)
+### NAS keys (spec section 6.11, item 5, and Phase 8 spec section 5.3, item 3)
 
-1. `GET /api/settings/nas` returns `{ settings, key }`.
-   The settings default to host `your-nas-host`, user `your-nas-user`, port 22, and base path `/volume1/git-workspace`, unless a private defaults file or a saved setting overrides them (see "Private defaults file" below).
-   `key` holds `exists`, `privateKeyPath`, `publicKey`, and `fingerprint`. The private key never leaves the server.
-2. `PUT /api/settings/nas` changes `host`, `user`, `port`, or `basePath`. Values that could break an SSH command give a 400 response.
-3. `POST /api/settings/nas/key` generates an ed25519 key and answers 201 with `{ key }`.
-   An existing key gives a 409 response unless the body is `{ "replace": true }`.
-   ACC writes the key with Node's crypto in OpenSSH's format, so it needs no `ssh-keygen`.
-4. `POST /api/settings/nas/test` signs in over SSH and checks git and the base path.
-   It returns `{ result }` with `ok`, `message`, `gitVersion`, `basePathExists`, and `setupSteps`.
-   A failed test lists the steps to enable SSH and the Git Server package on the Synology.
+Each NAS is an account. The account routes save its host, user, port, and base path, and they make its key.
+
+1. Each account has its own key folder, `<ACC_SSH_DIR>/acc-nas-<account ID>/`. Dave confirmed this on 2026-12-25.
+   An account that came from the older settings keeps its files in `ACC_SSH_DIR` itself.
+2. ACC writes the ed25519 key with Node's crypto in OpenSSH's format, so it needs no `ssh-keygen`. The private key never leaves the server.
+3. An existing key gives a 409 response unless the body is `{ "replace": true }`.
+4. Values that could break an SSH command give a 400 response.
+5. The account's check signs in over SSH and checks git and the base path.
+   A failed check lists the steps to enable SSH and the Git Server package on the Synology.
 
 ### NAS host key pinning (milestone M23, spec section 12, item 73)
 
 ACC never accepts a NAS host key on its own (Dave's decision of 2026-12-23,
-"remember it"). Dave checks the key once in Settings and trusts it. After
-that, every SSH command ACC makes to the NAS, the connection test, the
+"remember it"). Dave checks the key once on the account's card and trusts it.
+After that, every SSH command ACC makes to the NAS, the account check, the
 bare-repo create, the first push, and a volume clone, refuses to run unless
 the NAS still offers that exact key. The trusted key lives as one
-`known_hosts` line in `<ACC_SSH_DIR>/acc_known_hosts`, next to ACC's own NAS
-key, never in SQLite.
+`known_hosts` line in `acc_known_hosts`, next to the account's own key, never
+in SQLite.
 
-1. `GET /api/settings/nas/host-key` returns `{ pinned }`, the trusted key
-   (`keyType`, `fingerprint`, `line`) or `null` when nothing is pinned yet.
-2. `POST /api/settings/nas/host-key/check` runs `ssh-keyscan` against the
-   configured host and port and returns `{ result }`. `result.status` is one
-   of `no-key`, `match`, `changed`, or `scan-failed`; `result.ok` is `true`
-   only for `match`. A changed key names both the old and the new
-   fingerprint. Checking never changes what ACC trusts.
-3. `POST /api/settings/nas/host-key/trust` scans again and saves whatever key
-   the NAS offers right now as the trusted one.
-4. `DELETE /api/settings/nas/host-key` removes the trusted key, so the next
+1. `GET /api/accounts/:id/host-key` runs `ssh-keyscan` against the account's
+   host and port. Its `status` is one of `no-key`, `match`, `changed`, or
+   `scan-failed`, and `ok` is `true` only for `match`. A changed key names both
+   the old and the new fingerprint. Checking never changes what ACC trusts.
+2. `POST` on the same path takes the `fingerprint` that Dave saw. ACC scans
+   again and answers 409 when the NAS now offers another key.
+3. A change of the account's host or port removes the trusted key, so the next
    NAS action needs a fresh check and trust.
-5. Every real SSH command goes through `NasService.requireTrustedHostKey()`
+4. Every real SSH command goes through `NasConnection.requireTrustedHostKey()`
    first, which throws with the same message `checkHostKey()` would show, so
    a missing or changed key surfaces as a clear step failure instead of a raw
    SSH error.
-6. `executors.ts`'s `sshOptions()` uses `StrictHostKeyChecking=yes` with that
+5. `executors.ts`'s `sshOptions()` uses `StrictHostKeyChecking=yes` with that
    same `acc_known_hosts` file, for both the connection test and ACC's own
    git push. The volume clone (milestone M19, which runs inside a throwaway
    container) gets the trusted line on stdin ahead of the private key and
@@ -1271,7 +1287,7 @@ key, never in SQLite.
 1. `GET /api/projects/:id/settings` returns `{ settings }`.
    1. It holds the parsed `.claude/settings.json`, `.claude/settings.local.json` (read-only), `.mcp.json`, and `CLAUDE.md`.
    2. It holds the installed plugins with their skills and agents, the project's own skills and agents, and the MCP servers.
-   3. It holds the permissions, the provider, the account, the GitHub login, the remote, and the runtime choice.
+   3. It holds the permissions, the provider, the two account IDs, the remote, and the runtime choice.
    4. It holds ACC's project rules, project permission rules, production targets, and the creation record.
    5. Milestone M17 added `GET /api/projects/:id/settings/effective`, which reads the running runtime's effective setup.
 2. `POST /api/projects/:id/settings/preview` takes a change and returns `{ preview }`. It writes nothing.
@@ -1281,7 +1297,7 @@ key, never in SQLite.
 3. `POST /api/projects/:id/settings/apply` takes the same change plus `planKey` and returns `{ preview, written }`.
    It answers 409 with `{ error, preview }` when a file changed since the preview or the preview has problems.
 4. These calls change only ACC's database. Each one returns `changes`, a list of `{ field, before, after }`.
-   1. `PUT /api/projects/:id/settings/account` takes `{ account }`.
+   1. `PUT /api/projects/:id/accounts` takes `{ vcAccountId?, asanaAccountId? }` and returns `{ project }` instead of `changes`. It is one of the account routes.
    2. `PUT /api/projects/:id/settings/provider` takes `{ provider }`. It is null for the default, or `{ kind: "vertex", projectId?, region?, model? }`.
    3. `PUT /api/projects/:id/settings/production-targets` takes `{ targets }`. Each target is `{ kind, value, note? }`, and the kind is `salesforce-org` or `other`.
    4. `GET` and `POST /api/projects/:id/settings/rules` list and add ACC project rules. `PATCH` and `DELETE` on `.../rules/:ruleId` change and remove one.
@@ -1290,21 +1306,17 @@ key, never in SQLite.
 
 ### Asana API (spec section 6.10, items 8 to 10)
 
-1. `GET /api/settings/asana` returns `{ accounts }`. Each account status holds `account`, `configured`, `workspaceGid`, `workspaceName`, `savedAt`, and `lastTest`. No status holds a token.
-2. `PUT /api/settings/asana/:account` with `{ token, workspaceGid? }` saves the token and tests it. It returns `{ account, workspaces }`.
-   ACC picks the workspace itself when the user has exactly one. Otherwise Dave picks one from `workspaces`.
-3. `PUT /api/settings/asana/:account/workspace` with `{ workspaceGid }` stores the workspace.
-4. `POST /api/settings/asana/:account/test` returns `{ ok, userName, workspaces, message }`.
-5. `DELETE /api/settings/asana/:account` removes the token and returns `{ removed: true }`.
-6. `GET /api/asana/tasks?account=work|personal` and `GET /api/projects/:id/asana/tasks` return `{ tasks, workspace }`.
-   Each task is `{ gid, name, notes, url, dueOn, workspaceGid }`. A project uses the workspace of its account.
-7. A project with the account "none" gets a 400 response. A missing token or workspace, or a refused token, gets a 409 response.
+The account routes save and check the tokens. See "Accounts (Phase 8)". The Asana module itself only lists tasks.
+
+1. `GET /api/asana/tasks?account=<account ID>` and `GET /api/projects/:id/asana/tasks` return `{ tasks, workspace }`.
+   Each task is `{ gid, name, notes, url, dueOn, workspaceGid }`. A project uses the workspace of its own Asana account.
+2. A project without an Asana account gets a 400 response. A missing token or workspace, or a refused token, gets a 409 response.
    A task that the token can't see gets a 404 response. ACC answers 503 when Asana fails or can't be reached.
 
 ### Tests
 
 1. `test/catalog.test.ts` covers the scanner, the seed, review states, bundles, and rule validation.
-2. `test/creation.test.ts` covers the creation preview, the plan key, the files, the commit identity, the NAS and GitHub commands, the push, and the NAS key.
+2. `test/creation.test.ts` covers the creation preview, the plan key, the files, the commit identity, the NAS and GitHub commands, and the push. `test/accounts.test.ts` covers the NAS keys.
 3. `test/project-settings.test.ts` covers the settings view, preview and apply, the 409 for a stale plan, and the database-only settings.
 4. `test/asana.test.ts` covers the GET-only client, the token file, and the task start from an Asana task.
 5. Every test uses fixture folders in the system temp folder and fake executors. No test reaches SSH, GitHub, Asana, or a push.
@@ -1612,7 +1624,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    5. The bundles panel lists, creates, edits, and deletes permission bundles. The editor checks the rules with `POST /api/bundles/validate` after each pause in typing.
    6. A built-in bundle, such as "trial-safe", is read-only on this page. The page shows its rules but offers no Edit and no Delete.
 2. `pages/NewProjectPage.tsx` is the new project page at `/projects/new` (spec sections 6.11 and 6.16, item 5).
-   1. The form step applies the account rules as Dave types. A personal project can't pick the work GitHub, and only work projects can pick Salesforce or the Bitbucket login.
+   1. The remote choice decides which accounts the picker offers, because a GitHub, Bitbucket, or NAS remote needs an account of its own kind. Any project can pick the Salesforce template.
    2. The form offers approved plugins and approved user-level MCP servers. It does not offer single skills or agents, because Claude Code turns on whole plugins.
    3. The preview step shows every file with its contents, every git command, the remote and its commands, the first push, and the container definition.
    4. The create button names the folder, the remote, and the single push.
@@ -1644,7 +1656,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
 `test/e2e/server.mjs` injects recording fakes, so the Phase 3 tests can follow a success path without the network.
 
 1. The catalog scans a fixture Claude config folder at `<ACC_E2E_ROOT>/claude`. It holds the `github-workflows`, `impeccable`, and `claude-plugins-official` marketplaces and two user-level MCP servers.
-2. The SSH fake answers the connection test with exit code 255 by default, so the page shows the setup steps.
+2. The SSH fake answers the check of a NAS account with exit code 255 by default, so the page shows the setup steps.
    `POST /__e2e/fakes` with `{ "sshTest": "ok" }` makes the test pass. Every other SSH command succeeds.
 3. The GitHub and push fakes succeed and record their arguments.
 4. The Asana fake answers only GET requests from fixed data. The token `asana-test-work-token` has two workspaces, and `asana-test-personal-token` has one.
@@ -1655,8 +1667,8 @@ They were designed with the impeccable skill and extend the "strip bay" system i
 
 ### API gaps that the pages work around
 
-1. No route reported whether the `gh-config-personal` and `gh-config-work` volumes hold their accounts, and no route filled them (spec section 6.10, item 1a).
-   Milestone M18 added both, and the GitHub section now shows them.
+1. No route reported whether a GitHub login volume holds its account, and no route filled one (spec section 6.10, item 1a).
+   Milestone M18 added both, and the account's card now shows them.
 2. The project settings view does not read the running runtime's effective setup (spec section 6.12, item 4). Milestone M17 closed this gap with its own route.
 3. The project settings view has no ACC project agents (spec section 6.19, item 13.3).
    The page reads them from M12's `GET /api/projects/:id/settings/agents`. Milestone M15 made the list editable through the same routes.
@@ -2097,7 +2109,7 @@ The server changes are small. Most of the work is in the pages.
 ### The template and add-on picker (spec section 6.4, ACC container item 4)
 
 1. `DefinitionPicker` sits in the project page's runtime panel, as spec section 6.4 asks.
-2. The page applies the work-account rule as the server does. A personal or none project can't pick the Salesforce template or the Bitbucket login, and a sentence under each choice says why.
+2. The picker offers every template and add-on to every project. The server has no account rule for them either.
 3. "Preview the definition" calls `PUT /api/projects/:id/runtime/definition` without `confirm`.
 4. The preview now holds a `DefinitionPlan`. Each file has its path in ACC's repo, its new text, its current text, and whether it changes. The plan also has a `planKey`.
 5. The key covers the new files and the files on disk. A confirm call must send it.
@@ -2160,7 +2172,7 @@ The server changes are small. Most of the work is in the pages.
 Milestone M18 closed four gaps that an audit found against the spec.
 The server code lives in `src/server/accounts/`, `src/server/sessions/skills-plugin.ts`, and `src/server/review/runtime-globals.ts`.
 The shared types live in `src/shared/accounts.ts`.
-The page sections live in `src/web/pages/AccountSettings.tsx`, and their pure logic lives in `src/web/lib/accounts-logic.ts`.
+The Models section lives in `src/web/pages/AccountSettings.tsx`, and its pure logic lives in `src/web/lib/accounts-logic.ts`.
 
 ### Model settings (spec section 6.20, items 7, 8, and 10, and section 6.16, item 7)
 
@@ -2180,30 +2192,27 @@ The page sections live in `src/web/pages/AccountSettings.tsx`, and their pure lo
 
 ### GitHub login volumes (spec section 6.10, items 1 and 1a)
 
-ACC containers mount `gh-config-personal` or `gh-config-work`.
-`GhVolumeService` in `accounts/gh-volumes.ts` reports what each volume holds and fills one volume from ACC's own shared `gh-config` login.
-The `accounts.identities` setting names each account's login, because the session manager reads the token with that login.
+Each GitHub account has its own volume, `acc-gh-<account ID>`. An account that came from the older settings keeps `gh-config-personal` or `gh-config-work`.
+Only the ACC containers of the account's own projects mount it.
+`GhVolumeService` in `accounts/gh-volumes.ts` reports what a volume holds, checks its login with GitHub, and fills it from ACC's own shared `gh-config` login.
+`VolumeTools` in `accounts/volume-tools.ts` holds the Docker steps that it shares with the Bitbucket volumes.
 
-1. `GET /api/settings/github/volumes` returns `{ report }`. ACC keeps the last report in memory, and `?refresh=1` checks again.
-2. `POST /api/settings/github/volumes/check` checks both volumes now.
-3. `POST /api/settings/github/volumes/image` starts building the image in the background and answers 202 with `{ image }`.
-4. `POST /api/settings/github/volumes/:account/preview` returns `{ preview }`. It reads the volume and writes nothing.
-5. `POST /api/settings/github/volumes/:account/fill` takes `{ planKey }`.
-   1. A stale key or a preview with problems gives 409 with `{ error, preview }`, and ACC writes nothing.
-   2. A failed sign-in gives 502 with `{ error, result, preview }`.
-   3. Success gives 200 with `{ result, preview }`.
-6. The report holds `checkedAt`, `image`, and one status per volume.
-   A status holds `volume`, `expectedLogin`, `exists`, `logins`, `activeLogin`, `tokenInFile`, `otherHosts`, `state`, and a full-sentence `message`.
-7. The state is one of seven values.
-   1. `ready` means that the volume holds only its account's login and stores a token.
-   2. `empty` means that the volume holds no login, or names the login without a token.
-   3. `missing` means that Docker has no volume with that name.
-   4. `wrong` means that the volume holds another login and not its own.
-   5. `mixed` means that the volume holds its own login and another one.
-   6. `unknown` means that the image is not built yet.
-   7. `error` means that the check failed.
+The account routes in [phase-8-plan.md](phase-8-plan.md) preview and run a fill and check an account. Two facts are easy to miss.
 
-The status check follows these rules.
+1. `GET /api/accounts/image` returns `{ image }`, the state of the image of the throwaway containers. `POST` on the same path starts its build in the background and answers 202.
+2. A stale key, or a preview with problems, gives 409 with `{ error, preview }`, and ACC writes nothing.
+
+ACC gives a volume one of seven states.
+
+1. `ready` means that the volume holds only its account's login and stores a token.
+2. `empty` means that the volume holds no login, or names the login without a token.
+3. `missing` means that Docker has no volume with that name.
+4. `wrong` means that the volume holds another login and not its own.
+5. `mixed` means that the volume holds its own login and another one.
+6. `unknown` means that the image is not built yet.
+7. `error` means that the check failed.
+
+The read of a volume follows these rules.
 
 1. ACC asks `docker volume inspect` first. It never mounts a missing volume, because a mount would create it.
 2. A throwaway container mounts that one volume read-only at `/gh` and nothing else.
@@ -2211,14 +2220,16 @@ The status check follows these rules.
 4. The container carries the labels `acc.kind=gh-volume-check` and `acc.instance=<instance>`. ACC removes it afterward with `docker rm -f`.
 5. The container's `sed` replaces every token value in `hosts.yml` before the text leaves the container. ACC also hides any token-shaped text that still arrives.
 6. `parseHostsYml` reads both layouts that gh writes. It needs no YAML library.
-7. The check never calls GitHub.
+7. The read never calls GitHub.
+8. The account's check then runs `gh auth status` in a second container, which mounts the volume read-only and has a network.
+   That script copies the login to the container's own temp folder, because gh may write to its config folder.
 
 The fill follows these rules.
 
-1. The account picks both the login and the volume, so no caller can pair a login with the other account's volume.
+1. The account decides both the login and the volume, so no caller can pair a login with another account's volume.
 2. The preview lists numbered sentences. They say which login goes into which volume and that no other login is copied.
-3. The preview refuses when the volume is `wrong`, `mixed`, `unknown`, or `error`. A volume therefore never ends up with both logins.
-4. The preview also refuses when both accounts name the same login.
+3. The preview refuses when the volume is `wrong`, `mixed`, or `error`. A volume therefore never ends up with two logins.
+4. With the `unknown` state, the preview warns that ACC builds the image first. The fill then reads the volume and stops when it holds another login.
 5. The confirm call checks the volume again and compares the plan key, so a stale key gives a 409 response.
 6. ACC reads only that login's token with `gh auth token --hostname github.com --user <login>` in its own container.
    It removes `GH_TOKEN` and its relatives from the environment first, because gh would print them instead.
@@ -2237,27 +2248,19 @@ gh also asks GitHub for the token's login, so the fill needs no login from Dave.
 The preview therefore says that confirming contacts GitHub, and the page shows a "contacts GitHub" tag.
 
 The throwaway containers run from the acc-runner image.
-The runtime manager now exposes `runnerImage` and `extraLabels` for this.
-When the image is missing, the section offers a button that calls `runtime.buildRunner()` in the background.
+The runtime manager exposes `runnerImage` and `extraLabels` for this.
+A fill or a check builds the image when it is missing, and the setup screen's `runner-image` check builds it as well.
 The runtime manager also builds the image the first time it starts an ACC container.
 
-### Accounts, the owner map, and the placeholder warning (milestone M23, spec section 12, items 70 and 2)
+### Placeholder values (milestone M23, spec section 12, item 70)
 
-`src/server/accounts/identity-settings.ts` is the save path for `accounts.identities` and `accounts.ownerMap`, which a private defaults file could only suggest as a default before this milestone. The page section lives in `AccountsSection` in `src/web/pages/AccountSettings.tsx`.
+Phase 8 removed the two fixed identities and the warning for their placeholder values.
 
-1. `GET /api/settings/accounts` returns `{ identities, ownerMap, placeholders }`. `placeholders` flags whether the personal and the work identity still hold the ship-time placeholder login.
-2. `PUT /api/settings/accounts/:account` takes any of `login`, `name`, and `email` and returns the same view plus `changes`, one entry per changed field. A bad login, name, or email is refused with one sentence per problem, and nothing saves.
-3. `PUT /api/settings/accounts/owner-map` replaces the whole map. Each key must look like a GitHub or Bitbucket owner, and each value must be `personal` or `work`.
-4. `GET /api/settings/placeholders` returns `PlaceholderWarnings`: which of the two identities, the NAS host and user, and the Vertex project ID are still placeholders, whether any project actually uses a NAS (`ssh://`) remote, full-sentence `messages`, and `hasWarning`. The NAS lines only appear when some project uses a NAS remote, since an instance that never uses the NAS has nothing to fix there.
-5. Until Phase 8, Settings and Home showed these `messages` in a banner. `components/SetupBanner.tsx` replaced it. The old banner existed so that an instance upgraded from before this milestone did not silently keep running on fake values.
-6. Every consumer of `accounts.identities` was checked against the question "would this use a placeholder login or a placeholder commit name or email as if it were real." A consumer that only reads the identity for display, or that compares it against something else, needs no refusal. A consumer that would hand the placeholder to `gh`, to a `git config` or `git commit`, or to a clone does.
-   1. `requireRealLogin()` in `src/server/accounts/identity-settings.ts` throws an `UnavailableError` for any caller about to hand a placeholder login to `gh`. `ghAsAccount()` in `src/server/runtime/adapters.ts` calls it before every `gh` command that a running task or session issues.
-   2. `src/server/creation/service.ts`'s `normalize()` refuses to preview or create a project at all while the chosen account's identity is still the placeholder, because every creation runs `git config user.name` and `user.email` from it regardless of the remote. Its `planRemote()` also refuses a GitHub remote whose login is still the placeholder, which also catches the `gh repo create` step.
-   3. `src/server/add-project/service.ts`'s `credentials()` refuses to clone with GitHub while the account's login is still the placeholder, instead of asking `this.d.ghToken()` for a token that login was never signed in with.
-   4. `src/server/accounts/gh-volumes.ts`'s `preview()` adds a problem, which blocks the fill, when the account's login is still the placeholder, instead of trying to read that login's token from ACC's own shared GitHub login.
-   5. `src/server/sessions/environment.ts`'s `buildSessionEnv()` and `src/server/runtime/acc-container.ts` both leave out `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` while the account's identity is still the placeholder, and say why in a conversation note or a container-plan note. ACC does not refuse to start the session or the container over this, because most sessions never commit, and because git itself already refuses a commit with no author identity set, with its own "Please tell me who you are" message. The push after creation needs no separate check, because creation's own refusal already stops it from running.
-   6. `src/server/add-project/service.ts`'s `accountOfOwner()`, `src/server/project-settings/service.ts`'s `githubLogin` view field, `src/server/runtime/manager.ts`'s `githubLogins` capability check, and the terminal and GitHub-volume status routes all only read or compare a login. None of them perform an action with it, so none of them refuse.
-   7. The tests that exercise creation, adding a project by git origin, a session's environment, and an ACC container's plan now seed a synthetic, non-placeholder identity such as `octo-personal` and `Jane Example <jane@example.com>` first, and a dedicated test in each area restores the placeholder to prove the refusal.
+1. An account exists only after Dave confirms its form or after the account conversion. Both refuse a placeholder GitHub login.
+2. The only placeholder left is the Vertex project `your-gcp-project`. `isPlaceholderVertexProject()` in `settings.ts` finds it, and the provider check fails on it.
+3. `runtime/acc-container.ts` and `sessions/environment.ts` set no `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables without an account that has a commit name and email.
+   git then refuses a commit with its own "Please tell me who you are."
+4. `ghAsAccount()` in `runtime/adapters.ts` refuses to run `gh` for a project without a GitHub account.
 
 ### Project skills in sessions (spec section 6.19, item 13.3, and section 11, item 17)
 
@@ -2288,14 +2291,14 @@ Each entry becomes one `--plugin-dir` flag of the Claude process, which runs ins
 
 ### Tests
 
-1. `test/settings-accounts.test.ts` covers the model routes and the volume status, preview, fill, stale key, refused token, image build, and `hosts.yml` parsing.
+1. `test/settings-accounts.test.ts` covers the model routes. `test/accounts-volumes.test.ts` covers the volume read, check, preview, fill, stale key, refused token, image build, and `hosts.yml` parsing.
    It uses the fake Docker CLI in `test/helpers/fake-gh-docker.ts`, whose gh adds a login beside any login already there.
-   Its test "never puts both logins into one volume" proves that ACC's own guard keeps the logins apart.
+   Its test "never puts two logins into one volume" proves that ACC's own guard keeps the logins apart.
 2. `test/session-skills.test.ts` covers the skills plugin with the fake SDK and a fake docker client. It also covers the judge's global files.
 3. `test/web-accounts.test.ts` covers the page logic.
 4. `ACC_DOCKER_TESTS=1 npx vitest run test/gh-volume-docker.test.ts` runs the status check against real Docker.
    It creates one volume with the labels `acc.test=true` and `acc.test.owner=m18-settings` and writes an invented `hosts.yml` into it.
-   It checks that the report holds the login without the token and that a missing volume stays missing.
+   It checks that the result holds the login without the token and that a missing volume stays missing.
    It never mounts Dave's `gh-config` volumes and never runs a fill. At the end it removes only its own volume and containers.
    It uses `mcr.microsoft.com/devcontainers/base:bookworm`. Set `ACC_M18_IMAGE` to use another image with `sh`, `sed`, and a `vscode` user.
 5. `test/e2e/m18.spec.ts` runs in the "core" project.
@@ -2303,7 +2306,137 @@ Each entry becomes one `--plugin-dir` flag of the Claude process, which runs ins
    It runs axe in light and dark mode and saves section screenshots to `/tmp/acc-screens`.
 6. `test/e2e/server.mjs` gives the volume service a fake Docker CLI with in-memory volumes and a fake token reader.
    `POST /__e2e/gh-volumes` sets what the volumes hold and whether the image exists.
-   The launcher sets invented logins in `accounts.identities`.
+   The specs add invented accounts through the real routes, with the helpers in `test/e2e/helpers.ts`.
+
+## Accounts (Phase 8)
+
+`src/server/accounts/` implements section 5 of the Phase 8 spec.
+The spec is [../superpowers/specs/2026-12-24-first-run-setup-and-accounts-design.md](../superpowers/specs/2026-12-24-first-run-setup-and-accounts-design.md).
+The routes are listed once, under "Contracts" in [phase-8-plan.md](phase-8-plan.md). The types live in `src/shared/account-model.ts`.
+
+An account is one GitHub login, Bitbucket user, NAS, or Asana token. Its label is free text that means nothing to ACC.
+A project names at most one version-control account and one Asana account.
+
+### Main files
+
+1. `store.ts` reads and writes the `accounts` table. The table never holds a secret.
+2. `service.ts` holds the rules: adding, changing, checking, and removing an account, the pre-filled forms, the owner map, and the accounts of a project.
+3. `routes.ts` holds the account routes. No route returns a token or a private key.
+4. `remote.ts` decides which kind of account a git remote needs, why an account does not fit, and which account to suggest.
+5. `token-file.ts` keeps the Asana and Bitbucket API tokens in `<data dir>/asana-tokens.json` and `<data dir>/bitbucket.json`.
+   Both files have mode 600 and are version 2, keyed by account ID.
+6. `gh-volumes.ts`, `volume-tools.ts`, and `bitbucket/volume.ts` handle the login volumes.
+7. `migrate.ts` converts an instance from before Phase 8.
+8. `model-settings.ts`, `provider-settings.ts`, and `model-routes.ts` hold the model and provider settings, which are not accounts.
+
+### Rules in code
+
+1. A project's version-control account must be of the kind that its remote needs. A NAS account must also be for the remote's host.
+   Any account fits a project without a remote, or with a remote on a host that ACC doesn't know. "None" always fits.
+   `Project.accountProblem` says in a sentence or two why a saved account no longer fits, because a remote can change outside ACC.
+   While it is set, ACC treats the project as one without an account. Its agents get no login and no commit identity.
+2. The suggested account comes from the owner map first. Then ACC looks for an account whose login, workspace, or host matches the remote. Last, it takes the only Bitbucket account.
+3. A change of a project's version-control account answers 409 while an agent works in the project or its container starts.
+   Otherwise ACC ends the project's idle Claude processes and removes its ACC container when that container mounts the old login volume.
+   It leaves a container that VS Code may be attached to, and the runtime manager then refuses to use that container.
+4. An account can't be removed while a project uses it. The confirmed removal deletes the account's token and the row.
+   It deletes a login volume or key files only when ACC named them for that account.
+   An account from the conversion keeps its older volume or key files, because the other ACC instance may share them.
+5. A GitHub account whose volume is filled keeps its login. Another login needs another account.
+6. A failed check is a result that ACC stores, not an error.
+
+### The account conversion
+
+Migration `013_accounts.sql` only adds the table and the two project columns. `convertAccounts()` then converts the older "personal" and "work" data at the same start.
+
+`prepareConversion()` runs before any migration, through the `beforeMigrate` argument of `openDatabase()`. It has two jobs.
+
+1. It refuses to start when a project that is not removed uses "personal" or "work" and ACC can't find that GitHub login.
+   ACC looks in the older saved settings first and then in the private defaults file, in either shape. The list needs the label "Personal" or "Work".
+   The error names the projects, the file, and the entries that the file needs. Nothing has changed at that point.
+2. It copies the database and both token files to `<data dir>/backups/before-accounts-<time>/`. The copies hold tokens, so the folder has mode 700 and each file has mode 600.
+   A failed backup also stops the start. A start that fails again reuses an identical backup.
+
+The conversion then follows these rules.
+
+1. The column `projects.account` marks an instance that is not converted yet. The conversion drops it as its last step in SQLite.
+2. A database that was born with the accounts table has `PRAGMA user_version` 8 or higher. It only loses the column and gets no account.
+3. The conversion makes these accounts.
+   1. Two GitHub accounts, "Personal" and "Work", keep the volumes `gh-config-personal` and `gh-config-work`. Two names with one login become one account.
+   2. A Bitbucket account, "Work", keeps the volume `bitbucket-config`.
+   3. A NAS account without a label keeps its key files in the SSH folder itself. It takes the commit identity that most of its projects used.
+   4. Asana accounts, "Personal" and "Work", keep their tokens and workspaces.
+4. A placeholder value never becomes an account.
+5. Each project gets the account of the kind that its remote needs, or none when no account fits.
+   A "personal" project on Bitbucket gets none, because the older Bitbucket token was the work one.
+6. The owner map changes to account IDs, and the older settings keys go away.
+7. Setup counts as complete when the conversion made an account and the instance has a project that is not removed.
+8. The token files move to version 2 before the database changes. Each moved file notes which account ID an old entry got.
+   A crash in between is therefore safe, because the next start reuses the same IDs. All changes in SQLite share one transaction.
+
+### Tests
+
+1. `createContext` takes `accounts: { runner, tokenReader, image, buildImage, volumeName }`.
+   Under Vitest, the default token reader refuses every call. Docker is off unless a test opts in.
+   A test that uses real Docker sets `volumeName`, so its volumes have `acc-test-` names.
+2. `test/helpers/accounts.ts` puts invented accounts into a test's database.
+3. `test/accounts.test.ts` covers the service and the routes. `test/accounts-migrate.test.ts` covers the conversion, its backup, its refusal, and its crash cases.
+   `test/accounts-isolation.test.ts` covers what a container mounts and what a change of account does to it.
+
+## Setup and readiness (Phase 8)
+
+`src/server/setup/` implements sections 3 and 4 of the Phase 8 spec. The setup routes are in [phase-8-plan.md](phase-8-plan.md), and the types are in `src/shared/setup.ts`.
+
+### Main files
+
+1. `service.ts` runs the checks, stores their results in the `setup.checks` setting, and holds the setup-complete flag.
+2. `checks.ts` holds the Docker, workspace, Claude binary, and model provider checks.
+3. `host-path.ts` finds and proves the host path of the workspace.
+4. `guard.ts` answers 409 on every route that adds, clones, creates, or imports a project while a check does not pass. Previews stay open.
+5. `routes.ts` holds the setup routes, and `index.ts` builds the module.
+
+### The checks
+
+The seven checks are `docker`, `runner-image`, `host-path`, `workspace`, `claude-binaries`, `provider`, and `version-control`.
+
+1. Reading the status never starts a check.
+2. The `provider` result belongs to one project ID, region, and model. A change to any of them makes the check unchecked.
+   The check tests the Google sign-in first and then makes one small model call.
+3. The `version-control` check passes once one GitHub, Bitbucket, or NAS account passed its own check.
+4. The `runner-image` check builds a missing image in the background, so no request waits for the build.
+5. An add request runs the checks that never ran and the failing system checks.
+   It also repeats a Docker pass, a failed account check, and a failed sign-in or network call that are more than a minute old.
+   It never repeats a passing model call or a failed image build.
+6. At startup, an instance whose setup is complete runs the system checks and every check that does not pass.
+7. The bus carries `setup.changed` with `{ complete, ready }`.
+
+### The host path
+
+`HOST_WORKSPACE_DIR` is optional.
+
+1. A set value always wins. ACC proves it but never falls back to another path.
+2. Without it, ACC inspects its own container and reads the source of the mount that holds the workspace.
+   It looks for its container under `ACC_SELF_CONTAINER`, then under the hostname, and then under the container ID in `/proc/self/mountinfo`.
+3. The proof starts a short-lived container without a network, which mounts the path read-only and lists its top level.
+   ACC compares each entry's name, type, size, modification time, and change time with its own view. Even an exact copy of the folder fails.
+4. The container runs from ACC's own image, or from the acc-runner image when that one is gone. It carries the label `acc.kind=setup-host-path`.
+5. ACC saves a proven path in `setup.hostWorkspaceDir` and uses it at once, without a restart.
+   A Docker fault keeps the saved path. A path that is proven wrong is dropped.
+
+### ACC's own Claude calls
+
+`src/server/vertex-target.ts` reads the default provider at each call. The indexer, the classifier, the judge, the advisor, and the grader all use it, so a saved provider counts without a restart.
+It names no target for a placeholder project, and none under Vitest without `ACC_LIVE=1`.
+
+### Tests
+
+1. `createContext` takes `setup`, which is `'ready'` or a `SetupOptions` object.
+   1. When `VITEST` is set, as in the browser test server, the default is `'ready'`. Every check then passes, so other tests can add projects.
+   2. An object simulates a fresh instance. It can replace `accounts`, `runner`, `probe`, `checks`, `runnerImage`, `now`, `selfRefs`, and `retryMs`.
+   3. Under Vitest, the default runner and probe refuse every call without `ACC_LIVE=1`.
+2. `test/helpers/fake-setup.ts` holds the fakes. `test/setup.test.ts`, `test/setup-host-path.test.ts`, and `test/vertex-target.test.ts` use no Docker and no network.
+3. `ACC_DOCKER_TESTS=1 npx vitest run test/setup-docker.test.ts` proves the host path against real Docker. Add `ACC_LIVE=1` for one real model call.
+4. A live test saves the real provider first, with `test/helpers/live-provider.ts`, because ACC ignores the environment's project ID under Vitest.
 
 ## Projects are added, never scanned (milestone M19)
 
@@ -2326,20 +2459,20 @@ No project's container mounts `~/workspace` or another project's volume.
 
 ### Add a project by folder
 
-1. `POST /api/projects/add/folder/preview` takes `{ path, account }` and returns `{ preview }`.
+1. `POST /api/projects/add/folder/preview` takes `{ path, vcAccountId, asanaAccountId }` and returns `{ preview }`.
 2. `POST /api/projects/add/folder` takes the same body plus `planKey` and answers 201 with `{ result }`.
    A stale plan key gets 409 with the new preview.
 3. The path may be a host path under `HOST_WORKSPACE_DIR`, a path under `/workspace`, or a path relative to the workspace.
    `PathTranslator` maps it to the container path.
 4. ACC refuses any `..` segment, a symlink that leads out of the workspace, the workspace root, a `.git` folder, and `.claude/worktrees`.
-5. The preview shows the name, the slug, git and its remote, the dev container, the runtime, and the account.
-6. The preview suggests an account from the remote's owner. A GitHub owner of the other account is a problem. A Bitbucket remote on a project that is not work is a problem.
+5. The preview shows the name, the slug, git and its remote, the dev container, the runtime, and the accounts.
+6. The preview suggests a version-control account for the remote. An account of another kind than the remote needs is a problem. An account other than the suggested one only gives a warning.
 7. Adding writes nothing into the folder. It only creates ACC's database record.
 8. `GET /api/projects/add/status` tells the page whether the workspace mount exists. The Folder tab says so when it does not.
 
 ### Add a project by git origin
 
-1. `POST /api/projects/add/clone/preview` takes `{ url, account, slug? }` and returns `{ preview }`.
+1. `POST /api/projects/add/clone/preview` takes `{ url, vcAccountId, asanaAccountId, slug? }` and returns `{ preview }`.
 2. `POST /api/projects/add/clone` takes the same body plus `planKey`. It answers 201 when the clone worked and 502 with `{ result }` when it failed.
 3. ACC accepts only https URLs, `ssh://` URLs, and `user@host:path` URLs.
    It refuses a leading `-`, `ext::` and every other transport, passwords in the URL, and path parts that start with `-` or `.`.
@@ -2349,8 +2482,8 @@ No project's container mounts `~/workspace` or another project's volume.
    The script sets `GIT_ALLOW_PROTOCOL=https:ssh` and `core.hooksPath=/dev/null`.
 6. The clone uses only the chosen account's credentials, and they always reach the container on stdin.
    1. A GitHub https URL uses the token of the account's login. ACC fetches the token for this one call.
-   2. A Bitbucket https URL uses the Bitbucket token from Settings.
-   3. An ssh URL to the NAS uses ACC's NAS SSH key.
+   2. A Bitbucket https URL uses the API token of the project's own Bitbucket account.
+   3. An ssh URL to the NAS uses the SSH key of the NAS account for that host.
    4. Any other https host gets no credentials, so the clone works only for a public repo.
 7. A second throwaway container (label `acc.kind=project-read`) has no network and mounts the volume read-only.
    It reports whether the repo has Claude files, a git remote, and a dev container.
@@ -2379,9 +2512,9 @@ No project's container mounts `~/workspace` or another project's volume.
 
 ### Bitbucket
 
-1. Bitbucket is a work host only. The New project form offers it only to work projects, and the server refuses it for any other account.
-2. `GET`, `PUT`, and `DELETE /api/settings/bitbucket` read, save, and remove the settings. `POST /api/settings/bitbucket/test` checks the token.
-3. ACC keeps the token, the Atlassian email, the workspace, and the optional project key in `<dataDir>/bitbucket.json` with mode 600.
+1. A Bitbucket remote needs a Bitbucket account. The account routes save and check its token.
+2. The account needs the Atlassian email as well as the token. ACC reads the Bitbucket username from the API at the first check.
+3. ACC keeps the token, keyed by account ID, in `<dataDir>/bitbucket.json` with mode 600. The email, the workspace, and the optional project key live in the `accounts` table.
    The token is never stored in SQLite, and no route returns it.
 4. The REST client signs in with Basic auth from the email and the API token.
    Git over https uses the user name `x-bitbucket-api-token-auth` and the token, through an environment credential helper.
@@ -2396,7 +2529,7 @@ No project's container mounts `~/workspace` or another project's volume.
 3. `/projects/add` has two tabs, "Folder" and "Git origin". The arrow keys, Home, and End move between them.
    Each tab shows a preview first and a confirm button that names the change.
 4. The project page has a "Remove project" panel with its own preview.
-5. Settings has a Bitbucket section. The token field clears after every save.
+5. Settings lists Bitbucket accounts in its Accounts section. The token field clears after every save.
 
 ### The preview leads with a summary (milestone M32)
 
@@ -2416,7 +2549,7 @@ Confirming the add or the clone needs no click on "Show details" first.
 4. `test/helpers/fake-volume-docker.mjs` is a fake Docker CLI. Each volume is a temp folder. The clone runs a real `git clone` from a local bare repo, and the read runs ACC's real read script.
    It records every call with its stdin, so a test can prove that a token reached stdin and no argument.
 5. `test/e2e/m19.spec.ts` runs in the "core" project.
-   It covers both Add project tabs, a stale plan, a refused path and refused URLs, removal with a typed volume name, the Bitbucket settings, and a Bitbucket creation.
+   It covers both Add project tabs, a stale plan, a refused path and refused URLs, removal with a typed volume name, a Bitbucket account, and a Bitbucket creation.
    It runs axe in light and dark mode, checks the tabs from the keyboard, and checks the page at 390px.
    It saves screenshots to `/tmp/acc-screens`.
 6. `test/e2e/server.mjs` adds the fixture projects itself and leaves `garden-planner` unadded for the Folder tab.
@@ -2466,11 +2599,12 @@ It opens `GET /api/terminal/ws?purpose=<purpose>&id=<id>&cols=<n>&rows=<n>`, and
    2. Without such a runtime, it starts a throwaway container that mounts only that volume.
    3. It runs `gcloud auth login --update-adc --no-launch-browser`.
       The container has no browser and no forwarded callback port, so gcloud prints a link and asks for the code that Google shows.
-3. `purpose=github-volume&id=personal|work` signs in one split GitHub volume (spec section 6.10, item 1a).
-   1. The account picks the volume, so the other account's volume is never part of the plan.
-   2. A throwaway container mounts only that volume at `/home/vscode/.config/gh` and runs the gh command above with `GH_CONFIG_DIR` set.
-   3. A volume in the `wrong`, `mixed`, `error`, or `unknown` state is refused, as a fill is refused.
-   4. A missing volume is allowed. Docker creates it, and the panel says so.
+3. `purpose=github-volume&id=<account ID>` signs in the login volume of one GitHub account (spec section 6.10, item 1a).
+   1. The account picks the volume, so another account's volume is never part of the plan.
+   2. ACC builds the acc-runner image first when it is missing.
+   3. A throwaway container mounts only that volume at `/home/vscode/.config/gh` and runs the gh command above with `GH_CONFIG_DIR` set.
+   4. A volume in the `wrong`, `mixed`, `error`, or `unknown` state is refused.
+   5. A missing volume is allowed. Docker creates it, and the panel says so.
 4. A runtime must be one that ACC knows and that runs now. `terminalRuntimesFrom()` joins the auth monitor's running runtimes with the runtime store's container IDs and users.
 5. A runtime whose remote user is not `vscode` is refused. Every exec runs as `vscode`.
 6. An unknown purpose or a malformed id closes the socket with code 1008 and a sentence that says why.
@@ -2635,65 +2769,47 @@ project's own running ACC container, with the same mechanism
    `test/volume-tasks-docker.test.ts` runs the same flow against the real
    Docker daemon, gated by `ACC_DOCKER_TESTS=1`.
 
-## The bitbucket-config volume (milestone M24, spec sections 6.10, item 6, and 12, item 51)
+## The Bitbucket login volumes (milestone M24, spec section 6.10, item 6)
 
-Milestone M19 gave Settings a Bitbucket section that stores the API token in
-`<dataDir>/bitbucket.json`. Nothing filled the shared `bitbucket-config`
-volume that the "Bitbucket login" add-on mounts, so an ACC container with
-that add-on had no credentials to use. This milestone fills it, mirroring
-`GhVolumeService` (milestone M18): Settings shows the volume's status and
-offers a "Fill" action with a preview, and confirming writes through a
-throwaway container after Dave confirms.
+Milestone M24 filled one shared `bitbucket-config` volume. Since Phase 8, each
+Bitbucket account has its own volume, `acc-bitbucket-<account ID>`, and only the
+ACC containers of the account's own projects mount it. An account that came
+from the older settings keeps `bitbucket-config`.
 
-The server code lives in `src/server/bitbucket/volume.ts` and the routes it
-adds to `src/server/bitbucket/routes.ts`. The shared types live in
-`src/shared/bitbucket.ts`. Since Phase 8, the page
-shows the fill on the account's card, `src/web/components/AccountCard.tsx`.
+`BitbucketVolumeService` in `src/server/bitbucket/volume.ts` reads and fills a
+volume, as `GhVolumeService` does for GitHub. The account routes in
+[phase-8-plan.md](phase-8-plan.md) preview and run the fill, and the page shows
+it on the account's card, `src/web/components/AccountCard.tsx`.
 
-1. `GET /api/settings/bitbucket/volume` returns `{ report }`. ACC keeps the
-   last report in memory, and `?refresh=1` checks again.
-2. `POST /api/settings/bitbucket/volume/check` checks the volume now.
-3. `POST /api/settings/bitbucket/volume/image` starts building the image in
-   the background and answers 202 with `{ image }`.
-4. `POST /api/settings/bitbucket/volume/preview` returns `{ preview }`. It
-   reads the volume and writes nothing.
-5. `POST /api/settings/bitbucket/volume/fill` takes `{ planKey }`.
-   1. A stale key or a preview with problems gives 409 with `{ error, preview }`, and ACC writes nothing.
-   2. A failed write gives 502 with `{ error, result, preview }`.
-   3. Success gives 200 with `{ result, preview }`.
-6. The report holds `checkedAt`, `image`, and one `status`. A status holds
-   `volume`, `exists`, `hasCredentials`, `username`, `host`, `state`, and a
-   full-sentence `message`. There is only one volume, so, unlike the GitHub
-   login volumes, nothing here is keyed by account.
-7. The state is one of six values: `ready` (a credential line for
-   `https://bitbucket.org` with the right git user name), `empty` (the
-   volume exists but holds no credentials file), `missing` (Docker has no
-   volume with that name), `wrong` (an unrecognized shape, the wrong host,
-   or the wrong git user name), `unknown` (the image is not built yet), or
-   `error` (the check failed).
+ACC gives a volume one of six states: `ready` (a credential line for
+`https://bitbucket.org` with the right git user name), `empty` (the volume
+exists but holds no credentials file), `missing` (Docker has no volume with
+that name), `wrong` (an unrecognized shape, the wrong host, or the wrong git
+user name), `unknown` (the image is not built yet), or `error` (the read
+failed).
 
-### What the volume holds, and how the add-on uses it
+A new token marks the volume as not filled, because the volume still holds the
+old token until Dave fills it again.
+
+### What the volume holds, and how a container uses it
 
 `containers/acc-runner/Dockerfile` already creates
 `~/.config/acc-bitbucket` as the `vscode` user in every ACC container's base
 image, the same way it pre-creates `~/.config/gh`. Docker copies a
 directory's content, including its owner, into a brand-new named volume the
-first time any container mounts it there, so a fresh `bitbucket-config`
-volume always starts out owned by `vscode` without this milestone doing
-anything extra.
+first time any container mounts it there, so a fresh volume always starts out
+owned by `vscode`.
 
-`src/server/runtime/definitions.ts`'s `bitbucket` add-on step sets
+`BITBUCKET_GIT_ENV` in `src/server/runtime/constants.ts` sets
 `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=credential.https://bitbucket.org.helper`,
-and `GIT_CONFIG_VALUE_0=store --file=<TARGETS.bitbucket>/credentials`. This
-milestone writes exactly that file: `TARGETS.bitbucket + "/credentials"`, in
-the one-line format `git credential-store` reads,
-`https://<user>:<token>@bitbucket.org`. Nothing in `definitions.ts` changed,
-because its git config already pointed at the right path; this milestone
-only had to confirm that and write the file it expects.
+and `GIT_CONFIG_VALUE_0=store --file=<TARGETS.bitbucket>/credentials`. Every ACC
+container of a project with a Bitbucket account gets these variables, without
+an add-on. The fill writes exactly that file, in the one-line format
+`git credential-store` reads, `https://<user>:<token>@bitbucket.org`.
 `test/bitbucket-volume-docker.test.ts` proves the connection end to end: it
-fills a volume, then starts a container with the add-on's exact
-`GIT_CONFIG_*` variables and runs `git credential fill`, and checks that git
-resolves the stored user name and token from that file.
+fills a volume, then starts a container with the same `GIT_CONFIG_*` variables
+and runs `git credential fill`, and checks that git resolves the stored user
+name and token from that file.
 
 ### The status check
 
@@ -2712,12 +2828,9 @@ resolves the stored user name and token from that file.
 
 ### The fill
 
-1. The fill refuses with a clear message when there is no stored Bitbucket
-   token (`BitbucketService.gitCredentials()` returns null), or when the
-   work identity still holds its ship-time placeholder
-   (`settings.placeholderStatus().workIdentity`, milestone M23), because
-   every Bitbucket commit uses that identity (spec section 6.10, item 5).
-   It reuses M23's placeholder status rather than adding a new helper.
+1. The fill refuses with a clear message when the account has no stored token
+   (`BitbucketService.gitCredentials(accountId)` returns null), or when the
+   volume is `wrong` or `error`.
 2. The preview lists numbered sentences that name the exact file ACC writes,
    that the volume gets no network access, and that the token travels only
    over the container's standard input.
@@ -2745,15 +2858,14 @@ resolves the stored user name and token from that file.
 
 ### Tests
 
-1. `test/bitbucket-volume.test.ts` covers the status check, the preview, the
-   fill, the two refusals (no token, placeholder work identity), a stale
-   plan key, an unrecognized file shape, and the image build, all against
+1. `test/accounts-volumes.test.ts` covers the read, the preview, the fill, the
+   refusals, a stale plan key, and an unrecognized file shape, against
    `test/helpers/fake-bitbucket-docker.ts`.
 2. `ACC_DOCKER_TESTS=1 npx vitest run test/bitbucket-volume-docker.test.ts`
    fills a labeled test volume against real Docker. It checks the file's
    mode and owner, that the fake token never appears in `docker inspect` of
-   the container that wrote it, and that a container configured the way the
-   add-on configures one resolves that exact file. It never mounts Dave's
+   the container that wrote it, and that a container configured the way
+   ACC configures one resolves that exact file. It never mounts Dave's
    real `bitbucket-config` volume and removes only its own volume and
    containers.
 3. `test/e2e/m24.spec.ts` runs in the "core" project. It covers the
@@ -2982,13 +3094,13 @@ for a later kind (spec section 6.14, item 4).
    an unresolved `${...}` substitution.
 6. `src/server/accounts/provider-settings.ts` is the Settings page's "Model
    provider" section: `GET /api/settings/provider` and
-   `PUT /api/settings/provider` (`src/server/accounts/routes.ts`). The view
+   `PUT /api/settings/provider` (`src/server/accounts/model-routes.ts`). The view
    reports a `source` of `saved`, `private-defaults`, `acc-environment`, or
    `placeholder` (`Settings.defaultProviderSource`,
    `src/server/settings.ts`), matching the fallback order in spec section
    6.14, item 2. Saving refuses the placeholder project ID
-   `your-gcp-project` by name, the same refusal the NAS and account sections
-   already use for their own placeholders. `src/web/pages/AccountSettings.tsx`'s
+   `your-gcp-project` by name. Saving a pre-filled value stores it even when it
+   equals the default, because setup needs a saved value. `src/web/pages/AccountSettings.tsx`'s
    `ProviderSection` is the page's React half.
 7. The Project settings page's own "Account, provider, and remote" section
    (`src/web/pages/ProjectSettingsPage.tsx`) now offers three radio options
