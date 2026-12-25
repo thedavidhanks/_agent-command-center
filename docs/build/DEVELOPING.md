@@ -2756,12 +2756,9 @@ resolves the stored user name and token from that file.
    add-on configures one resolves that exact file. It never mounts Dave's
    real `bitbucket-config` volume and removes only its own volume and
    containers.
-4. `test/e2e/m24.spec.ts` runs in the "core" project. It covers a missing
-   volume, a refused fill with no token, a full fill after saving a token, a
-   stale preview, the image notice, and the page at 390px. It runs axe in
-   light and dark mode. `test/e2e/server.mjs` gives the volume service a
-   fake Docker CLI with one in-memory volume (see its rule 13) and a new
-   `/__e2e/bitbucket-volume` route to set what it holds.
+3. `test/e2e/m24.spec.ts` runs in the "core" project. It covers the
+   preview, a stale preview, the fill of an account's volume, and the 390px
+   layout.
 
 ### Left for a later milestone
 
