@@ -3,13 +3,19 @@
 // command, the remote with its commands, the single push, and the container
 // definition. The create button names what it will do. A GitHub remote needs
 // a second confirmation: Dave types the exact owner/name of the repo. A
-// Bitbucket remote (work only, milestone M19) needs the exact workspace/name.
-import { useEffect, useId, useState, type FormEvent } from 'react';
+// Bitbucket remote (milestone M19) needs the exact workspace/name. The remote
+// names a kind, and the project's version control account must be of that kind
+// (Phase 8 spec section 5.4). NewProjectFlow is the page without its header,
+// so the setup screen can embed it (Phase 8 spec section 4.3, step 4).
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { CatalogItem, PermissionBundle } from '../../shared/catalog';
 import type { CreationForm, CreationPreview, CreationRemote, CreationResult, PlannedCommand, PlannedFile } from '../../shared/creation';
 import type { AccAddon, AccTemplate } from '../../shared/runtime';
+import { useAccounts } from '../accounts-store';
+import { AccountPicker } from '../components/AccountPicker';
+import { ActionError } from '../components/ActionError';
 import { plural } from '../lib/format';
-import { addonAllowed, commandLine, createLabel, creationChoices, fitToAccount, githubConfirmed, remoteAllowed, repoToConfirm, templateAllowed } from '../lib/phase3-logic';
+import { addonAllowed, commandLine, createLabel, creationChoices, defaultRemote, fitToRemote, githubConfirmed, repoToConfirm } from '../lib/phase3-logic';
 import { catalogApi, creationApi, HttpError } from '../phase3-api';
 import { Link } from '../router';
 
@@ -19,8 +25,9 @@ const EMPTY: CreationForm = {
   description: '',
   instructions: '',
   kind: 'code',
-  account: 'personal',
-  remote: 'nas',
+  vcAccountId: null,
+  asanaAccountId: null,
+  remote: 'github',
   template: 'none',
   addons: [],
   catalogItems: [],
@@ -28,22 +35,21 @@ const EMPTY: CreationForm = {
 };
 
 const REMOTES: { value: CreationRemote; label: string; hint: string }[] = [
-  { value: 'nas', label: 'NAS', hint: 'A bare repo on the Synology NAS over SSH.' },
-  { value: 'github-personal', label: 'GitHub personal', hint: 'A private repo under the personal GitHub account.' },
-  { value: 'github-work', label: 'GitHub work', hint: 'A private repo under the work GitHub account.' },
-  { value: 'bitbucket', label: 'Bitbucket (work only)', hint: 'A private repo in the Bitbucket workspace from Settings.' },
+  { value: 'github', label: 'GitHub', hint: 'A private repo under the login of the account that you pick.' },
+  { value: 'bitbucket', label: 'Bitbucket', hint: 'A private repo in the workspace of the account that you pick.' },
+  { value: 'nas', label: 'NAS', hint: 'A bare repo on your NAS over SSH.' },
 ];
 
 const TEMPLATES: { value: AccTemplate | 'none'; label: string }[] = [
   { value: 'none', label: 'None (the acc-runner base image)' },
   { value: 'node', label: 'Node' },
   { value: 'python', label: 'Python' },
-  { value: 'salesforce', label: 'Salesforce (work only)' },
+  { value: 'salesforce', label: 'Salesforce' },
 ];
 
 const ADDONS: { value: AccAddon; label: string; hint: string }[] = [
   { value: 'playwright', label: 'Browser for Playwright', hint: 'Adds a browser, so agents can use the Playwright MCP server.' },
-  { value: 'bitbucket', label: 'Bitbucket login', hint: 'Mounts the shared Bitbucket login. Work projects only.' },
+  { value: 'bitbucket', label: 'Bitbucket login', hint: 'Mounts the login volume of the project\'s Bitbucket account.' },
 ];
 
 const WHERE_LABEL: Record<PlannedCommand['where'], string> = {
@@ -219,7 +225,7 @@ function PreviewView({ preview }: { preview: CreationPreview }) {
   );
 }
 
-function ResultView({ result }: { result: CreationResult }) {
+function ResultView({ result, onFinish }: { result: CreationResult; onFinish?: () => void }) {
   const heading =
     result.status === 'created'
       ? `ACC created ${result.folder}.`
@@ -249,20 +255,51 @@ function ResultView({ result }: { result: CreationResult }) {
         </p>
       )}
       <div className="actions">
-        {result.projectId !== null && (
-          <Link className="btn btn-primary" to={`/projects/${result.projectId}`}>
-            Open the project
-          </Link>
+        {onFinish ? (
+          <button type="button" className="btn btn-primary" onClick={onFinish} data-testid="finish-setup">
+            Finish setup and open Home
+          </button>
+        ) : (
+          <>
+            {result.projectId !== null && (
+              <Link className="btn btn-primary" to={`/projects/${result.projectId}`}>
+                Open the project
+              </Link>
+            )}
+            <Link className="btn" to="/">
+              Back to Home
+            </Link>
+          </>
         )}
-        <Link className="btn" to="/">
-          Back to Home
-        </Link>
       </div>
     </section>
   );
 }
 
 export function NewProjectPage() {
+  return (
+    <div className="page page-new">
+      <nav aria-label="Breadcrumb" className="crumbs">
+        <ol>
+          <li>
+            <Link to="/">Home</Link>
+          </li>
+          <li aria-current="page">New project</li>
+        </ol>
+      </nav>
+      <header className="page-head">
+        <div className="page-title">
+          <h1>New project</h1>
+        </div>
+      </header>
+      <NewProjectFlow />
+    </div>
+  );
+}
+
+/** `onFinish` replaces the page links of the result, for the setup screen. */
+export function NewProjectFlow({ onFinish }: { onFinish?: () => void }) {
+  const { accounts } = useAccounts();
   const [form, setForm] = useState<CreationForm>(EMPTY);
   const [notes, setNotes] = useState<string[]>([]);
   const [choices, setChoices] = useState<{ plugins: CatalogItem[]; mcpServers: CatalogItem[] } | null>(null);
@@ -271,22 +308,30 @@ export function NewProjectPage() {
   const [preview, setPreview] = useState<CreationPreview | null>(null);
   const [confirmRepo, setConfirmRepo] = useState('');
   const [result, setResult] = useState<CreationResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const id = useId();
 
   useEffect(() => {
-    catalogApi.list().then((r) => setChoices(creationChoices(r.items)), (e: Error) => setError(e.message));
-    catalogApi.bundles().then(setBundles, (e: Error) => setError(e.message));
+    catalogApi.list().then((r) => setChoices(creationChoices(r.items)), setError);
+    catalogApi.bundles().then(setBundles, setError);
   }, []);
 
   const set = (patch: Partial<CreationForm>) => setForm((f) => ({ ...f, ...patch }));
-  const setAccount = (account: CreationForm['account']) => {
-    const fitted = fitToAccount({ ...form, account });
+  const setRemote = (remote: CreationRemote) => {
+    const fitted = fitToRemote({ ...form, remote }, accounts ?? []);
     setForm(fitted.form);
     setNotes(fitted.notes);
   };
+
+  // The form starts with the first kind that has an account, as soon as ACC knows the accounts.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!accounts || started.current) return;
+    started.current = true;
+    setForm((f) => fitToRemote({ ...f, remote: defaultRemote(accounts) }, accounts).form);
+  }, [accounts]);
 
   const body = (): CreationForm => ({
     ...form,
@@ -308,7 +353,7 @@ export function NewProjectPage() {
       setStep('preview');
       window.scrollTo(0, 0);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err as Error);
     } finally {
       setBusy(false);
     }
@@ -340,7 +385,7 @@ export function NewProjectPage() {
         setStale(true);
         if (repoToConfirm(fresh) !== repoToConfirm(preview)) setConfirmRepo('');
       }
-      setError((err as Error).message);
+      setError(err as Error);
     } finally {
       setBusy(false);
     }
@@ -348,13 +393,8 @@ export function NewProjectPage() {
 
   if (step === 'done' && result) {
     return (
-      <div className="page page-new">
-        <header className="page-head">
-          <div className="page-title">
-            <h1>New project</h1>
-          </div>
-        </header>
-        <ResultView result={result} />
+      <div className="new-flow">
+        <ResultView result={result} onFinish={onFinish} />
       </div>
     );
   }
@@ -362,29 +402,18 @@ export function NewProjectPage() {
   const blocked = !preview || preview.problems.length > 0 || !githubConfirmed(preview, confirmRepo);
 
   return (
-    <div className="page page-new">
-      <nav aria-label="Breadcrumb" className="crumbs">
-        <ol>
-          <li>
-            <Link to="/">Home</Link>
-          </li>
-          <li aria-current="page">New project</li>
-        </ol>
-      </nav>
-      <header className="page-head">
-        <div className="page-title">
-          <h1>New project</h1>
-          <ol className="steps" aria-label="Steps">
-            <li aria-current={step === 'form' ? 'step' : undefined}>Fill in the form</li>
-            <li aria-current={step === 'preview' ? 'step' : undefined}>Check the preview</li>
-            <li>Create</li>
-          </ol>
-        </div>
+    <div className="new-flow">
+      <div className="new-flow-head">
         <p className="page-desc">
           ACC creates the project in its own <code className="code-inline">projects/</code> folder, commits the first files, adds the remote, and pushes
           once. Nothing happens until you press the create button under the preview.
         </p>
-      </header>
+        <ol className="steps" aria-label="Steps of a new project">
+          <li aria-current={step === 'form' ? 'step' : undefined}>Fill in the form</li>
+          <li aria-current={step === 'preview' ? 'step' : undefined}>Check the preview</li>
+          <li>Create</li>
+        </ol>
+      </div>
 
       {step === 'form' && (
         <form className="new-grid" onSubmit={showPreview} aria-label="New project form">
@@ -439,20 +468,26 @@ export function NewProjectPage() {
                   </label>
                 </div>
               </fieldset>
-              <fieldset className="field">
-                <legend>Account</legend>
-                <div className="choice-row">
-                  <label className="choice">
-                    <input type="radio" name={`${id}-acct`} checked={form.account === 'personal'} onChange={() => setAccount('personal')} />
-                    <span>Personal</span>
-                  </label>
-                  <label className="choice">
-                    <input type="radio" name={`${id}-acct`} checked={form.account === 'work'} onChange={() => setAccount('work')} />
-                    <span>Work</span>
-                  </label>
-                </div>
-              </fieldset>
             </div>
+            <fieldset className="field">
+              <legend>Remote</legend>
+              <ul className="options" aria-describedby={`${id}-remote-hint`}>
+                {REMOTES.map((r) => (
+                  <li key={r.value} className={`option${form.remote === r.value ? ' is-checked' : ''}`}>
+                    <label>
+                      <input type="radio" name={`${id}-remote`} checked={form.remote === r.value} onChange={() => setRemote(r.value)} />
+                      <span className="option-text">
+                        <span className="option-label">{r.label}</span>
+                        <span className="option-desc">{r.hint}</span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <p className="hint" id={`${id}-remote-hint`}>
+                ACC pushes once, to send the first commit, and never pushes on a schedule.
+              </p>
+            </fieldset>
             {notes.length > 0 && (
               <ul className="notice plain-list" aria-live="polite">
                 {notes.map((n) => (
@@ -460,34 +495,15 @@ export function NewProjectPage() {
                 ))}
               </ul>
             )}
-            <fieldset className="field">
-              <legend>Remote</legend>
-              <ul className="options" aria-describedby={`${id}-remote-hint`}>
-                {REMOTES.map((r) => {
-                  const allowed = remoteAllowed(form.account, r.value);
-                  return (
-                    <li key={r.value} className={`option${form.remote === r.value ? ' is-checked' : ''}${allowed ? '' : ' is-disabled'}`}>
-                      <label>
-                        <input type="radio" name={`${id}-remote`} checked={form.remote === r.value} disabled={!allowed} onChange={() => set({ remote: r.value })} />
-                        <span className="option-text">
-                          <span className="option-label">{r.label}</span>
-                          <span className="option-desc">
-                            {allowed
-                              ? r.hint
-                              : r.value === 'bitbucket'
-                                ? 'Only work projects can use Bitbucket.'
-                                : `A ${form.account} project can't use this account's GitHub.`}
-                          </span>
-                        </span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="hint" id={`${id}-remote-hint`}>
-                A project uses only its own account's GitHub login. Bitbucket is for work projects only. ACC pushes once, to send the first commit, and never pushes on a schedule.
-              </p>
-            </fieldset>
+            <AccountPicker
+              group="vc"
+              nested
+              value={form.vcAccountId}
+              onChange={(vcAccountId) => set({ vcAccountId })}
+              remote={{ kind: form.remote, supported: true }}
+              hint={form.vcAccountId ? 'ACC creates the repo and commits as this account.' : 'ACC creates the repo with this account, so a new project needs one.'}
+            />
+            <AccountPicker group="asana" nested value={form.asanaAccountId} onChange={(asanaAccountId) => set({ asanaAccountId })} />
           </section>
 
           <div className="new-side">
@@ -499,7 +515,7 @@ export function NewProjectPage() {
                 <label htmlFor={`${id}-tpl`}>Template</label>
                 <select id={`${id}-tpl`} value={form.template ?? 'none'} onChange={(e) => set({ template: e.target.value as AccTemplate | 'none' })}>
                   {TEMPLATES.map((t) => (
-                    <option key={t.value} value={t.value} disabled={!templateAllowed(form.account, t.value)}>
+                    <option key={t.value} value={t.value}>
                       {t.label}
                     </option>
                   ))}
@@ -509,7 +525,7 @@ export function NewProjectPage() {
                 <legend>Add-ons</legend>
                 <div className="check-list">
                   {ADDONS.map((a) => {
-                    const allowed = addonAllowed(form.account, a.value);
+                    const allowed = addonAllowed(form.remote, a.value);
                     return (
                       <label key={a.value} className="choice">
                         <input
@@ -520,7 +536,7 @@ export function NewProjectPage() {
                         />
                         <span>
                           {a.label}
-                          <span className="hint choice-hint">{allowed ? a.hint : 'Only work projects can use the Bitbucket login.'}</span>
+                          <span className="hint choice-hint">{allowed ? a.hint : 'Only a project with a Bitbucket account can use the Bitbucket login.'}</span>
                         </span>
                       </label>
                     );
@@ -532,16 +548,18 @@ export function NewProjectPage() {
             <section className="panel" aria-labelledby={`${id}-cat`}>
               <div className="panel-head">
                 <h2 id={`${id}-cat`}>Plugins and MCP servers</h2>
-                <div className="panel-tools">
-                  <Link to="/catalog" className="btn btn-sm btn-quiet">
-                    Open the catalog
-                  </Link>
-                </div>
+                {!onFinish && (
+                  <div className="panel-tools">
+                    <Link to="/catalog" className="btn btn-sm btn-quiet">
+                      Open the catalog
+                    </Link>
+                  </div>
+                )}
               </div>
               {!choices ? (
                 <p className="muted">Loading the approved items…</p>
               ) : choices.plugins.length + choices.mcpServers.length === 0 ? (
-                <p className="hint">The catalog has no approved items yet. Approve plugins or MCP servers on the catalog page first.</p>
+                <p className="hint">The catalog has no approved items yet. You can approve plugins and MCP servers on the catalog page and add them later.</p>
               ) : (
                 <fieldset className="field">
                   <legend className="visually-hidden">Approved catalog items</legend>
@@ -604,13 +622,9 @@ export function NewProjectPage() {
                 </fieldset>
               )}
             </section>
-            {error && (
-              <p role="alert" className="error">
-                {error}
-              </p>
-            )}
+            <ActionError error={error} />
             <div className="actions">
-              <button type="submit" className="btn btn-primary" disabled={busy || !form.name.trim() || !form.description.trim()} data-testid="show-preview">
+              <button type="submit" className="btn btn-primary" disabled={busy || !form.name.trim() || !form.description.trim() || !form.vcAccountId} data-testid="show-preview">
                 {busy ? 'Planning…' : 'Show the preview'}
               </button>
               <span className="hint">The preview writes nothing.</span>
@@ -677,15 +691,11 @@ export function NewProjectPage() {
                   aria-describedby={`${id}-repo-hint`}
                 />
                 <p className="hint" id={`${id}-repo-hint`}>
-                  ACC creates a private repo in Bitbucket through its API, with the token from Settings. This needs its own confirmation.
+                  ACC creates a private repo in Bitbucket through its API, with the account's token. This needs its own confirmation.
                 </p>
               </div>
             )}
-            {error && (
-              <p role="alert" className="error">
-                {error}
-              </p>
-            )}
+            <ActionError error={error} />
             <div className="actions">
               <button type="button" className="btn btn-primary btn-start" disabled={busy || blocked} onClick={create} data-testid="create-project">
                 {busy ? 'Creating…' : createLabel(preview)}

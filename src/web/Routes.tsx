@@ -1,5 +1,10 @@
-// Picks the page for the current path (spec section 6.16).
+// Picks the page for the current path (spec section 6.16). Until setup is
+// complete, the setup screen takes every path (Phase 8 spec section 4.1).
+// The sign-in terminal sits outside the pages, so a setup step can open it.
+import { AccountsProvider } from './accounts-store';
 import { AlertsProvider } from './alerts-store';
+import { SetupBanner } from './components/SetupBanner';
+import { routeMode } from './lib/setup-logic';
 import { HomePage } from './pages/HomePage';
 import { CatalogPage } from './pages/CatalogPage';
 import { NewProjectPage } from './pages/NewProjectPage';
@@ -10,10 +15,12 @@ import { ReviewPage } from './pages/ReviewPage';
 import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SetupPage } from './pages/SetupPage';
 import { TaskPage } from './pages/TaskPage';
 import { NewTrialPage, TrialPage } from './pages/TrialPage';
 import { UsagePage } from './pages/UsagePage';
 import { usePathname } from './router';
+import { SetupProvider, useSetup } from './setup-store';
 import { Shell } from './Shell';
 import { TerminalProvider } from './terminal-store';
 
@@ -38,15 +45,44 @@ function Page({ pathname }: { pathname: string }) {
   return <NotFoundPage />;
 }
 
-export function Routes() {
+function Gate() {
   const pathname = usePathname();
+  const { status, loading } = useSetup();
+  const mode = routeMode(pathname, status);
+  if (loading) {
+    // The page waits for the first answer, so Home never flashes before the setup screen.
+    return (
+      <Shell mode="loading">
+        <div className="page">
+          <p className="muted">Loading…</p>
+        </div>
+      </Shell>
+    );
+  }
   return (
-    <AlertsProvider>
-      <TerminalProvider>
-        <Shell>
+    <Shell mode={status && !status.complete ? 'setup' : 'app'}>
+      {mode === 'setup' && <SetupPage />}
+      {mode === 'settings-part' && <SettingsPage duringSetup />}
+      {mode === 'page' && (
+        <>
+          <SetupBanner />
           <Page pathname={pathname} />
-        </Shell>
-      </TerminalProvider>
-    </AlertsProvider>
+        </>
+      )}
+    </Shell>
+  );
+}
+
+export function Routes() {
+  return (
+    <SetupProvider>
+      <AccountsProvider>
+        <AlertsProvider>
+          <TerminalProvider>
+            <Gate />
+          </TerminalProvider>
+        </AlertsProvider>
+      </AccountsProvider>
+    </SetupProvider>
   );
 }

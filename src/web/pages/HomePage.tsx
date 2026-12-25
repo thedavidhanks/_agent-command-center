@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Task } from '../../shared/tasks';
 import type { IndexStatus, Project } from '../../shared/types';
 import { api, subscribeEvents } from '../api';
+import { AccountTag } from '../components/AccountTag';
 import { NeedsYou } from '../components/NeedsYou';
 import { localTime, plural } from '../lib/format';
 import { projectLabel, VOLUME_GROUP } from '../lib/project-place';
 import { Link, useNavigationCount, useSearch } from '../router';
 import { tasksApi } from '../tasks-api';
-import { PlaceholderWarning } from './PlaceholderWarning';
 
 const STATUS_LABEL: Record<Task['status'], string> = { active: 'active', waiting: 'waiting on Dave', done: 'done' };
 
@@ -60,7 +60,7 @@ function ProjectRow({ project, tasks, label }: { project: Project; tasks: Task[]
         {project.kind !== 'repo' && <span className="tag">{project.kind}</span>}
         {project.storage === 'volume' && <span className="tag">ACC volume</span>}
         {project.hasDevcontainer && <span className="tag">dev container</span>}
-        {project.account !== 'none' && <span className="tag">{project.account}</span>}
+        <AccountTag project={project} />
         {project.containerChoicePending && <span className="tag tag--warn">container choice</span>}
       </div>
       {project.description ? (
@@ -191,7 +191,6 @@ export function HomePage() {
 
   return (
     <div className="page page-home">
-      <PlaceholderWarning />
       <NeedsYou projects={byId} />
 
       <section className="panel projects-panel" aria-labelledby="projects-title">

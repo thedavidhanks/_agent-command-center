@@ -1,19 +1,14 @@
 // Browser helpers for the Phase 3 API: the catalog and permission bundles
-// (spec section 6.12, items 1 to 3), project creation (section 6.11), the NAS
-// settings (section 6.11, item 5), project settings (section 6.12, items 4 and
-// 5), and the read-only Asana routes (sections 6.10 and 6.13, item 1.2).
-import type { AsanaAccount, AsanaAccountStatus, AsanaSaveResult, AsanaTaskList, AsanaTestResult } from '../shared/asana';
+// (spec section 6.12, items 1 to 3), project creation (section 6.11), project
+// settings (section 6.12, items 4 and 5), and the read-only Asana task list
+// (section 6.13, item 1.2). accounts-api.ts holds the account routes.
+import type { AsanaTaskList } from '../shared/asana';
 import type { CatalogItem, CatalogScanResult, PermissionBundle, ReviewState, RuleProblem } from '../shared/catalog';
 import type {
   CreationForm,
   CreationPreview,
   CreationResult,
   FieldChange,
-  HostKeyCheckResult,
-  NasKeyStatus,
-  NasSettings,
-  NasTestResult,
-  ScannedHostKey,
   ProductionTarget,
   ProjectPermissionRule,
   ProjectRule,
@@ -21,7 +16,6 @@ import type {
   SettingsChangePreview,
   SettingsFileChange,
 } from '../shared/creation';
-import type { Account } from '../shared/types';
 
 /** A failed call. It keeps the HTTP status and the body, such as the fresh preview that a 409 carries. */
 export class HttpError extends Error {
@@ -108,25 +102,7 @@ export const creationApi = {
     call<{ result: CreationResult; preview: CreationPreview }>('POST', '/api/creation', { ...form, planKey, confirmGitHubRepo, confirmBitbucketRepo }),
 };
 
-export const nasApi = {
-  get: () => call<{ settings: NasSettings; key: NasKeyStatus }>('GET', '/api/settings/nas'),
-  save: (s: Partial<NasSettings>) => call<{ settings: NasSettings; key: NasKeyStatus }>('PUT', '/api/settings/nas', s),
-  generateKey: (replace: boolean) => call<{ key: NasKeyStatus }>('POST', '/api/settings/nas/key', { replace }).then((r) => r.key),
-  test: () => call<{ result: NasTestResult }>('POST', '/api/settings/nas/test').then((r) => r.result),
-  pinnedHostKey: () => call<{ pinned: ScannedHostKey | null }>('GET', '/api/settings/nas/host-key').then((r) => r.pinned),
-  checkHostKey: () => call<{ result: HostKeyCheckResult }>('POST', '/api/settings/nas/host-key/check').then((r) => r.result),
-  trustHostKey: () => call<{ result: HostKeyCheckResult }>('POST', '/api/settings/nas/host-key/trust').then((r) => r.result),
-  removeHostKey: () => call<{ pinned: null }>('DELETE', '/api/settings/nas/host-key'),
-};
-
 export const asanaApi = {
-  status: () => call<{ accounts: AsanaAccountStatus[] }>('GET', '/api/settings/asana').then((r) => r.accounts),
-  /** The token goes only in this request's body. The answer never holds it. */
-  saveToken: (account: AsanaAccount, token: string) => call<AsanaSaveResult>('PUT', `/api/settings/asana/${account}`, { token }),
-  setWorkspace: (account: AsanaAccount, workspaceGid: string) =>
-    call<AsanaSaveResult>('PUT', `/api/settings/asana/${account}/workspace`, { workspaceGid }),
-  test: (account: AsanaAccount) => call<AsanaTestResult>('POST', `/api/settings/asana/${account}/test`),
-  remove: (account: AsanaAccount) => call<{ removed: boolean }>('DELETE', `/api/settings/asana/${account}`),
   projectTasks: (projectId: number) => call<AsanaTaskList>('GET', `/api/projects/${projectId}/asana/tasks`),
 };
 
@@ -137,7 +113,6 @@ export const settingsApi = {
   apply: (id: number, change: SettingsFileChange, planKey: string) =>
     call<{ preview: SettingsChangePreview; written: string[] }>('POST', `${base(id)}/apply`, { ...change, planKey }),
   agents: (id: number) => call<{ agents: AccProjectAgent[] }>('GET', `${base(id)}/agents`).then((r) => r.agents),
-  setAccount: (id: number, account: Account) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/account`, { account }),
   setPhoneAlerts: (id: number, enabled: boolean) =>
     call<{ phoneAlertsEnabled: boolean; changes: FieldChange[] }>('PUT', `${base(id)}/phone-alerts`, { enabled }),
   setProvider: (id: number, provider: ProviderInput) => call<{ changes: FieldChange[] }>('PUT', `${base(id)}/provider`, { provider }),

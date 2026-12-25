@@ -4,7 +4,6 @@ import {
   alertButtonLabel,
   AUTOCLOSE_SECONDS,
   autoClosesOn,
-  canSignInVolume,
   countdownAnnouncement,
   countdownLabel,
   keepTail,
@@ -91,20 +90,11 @@ describe('terminal panel logic', () => {
     expect(keepTail('abc', 'def', 4)).toBe('cdef');
   });
 
-  it('labels the buttons and allows a volume sign-in only where a fill is allowed', () => {
+  it('labels the buttons and names each terminal', () => {
     expect(alertButtonLabel('gcloud')).toBe('Open a terminal to sign in');
     expect(alertButtonLabel('shell')).toBe('Open a shell to fix it');
-    expect(requestTitle({ purpose: 'github-volume', id: 'work' })).toBe('Sign in to GitHub for the work account');
+    expect(requestTitle({ purpose: 'github-volume', id: 'k3f9' })).toBe('Sign in to GitHub');
     expect(requestTitle({ purpose: 'signin-alert', id: '3' })).toBe('Opening a terminal');
-    expect(['ready', 'empty', 'missing', 'wrong', 'mixed', 'unknown', 'error'].map((state) => canSignInVolume({ state: state as never }))).toEqual([
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
   });
 
   it('auto-closes only on a clean exit, and says so in whole sentences (milestone M26)', () => {

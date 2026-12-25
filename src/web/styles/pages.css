@@ -631,7 +631,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: var(--s-3);
-  align-items: end;
+  align-items: start;
 }
 .form-grid-actions {
   grid-column: 1 / -1;
@@ -866,6 +866,11 @@
 .new-grid > .panel .field-row + .field-row {
   margin-top: var(--s-1);
 }
+/* Fields side by side start at the same height. */
+.new-grid > .panel .field-row > .field,
+.new-grid > .panel .form-grid > .field {
+  margin-top: 0;
+}
 .new-side {
   display: flex;
   flex-direction: column;
@@ -1052,18 +1057,6 @@
   font-size: var(--fs-sm);
   max-width: 75ch;
   overflow-wrap: anywhere;
-}
-.asana-accounts {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-}
-.asana-account {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-3) 0;
-  border-top: 1px solid var(--line);
 }
 .placeholder-note {
   padding: var(--s-2) var(--s-3);
@@ -1357,23 +1350,7 @@
 }
 
 /* ---- Settings additions (milestone M18) ----------------------------------- */
-/* The split GitHub login volumes. Each volume is a row like an Asana account. */
-.gh-volumes {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-}
-.gh-volume {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-3) 0;
-  border-top: 1px solid var(--line);
-  min-width: 0;
-}
-.gh-volume h3 {
-  overflow-wrap: anywhere;
-}
+/* The preview of a change to an account, such as a fill or a removal. */
 .gh-fill-preview {
   padding: var(--s-3);
   border: 1px solid var(--line-strong);
@@ -1393,16 +1370,6 @@
   height: auto;
   min-height: 32px;
 }
-
-/* ---- Settings additions (milestone M24) ----------------------------------- */
-/* The shared bitbucket-config volume. One volume, so no list wrapper is needed. */
-.bb-volume {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  min-width: 0;
-}
-
 
 /* ---- Phase 6 pages (milestone M16) ----------------------------------------- */
 .block {
