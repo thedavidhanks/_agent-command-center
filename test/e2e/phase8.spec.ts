@@ -1,9 +1,16 @@
 // Browser tests for the setup screen, the accounts, and the account pickers
-// (Phase 8 spec sections 4 to 6 and 11). These tests answer the Phase 8
-// routes in the browser with phase8-mocks.ts, so they cover the pages and not
-// the server. ACC_SCREENS_DIR saves every state in light and dark mode.
-import { expect, test, type Page } from '@playwright/test';
-import { expectAccessible } from './helpers.js';
+// (Phase 8 spec sections 4 to 6 and 11).
+//   1. The first tests answer the Phase 8 routes in the browser with
+//      phase8-mocks.ts. They reach states that a real server rarely shows.
+//   2. The tests under "On a fresh instance" each start the real server with
+//      an empty data folder on port 4397 (see server.mjs, rule 14).
+// ACC_SCREENS_DIR saves every state in light and dark mode.
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import type { AccountView } from '../../src/shared/account-model.js';
+import type { SetupStatus } from '../../src/shared/setup.js';
+import { accounts, asanaAccount, bitbucketAccount, ensureAccount, expectAccessible, fixtureWorkspace, homeAccount, officeAccount, portOf, projectId, projects, setAccounts } from './helpers.js';
 import { account, freshState, mockPhase8, project, providerDone, readyState } from './phase8-mocks.js';
 
 const SHOTS = process.env.ACC_SCREENS_DIR;
@@ -172,7 +179,7 @@ test('Dave adds a NAS account with its key and host key, and it is enough to go 
   await press(page, 'Generate the key');
   await expect(page.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519');
   await press(page, 'Read the host key');
-  await expect(page.getByText('It currently offers ssh-ed25519 SHA256:example.')).toBeVisible();
+  await expect(page.getByText('The NAS shows ssh-ed25519 SHA256:example.')).toBeVisible();
   await look(page, 'setup-13-nas');
   await press(page, 'Trust this key');
   await expect(page.getByText('ACC now trusts the NAS host key')).toBeVisible();
@@ -362,3 +369,342 @@ for (const n of NARROW) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+test('A project whose remote moved to another host says why its account no longer fits', async ({ page, request, baseURL }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: path.join(fixtureWorkspace(portOf(baseURL)), 'climbing-log') });
+  await setAccounts(request, pid, { vcAccountId: (await homeAccount(request)).id });
+  const team = await bitbucketAccount(request);
+  git('remote', 'add', 'origin', 'https://bitbucket.org/example-team/climbing-log.git');
+  try {
+    await request.post('/__e2e/index');
+    await page.goto(`/projects/${pid}`);
+    const problem = page.getByTestId('account-problem');
+    await expect(problem).toContainText('it needs a Bitbucket account');
+    await look(page, 'project-account-problem');
+    await problem.getByRole('link', { name: 'Pick another account' }).click();
+    const picker = page.getByRole('combobox', { name: 'Version control account' });
+    await expect(picker).toBeFocused();
+    await expect(problem).toContainText('its agents get no login and no commit identity');
+    await look(page, 'project-settings-account-problem');
+    await picker.selectOption(team.id);
+    await expect(problem).toHaveCount(0);
+    await press(page, 'Save the accounts');
+    await expect(page.getByTestId('project-accounts')).toContainText('This project now uses Team repos (Bitbucket)');
+    await page.goto(`/projects/${pid}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'climbing-log' })).toBeVisible();
+    await expect(problem).toHaveCount(0);
+  } finally {
+    git('remote', 'remove', 'origin');
+    await request.post('/__e2e/index');
+    await setAccounts(request, pid, { vcAccountId: null });
+  }
+});
+
+test.describe('On a fresh instance', () => {
+  const PORT = 4397;
+  test.use({ baseURL: `http://127.0.0.1:${PORT}` });
+  let server: ChildProcess | null = null;
+
+  /** Starts the real server with an empty data folder, no account, and no project. */
+  async function start(privateDefaults?: object): Promise<void> {
+    let log = '';
+    const child = spawn(process.execPath, ['test/e2e/server.mjs'], {
+      env: { ...process.env, ACC_E2E_PORT: String(PORT), ACC_E2E_FRESH: '1', ACC_E2E_PRIVATE_DEFAULTS: privateDefaults ? JSON.stringify(privateDefaults) : '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    server = child;
+    await new Promise<void>((resolve, reject) => {
+      const read = (d: Buffer) => {
+        log += d.toString();
+        if (log.includes('ACC e2e server on')) resolve();
+      };
+      child.stdout.on('data', read);
+      child.stderr.on('data', read);
+      child.once('exit', (code) => reject(new Error(`The fresh server stopped with exit code ${code}. ${log}`)));
+    });
+  }
+  test.afterEach(async () => {
+    const child = server;
+    server = null;
+    if (!child || child.exitCode !== null) return;
+    const gone = new Promise((r) => child.once('exit', r));
+    child.kill('SIGTERM');
+    await gone;
+  });
+
+  const status = async (request: APIRequestContext) => (await (await request.get('/api/setup/status')).json()) as SetupStatus;
+  const probes = async (request: APIRequestContext) =>
+    ((await (await request.get('/__e2e/calls')).json()) as { calls: { kind: string; projectId?: string }[] }).calls.filter((c) => c.kind === 'model-probe');
+
+  /** Finishes setup through the API with the home account, for tests about later pages. */
+  async function finish(request: APIRequestContext): Promise<AccountView> {
+    expect((await request.put('/api/settings/provider', { data: { kind: 'vertex', projectId: 'example-project', region: 'global' } })).ok()).toBeTruthy();
+    const home = await ensureAccount(request, { kind: 'github', label: 'Personal', login: 'octo-home', commitName: 'Test Person', commitEmail: 'home@example.invalid' });
+    const { planKey } = (await (await request.get(`/api/accounts/${home.id}/fill`)).json()) as { planKey: string };
+    expect((await request.post(`/api/accounts/${home.id}/fill`, { data: { planKey } })).ok()).toBeTruthy();
+    const done = await request.post('/api/setup/complete');
+    expect(done.ok(), await done.text()).toBeTruthy();
+    return home;
+  }
+
+  /** Passes the system and provider steps in the page. */
+  async function toVersionControl(page: Page): Promise<void> {
+    await page.goto('/');
+    await press(page, 'Continue to model provider');
+    await page.getByLabel('Vertex project ID').fill('example-project');
+    await press(page, 'Save and check');
+    await press(page, 'Continue to version control');
+  }
+
+  test('Every page shows only the setup screen, and every route that adds a project answers 409', async ({ page, request }) => {
+    await start();
+    // The routes refuse even before any page asked for a check.
+    for (const url of ['/api/projects/add/folder', '/api/projects/add/clone', '/api/creation']) {
+      const r = await request.post(url, { data: {} });
+      expect([url, r.status()]).toEqual([url, 409]);
+      const body = (await r.json()) as { code: string; failing: { id: string }[] };
+      expect(body.code).toBe('setup-not-ready');
+      expect(body.failing.map((c) => c.id)).toEqual(['provider', 'version-control']);
+    }
+    expect((await request.post('/api/setup/complete')).status()).toBe(409);
+    expect(await projects(request)).toEqual([]);
+    for (const url of ['/', '/catalog', '/projects/new', '/projects/add', '/projects/1', '/tasks/1', '/review', '/conversations', '/no-such-page', '/setup']) {
+      await page.goto(url);
+      await expect(page.getByRole('heading', { level: 1 }), url).toHaveText('Set up Agent Command Center');
+      await expect(page.getByRole('navigation', { name: 'Main' }), url).toHaveCount(0);
+    }
+    // The adds above ran the version control check, but Dave has not reached that step.
+    await expect(step(page, 'version-control')).toContainText('Not yet');
+    await look(page, 'real-setup-provider');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await look(page, 'real-setup-provider-phone');
+    expect(await probes(request)).toEqual([]);
+  });
+
+  test('ACC builds the agent base image and lets Dave go on when it is ready', async ({ page, request }) => {
+    await start();
+    await request.post('/__e2e/setup', { data: { image: 'missing' } });
+    await page.goto('/');
+    await expect(step(page, 'system')).toContainText('Checking');
+    await expect(page.getByTestId('check-runner-image')).toContainText('ACC is building the image');
+    await expect(page.getByRole('button', { name: 'Continue to model provider' })).toBeDisabled();
+    await look(page, 'real-setup-building');
+    await request.post('/__e2e/setup', { data: { image: 'ready' } });
+    await expect(page.getByRole('button', { name: 'Continue to model provider' })).toBeEnabled();
+  });
+
+  test('A value from the private defaults file is not saved until Dave confirms it', async ({ page, request }) => {
+    await start({
+      vertexProjectId: 'defaults-project',
+      accounts: [{ kind: 'github', label: 'Volunteer', login: 'octo-home', commitName: 'Test Person', commitEmail: 'home@example.invalid' }],
+    });
+    await page.goto('/');
+    await press(page, 'Continue to model provider');
+    await expect(page.getByLabel('Vertex project ID')).toHaveValue('defaults-project');
+    await expect(page.getByText('From your private defaults file').first()).toBeVisible();
+    // A check without a save must not use the value.
+    await request.post('/api/setup/check', { data: { checks: ['provider'] } });
+    expect((await status(request)).checks.find((c) => c.id === 'provider')!.state).toBe('fail');
+    expect((await status(request)).prefill.provider).toMatchObject({ projectId: 'defaults-project', source: 'private-defaults' });
+    expect(await probes(request)).toEqual([]);
+
+    await press(page, 'Save and check');
+    await expect(page.getByTestId('check-provider')).toContainText('Passed');
+    expect((await status(request)).prefill.provider).toBeNull();
+    expect((await probes(request)).map((c) => c.projectId)).toEqual(['defaults-project']);
+
+    await press(page, 'Continue to version control');
+    const form = page.getByTestId('account-form-github');
+    await expect(form.getByLabel('GitHub login')).toHaveValue('octo-home');
+    await expect(form.getByLabel('Label')).toHaveValue('Volunteer');
+    await look(page, 'real-setup-prefill');
+    expect(await accounts(request)).toEqual([]);
+    await press(page, 'Confirm and add the GitHub account');
+    await expect(page.getByTestId('account')).toContainText('Volunteer');
+    expect((await accounts(request)).map((a) => [a.label, a.identifier])).toEqual([['Volunteer', 'octo-home']]);
+    expect((await status(request)).prefill.accounts).toEqual([]);
+  });
+
+  const only: Record<'GitHub' | 'Bitbucket' | 'NAS', (page: Page, request: APIRequestContext) => Promise<void>> = {
+    GitHub: async (page) => {
+      const form = page.getByTestId('account-form-github');
+      await form.getByLabel('GitHub login').fill('octo-home');
+      await form.getByLabel('Commit name').fill('Test Person');
+      await form.getByLabel('Commit email').fill('home@example.invalid');
+      await press(page, 'Add the GitHub account');
+      await page.getByTestId('account').getByRole('button', { name: 'Copy ACC\u2019s shared login' }).click();
+      await look(page, 'real-setup-github-fill');
+      await page.getByRole('button', { name: /^Confirm: fill/ }).click();
+    },
+    Bitbucket: async (page) => {
+      await page.getByRole('tab', { name: 'Bitbucket' }).click();
+      const form = page.getByTestId('account-form-bitbucket');
+      await form.getByLabel('Atlassian account email').fill('builder@example.invalid');
+      await form.getByLabel('API token').fill('bb-e2e-good-token');
+      await form.getByLabel('Workspace').fill('example-team');
+      await form.getByLabel('Commit name').fill('Test Person');
+      await form.getByLabel('Commit email').fill('builder@example.invalid');
+      await press(page, 'Add the Bitbucket account');
+    },
+    NAS: async (page, request) => {
+      await request.post('/__e2e/fakes', { data: { sshTest: 'ok' } });
+      await page.getByRole('tab', { name: 'NAS' }).click();
+      const form = page.getByTestId('account-form-nas');
+      await form.getByLabel('Host').fill('nas.example.invalid');
+      await form.getByLabel('SSH user').fill('builder');
+      await form.getByLabel('Base path').fill('/volume1/git');
+      await form.getByLabel('Commit name').fill('Test Person');
+      await form.getByLabel('Commit email').fill('builder@example.invalid');
+      await press(page, 'Add the NAS account');
+      await press(page, 'Generate the key');
+      await press(page, 'Read the host key');
+      await look(page, 'real-setup-nas');
+      await press(page, 'Trust this key');
+      await press(page, 'Check now');
+    },
+  };
+  for (const [kind, add] of Object.entries(only)) {
+    test(`Dave finishes setup with only a ${kind} account and Later, and a reload stays on Home`, async ({ page, request }) => {
+      await start();
+      await toVersionControl(page);
+      await add(page, request);
+      await expect(page.getByTestId('account').locator('.tag').first()).toHaveText('check passed');
+      expect((await accounts(request)).map((a) => a.kind)).toEqual([kind.toLowerCase()]);
+      await press(page, 'Continue to optional settings');
+      await press(page, 'Skip all and continue');
+      await expect(page.getByTestId('setup-first-project')).toBeVisible();
+      await look(page, `real-setup-first-project-${kind.toLowerCase()}`);
+      await press(page, 'Later');
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+      expect(await status(request)).toMatchObject({ complete: true, ready: true });
+      await look(page, 'real-home');
+    });
+  }
+
+  test('Dave adds a second and a third GitHub account, picks one for a project, and cannot remove it while the project uses it', async ({ page, request }) => {
+    await start();
+    const home = await finish(request);
+    await page.goto('/settings#accounts');
+    const github = page.getByTestId('accounts-github');
+    const add = async (login: string, label: string) => {
+      await press(page, 'Add another GitHub account');
+      const form = page.getByTestId('account-form-github');
+      await form.getByLabel('GitHub login').fill(login);
+      await form.getByLabel('Commit name').fill('Test Person');
+      await form.getByLabel('Commit email').fill('person@example.invalid');
+      await form.getByLabel('Label').fill(label);
+      await press(page, 'Add the GitHub account');
+    };
+    await add('octo-office', 'Volunteer');
+    await expect(github.getByRole('listitem', { name: 'Volunteer', exact: true })).toContainText('octo-office');
+    await add('octo-lab', '');
+    await expect(github.getByRole('listitem', { name: 'octo-lab', exact: true })).toBeVisible();
+    // A label is unique within its kind, whatever its case.
+    await press(page, 'Add another GitHub account');
+    const form = page.getByTestId('account-form-github');
+    await form.getByLabel('GitHub login').fill('octo-other');
+    await form.getByLabel('Label').fill('volunteer');
+    await press(page, 'Add the GitHub account');
+    await expect(form).toContainText('already has the label Volunteer');
+    await press(page, 'Cancel');
+    expect((await accounts(request)).map((a) => a.displayName).sort()).toEqual(['Personal', 'Volunteer', 'octo-lab']);
+
+    // The add form suggests the account whose login owns the remote.
+    await page.goto('/projects/add');
+    await page.getByLabel('Folder path').fill('garden-planner');
+    await page.getByTestId('folder-preview').click();
+    const picker = page.getByRole('combobox', { name: 'Version control account' });
+    await expect(picker).toHaveValue(home.id);
+    await expect(picker.locator('option')).toHaveText(['None', 'octo-lab (GitHub)', 'Personal (GitHub)', 'Volunteer (GitHub)']);
+    await look(page, 'real-add-project');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await look(page, 'real-add-project-phone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByTestId('folder-confirm').click();
+    await expect(page.getByTestId('add-result')).toContainText('ACC added garden-planner.');
+
+    await page.goto('/settings#accounts');
+    const mine = github.getByRole('listitem', { name: 'Personal', exact: true });
+    await expect(mine).toContainText('Used by 1 project');
+    await mine.getByRole('button', { name: 'Remove Personal' }).click();
+    const plan = mine.getByTestId('account-remove');
+    await expect(plan).toContainText('garden-planner');
+    await expect(plan.getByRole('button', { name: /^Confirm/ })).toBeDisabled();
+    await look(page, 'real-settings-remove-refused');
+    const { planKey } = (await (await request.get(`/api/accounts/${home.id}/removal`)).json()) as { planKey: string };
+    const refused = await request.delete(`/api/accounts/${home.id}`, { data: { planKey } });
+    expect(refused.status()).toBe(409);
+    expect(await refused.text()).toContain('garden-planner');
+
+    // An account that no project uses goes after its preview.
+    await plan.getByRole('button', { name: 'Cancel' }).click();
+    await github.getByRole('button', { name: 'Remove octo-lab' }).click();
+    await page.getByRole('button', { name: /^Confirm: remove octo-lab/ }).click();
+    await expect(github.getByRole('listitem', { name: 'octo-lab', exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await look(page, 'real-settings-phone');
+  });
+
+  test('The pickers offer only accounts that fit the remote, and the server refuses another kind', async ({ page, request }) => {
+    await start();
+    const home = await finish(request);
+    const office = await officeAccount(request);
+    const team = await bitbucketAccount(request);
+    const asana = await asanaAccount(request);
+    const planned = await request.post('/api/projects/add/folder/preview', { data: { path: 'garden-planner', vcAccountId: team.id, asanaAccountId: null } });
+    expect(((await planned.json()) as { preview: { problems: string[] } }).preview.problems.join(' ')).toContain('needs a GitHub account');
+
+    await page.goto('/projects/add');
+    await page.getByLabel('Folder path').fill('garden-planner');
+    await page.getByTestId('folder-preview').click();
+    await expect(page.getByRole('combobox', { name: 'Version control account' })).toHaveValue(home.id);
+    await page.getByTestId('folder-confirm').click();
+    await expect(page.getByTestId('add-result')).toBeVisible();
+    const pid = await projectId(request, 'garden-planner');
+    const wrong = await request.put(`/api/projects/${pid}/accounts`, { data: { vcAccountId: team.id } });
+    expect(wrong.ok()).toBe(false);
+    expect(await wrong.text()).toContain('needs a GitHub account');
+
+    await page.goto(`/projects/${pid}/settings`);
+    const picker = page.getByRole('combobox', { name: 'Version control account' });
+    await expect(picker.locator('option')).toHaveText(['None', 'octo-office (GitHub)', 'Personal (GitHub)']);
+    await picker.selectOption(office.id);
+    await page.getByRole('combobox', { name: 'Asana account' }).selectOption(asana.id);
+    await press(page, 'Save the accounts');
+    await expect(page.getByTestId('project-accounts')).toContainText('This project now uses octo-office (GitHub) and Office tasks (Asana).');
+
+    // A host that ACC doesn't know takes any account.
+    await page.goto('/projects/add?tab=origin');
+    await page.getByLabel('Clone URL').fill('https://git.example.invalid/team/tool.git');
+    await expect(picker.locator('option')).toHaveText(['None', 'octo-office (GitHub)', 'Personal (GitHub)', 'Team repos (Bitbucket)']);
+  });
+
+  test('A sign-in that fails later shows the banner on every page and blocks a new project until it works again', async ({ page, request }) => {
+    await start();
+    await finish(request);
+    await request.post('/__e2e/setup', { data: { probe: false } });
+    await request.post('/api/setup/check', { data: { checks: ['provider'] } });
+    for (const url of ['/', '/settings', '/catalog']) {
+      await page.goto(url);
+      await expect(page.getByTestId('setup-banner')).toContainText('Model provider');
+    }
+    await look(page, 'real-banner');
+    await page.goto('/projects/add');
+    await page.getByLabel('Folder path').fill('garden-planner');
+    await page.getByTestId('folder-preview').click();
+    await page.getByTestId('folder-confirm').click();
+    await page.getByTestId('not-ready').getByRole('link').click();
+    await expect(page.getByTestId('setup-provider')).toBeVisible();
+    await request.post('/__e2e/setup', { data: { probe: true } });
+    await page.getByRole('button', { name: /^(Save and check|Check again|Run this check again)/ }).first().click();
+    await expect(page.getByTestId('check-provider')).toContainText('Passed');
+    await page.goto('/');
+    await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+  });
+});

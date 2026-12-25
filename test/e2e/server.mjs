@@ -827,6 +827,9 @@ function nextEvent(match, ms = 5000) {
 
 const resultFor = (id) => (e) => e.type === 'conversation.message' && e.data.conversationId === id && e.data.message.type === 'result';
 
+/** Reads the project folders again, as ACC does at its start. */
+app.post('/__e2e/index', async () => ({ run: await ctx.indexer.run('browser test') }));
+
 /** Changes what the setup fakes answer. { "image": "ready" } also ends a build that waits. */
 app.post('/__e2e/setup', async (req) => {
   Object.assign(setupModes, req.body ?? {});
