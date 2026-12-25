@@ -742,6 +742,11 @@ export function ProjectPage({ id }: { id: number }) {
           )}
         </p>
         {project.description && <p className="page-desc">{project.description}</p>}
+        {project.accountProblem && (
+          <p className="notice" role="status" data-testid="account-problem">
+            {project.accountProblem} <Link to={`/projects/${project.id}/settings#accounts`}>Pick another account</Link>
+          </p>
+        )}
         <div className="page-actions">
           <Link className="btn" to={`/projects/${project.id}/settings`}>
             Project settings

@@ -584,6 +584,14 @@ function ProjectAccounts({ project, remoteUrl, onSaved }: { project: Project; re
   const [asana, setAsana] = useState(project.asanaAccountId);
   const [saved, setSaved] = useState<Saved>(null);
   const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // The warning on the project page links here, so the picker takes focus once the accounts are loaded.
+  useEffect(() => {
+    if (accounts === null || location.hash !== '#accounts') return;
+    const select = root.current?.querySelector('select');
+    select?.scrollIntoView({ block: 'center' });
+    select?.focus({ preventScroll: true });
+  }, [accounts === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = vc !== project.vcAccountId || asana !== project.asanaAccountId;
 
   const save = () => {
@@ -612,8 +620,14 @@ function ProjectAccounts({ project, remoteUrl, onSaved }: { project: Project; re
   };
 
   return (
-    <div className="account-list" data-testid="project-accounts">
-      <AccountPicker group="vc" value={vc} onChange={setVc} remote={remoteKindOf(remoteUrl, accounts ?? [])} />
+    <div className="account-list" data-testid="project-accounts" ref={root}>
+      <AccountPicker
+        group="vc"
+        value={vc}
+        onChange={setVc}
+        remote={remoteKindOf(remoteUrl, accounts ?? [])}
+        problem={vc === project.vcAccountId ? project.accountProblem : null}
+      />
       <AccountPicker group="asana" value={asana} onChange={setAsana} />
       <div className="actions">
         <button type="button" className="btn btn-sm" disabled={busy || !changed} onClick={save}>

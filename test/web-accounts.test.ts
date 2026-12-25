@@ -88,7 +88,9 @@ describe('the account pickers', () => {
   it('lists only the kind that the remote needs, and never an Asana account', () => {
     expect(vcChoices(all, github).map((a) => a.id)).toEqual(['g1', 'g2']);
     expect(vcChoices(all, ANY_REMOTE).map((a) => a.id)).toEqual(['g1', 'g2', 'b1', 'n1']);
-    expect(vcChoices(all, { kind: null, supported: false })).toEqual([]);
+    // A host that ACC doesn't know takes any account, like a folder without a remote.
+    expect(vcChoices(all, { kind: null, supported: false }).map((a) => a.id)).toEqual(['g1', 'g2', 'b1', 'n1']);
+    expect(vcPickerHint({ kind: null, supported: false }, 4)).toContain('any account fits');
     expect(vcPickerHint({ kind: 'bitbucket', supported: true }, 0)).toContain('ACC has none yet');
   });
 

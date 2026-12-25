@@ -81,7 +81,6 @@ export const ANY_REMOTE: RemoteKind = { kind: null, supported: true };
 
 /** The version-control accounts that fit a remote. */
 export function vcChoices(accounts: AccountView[], remote: RemoteKind): AccountView[] {
-  if (!remote.supported) return [];
   return groupAccounts(accounts)
     .filter((g) => isVcKind(g.kind) && (remote.kind === null || g.kind === remote.kind))
     .flatMap((g) => g.accounts);
@@ -122,7 +121,7 @@ export function remoteKindOf(url: string | null, accounts: AccountView[]): Remot
 
 /** The sentence under a version-control picker. It says why the list is short. */
 export function vcPickerHint(remote: RemoteKind, count: number): string {
-  if (!remote.supported) return 'No account matches the remote. Add a NAS account when the remote is on your NAS, or choose "None".';
+  if (!remote.supported) return 'ACC doesn\u2019t know the host of this remote, so any account fits. "None" gives the project no token and no commit identity.';
   if (remote.kind === null) return 'ACC signs in and commits as this account. "None" gives the project no token and no commit identity.';
   const kind = KIND_NAMES[remote.kind];
   if (count === 0) return `The remote needs a ${kind} account, and ACC has none yet. Add one, or choose "None".`;

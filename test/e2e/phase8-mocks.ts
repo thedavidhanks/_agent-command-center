@@ -60,7 +60,7 @@ export function account(over: Partial<AccountView> & Pick<AccountView, 'id' | 'k
 export function project(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 1, slug: 'trip-notes', name: 'trip-notes', relPath: 'trip-notes', kind: 'repo', containerPath: '/workspace/trip-notes', hostPath: null, parentId: null,
-    hasDevcontainer: false, hasGit: true, gitRemote: 'https://github.com/octo-club/trip-notes.git', vcAccountId: null, asanaAccountId: null, runtime: 'acc',
+    hasDevcontainer: false, hasGit: true, gitRemote: 'https://github.com/octo-club/trip-notes.git', vcAccountId: null, accountProblem: null, asanaAccountId: null, runtime: 'acc',
     containerChoicePending: false, description: 'Notes for a trip.', keywords: [], descriptionLocked: false, indexedAt: AT, indexError: null, storage: 'workspace',
     volumeName: null, phoneAlertsEnabled: false, ...over,
   };

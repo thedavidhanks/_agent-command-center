@@ -16,6 +16,7 @@ export function AccountPicker({
   suggestedId = null,
   nested = false,
   hint,
+  problem = null,
 }: {
   group: 'vc' | 'asana';
   value: string | null;
@@ -26,6 +27,8 @@ export function AccountPicker({
   suggestedId?: string | null;
   /** True inside another form. */
   nested?: boolean;
+  /** The server's own sentence on why the picked account no longer fits. It replaces the page's shorter one. */
+  problem?: string | null;
   /** Replaces the usual sentence under the picker. */
   hint?: string;
 }) {
@@ -43,7 +46,7 @@ export function AccountPicker({
   const suggested = suggestedId ? (list.find((a) => a.id === suggestedId) ?? null) : null;
   const fresh = all.find((a) => a.id === created) ?? null;
   const label = vc ? 'Version control account' : 'Asana account';
-  const kinds: readonly VcKind[] = remote.kind ? [remote.kind] : remote.supported ? VC_KINDS : ['nas'];
+  const kinds: readonly VcKind[] = remote.kind ? [remote.kind] : VC_KINDS;
   const nameOf = (a: (typeof all)[number]) => (vc ? accountName(a) : a.displayName);
 
   return (
@@ -56,7 +59,7 @@ export function AccountPicker({
           value={value ?? ''}
           disabled={!accounts}
           aria-describedby={`${id}-h`}
-          aria-invalid={misfit ? true : undefined}
+          aria-invalid={misfit || problem ? true : undefined}
           onChange={(e) => onChange(e.target.value || null)}
         >
           <option value="">None</option>
@@ -83,7 +86,11 @@ export function AccountPicker({
         </button>
       </div>
       <div id={`${id}-h`}>
-        {misfit ? (
+        {problem ? (
+          <p className="notice" role="status" data-testid="account-problem">
+            {problem}
+          </p>
+        ) : misfit ? (
           <p className="error">
             {accountName(misfit)} doesn&rsquo;t match the project&rsquo;s remote
             {remote.kind ? `, which needs a ${KIND_NAMES[remote.kind]} account` : ''}. Pick another one, or &ldquo;None&rdquo;.
