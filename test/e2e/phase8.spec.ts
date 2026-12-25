@@ -172,10 +172,10 @@ test('Dave adds a NAS account with its key and host key, and it is enough to go 
   await press(page, 'Generate the key');
   await expect(page.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519');
   await press(page, 'Read the host key');
-  await expect(page.getByText('SHA256:example')).toBeVisible();
+  await expect(page.getByText('It currently offers ssh-ed25519 SHA256:example.')).toBeVisible();
   await look(page, 'setup-13-nas');
   await press(page, 'Trust this key');
-  await expect(page.getByText('ACC now trusts the host key')).toBeVisible();
+  await expect(page.getByText('ACC now trusts the NAS host key')).toBeVisible();
   await press(page, 'Check now');
   await expect(page.getByRole('button', { name: 'Continue to optional settings' })).toBeEnabled();
 });

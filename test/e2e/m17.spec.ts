@@ -327,6 +327,8 @@ test('The project page with the ACC offer and the picker fits 390px', async ({ p
   await page.getByTestId('preview-definition').click();
   await expect(page.getByTestId('definition-preview')).toBeVisible();
   await expectNoSideScroll(page, 'The project page at 390px');
+  // The click scrolled a radio button under the sticky header, which axe reports as a small target.
+  await page.evaluate(() => window.scrollTo(0, 0));
   await expectAccessible(page, 'The project page at 390px');
   await shoot(page, 'm17-project-narrow');
   await shootPart(page, 'runtime-panel', 'm17-runtime-panel-narrow');

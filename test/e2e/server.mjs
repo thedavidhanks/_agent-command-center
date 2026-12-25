@@ -50,9 +50,15 @@
 //      fake TTY prints scripted sign-in text and echoes what Dave types. It
 //      never runs a command, and it records only the container, the user,
 //      and the command, never the input.
-//  13. Milestone M24 gives the bitbucket-config volume service a fake Docker
-//      CLI with one in-memory volume. No test runs docker or reads a real
-//      credential file. The fake never echoes the fill's token back.
+//  13. Milestone M24 gives the Bitbucket login volumes a fake Docker CLI with
+//      in-memory volumes. No test runs docker or reads a real credential
+//      file. The fake never echoes the fill's token back.
+//  14. Phase 8 makes setup complete and adds two GitHub accounts through the
+//      real route. ACC_E2E_FRESH=1 starts a fresh instance instead, with no
+//      account and no project. It runs the real setup service with a fake
+//      gcloud, model probe, image build, and Docker check, which
+//      /__e2e/setup steers. ACC_E2E_PRIVATE_DEFAULTS holds a private
+//      defaults file as JSON. phase8.spec.ts starts such an instance.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -257,7 +263,11 @@ writeFileSync(
 
 // ---- Recording fakes for SSH, GitHub, push, and Asana (milestone M13) ------------
 const fakeCalls = [];
-const fakeModes = { sshTest: 'fail' };
+const fakeModes = { sshTest: 'fail', hostKey: 'first' };
+const HOST_KEYS = {
+  first: 'AAAAC3NzaC1lZDI1NTE5AAAAIEZBS0VFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVF',
+  changed: 'AAAAC3NzaC1lZDI1NTE5AAAAIE5FV0ZBS0VLRVlORVdGQUtFS0VZTkVXRkFLRUtFWQ==',
+};
 const sshExecutor = {
   run: async (target, command) => {
     fakeCalls.push({ kind: 'ssh', host: target.host, user: target.user, command });
@@ -276,12 +286,11 @@ const githubExecutor = {
   },
 };
 /**
- * Fakes `ssh-keyscan` for the NAS host key test (milestone M23). ACC trusts
- * this key once at startup below, so every NAS action in these tests works
- * without each spec checking and trusting it itself.
+ * Fakes `ssh-keyscan` for the NAS host key (milestone M23). `/__e2e/fakes`
+ * with { "hostKey": "changed" } gives the NAS another key.
  */
 const hostKeyScanner = {
-  scan: async () => ({ code: 0, stdout: 'placeholder ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEZBS0VFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVF\n', stderr: '' }),
+  scan: async () => ({ code: 0, stdout: `placeholder ssh-ed25519 ${HOST_KEYS[fakeModes.hostKey]}\n`, stderr: '' }),
 };
 const pushExecutor = {
   push: async (req) => {
@@ -337,7 +346,7 @@ async function asanaFetch(url, init = {}) {
 // It never runs docker, never reads a real token, and never reaches GitHub.
 const GH_LOGINS = { personal: 'octo-home', work: 'octo-office' };
 const GH_TOKENS = { 'gho_E2EfakeHOMEtoken0000': GH_LOGINS.personal, 'gho_E2EfakeOFFICEtoken00': GH_LOGINS.work };
-const ghVolumeState = { 'gh-config-personal': null, 'gh-config-work': [GH_LOGINS.work, GH_LOGINS.personal] };
+const ghVolumeState = {};
 const ghImage = { ready: true };
 function ghHostsYml(logins) {
   const lines = ['github.com:', '    users:'];
@@ -384,14 +393,12 @@ const ghTokenReader = async (login) => {
   return token;
 };
 
-// ---- A fake Docker CLI for the bitbucket-config volume (milestone M24) -----------
-// It keeps the one shared volume in memory as its credentials-file line, or
+// ---- A fake Docker CLI for the Bitbucket login volumes (milestone M24) -----------
+// It keeps each volume in memory as its credentials-file line, or
 // no entry at all for "no such volume". The check never echoes the line
 // back, exactly like the real container's own script: it only derives a
 // user name and a host from it.
-const BB_VOLUME = 'bitbucket-config';
-const bitbucketVolumeState = { [BB_VOLUME]: null };
-const bitbucketImage = { ready: true };
+const bitbucketVolumeState = {};
 const bbDocker = {
   run: async (_cmd, args, opts = {}) => {
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
@@ -399,7 +406,7 @@ const bbDocker = {
       const name = args[args.length - 1];
       return name in bitbucketVolumeState ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
     }
-    if (args[0] === 'image' && args[1] === 'inspect') return bitbucketImage.ready ? ok('sha256:e2e\n') : { code: 1, stdout: '', stderr: 'No such image' };
+    if (args[0] === 'image' && args[1] === 'inspect') return ghImage.ready ? ok('sha256:e2e\n') : { code: 1, stdout: '', stderr: 'No such image' };
     if (args[0] === 'rm') return ok();
     if (args[0] === 'run') {
       const mounts = args.flatMap((a, i) => (args[i - 1] === '--mount' ? [/source=([^,]+)/.exec(a)?.[1] ?? ''] : []));
@@ -423,6 +430,22 @@ const bbDocker = {
       }
     }
     return { code: 1, stdout: '', stderr: 'unexpected docker call in the browser tests' };
+  },
+};
+
+/** One Docker CLI for every login volume. The volume's name or the container's kind tells which fake answers. */
+const loginDocker = {
+  run: async (cmd, args, opts) => {
+    const name = args[args.length - 1];
+    if (args[0] === 'volume' && args[1] === 'rm') {
+      const known = name in bitbucketVolumeState || Boolean(ghVolumeState[name]);
+      fakeCalls.push({ kind: 'volume-rm', name });
+      delete bitbucketVolumeState[name];
+      delete ghVolumeState[name];
+      return known ? { code: 0, stdout: `${name}\n`, stderr: '' } : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
+    }
+    const bitbucket = args.some((a) => a.startsWith('acc.kind=bitbucket')) || (args[0] === 'volume' && name in bitbucketVolumeState);
+    return (bitbucket ? bbDocker : ghDocker).run(cmd, args, opts);
   },
 };
 
@@ -490,12 +513,13 @@ const terminalDocker = {
       fakeCalls.push({ kind: 'terminal-rm', name: args[args.length - 1] });
       return ok();
     }
-    return ghDocker.run(cmd, args, opts);
+    return loginDocker.run(cmd, args, opts);
   },
 };
 
 // ---- The server ----------------------------------------------------------------
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
+const { parsePrivateDefaults } = await import(path.join(repo, 'dist/node/server/settings.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
 const { buildApp } = await import(path.join(repo, 'dist/node/server/app.js'));
 const { StaticRuntimeProvider } = await import(path.join(repo, 'dist/node/server/sessions/runtime-port.js'));
@@ -504,7 +528,6 @@ const { createFakeSdk } = await import('./fake-sdk.mjs');
 const { createFakeVolumeDocker } = await import('../helpers/fake-volume-docker.mjs');
 const { inspectProjectFolder } = await import(path.join(repo, 'dist/node/server/project-folder.js'));
 const { RecordFolderIndex } = await import(path.join(repo, 'dist/node/server/claude-records.js'));
-const { inferAccount } = await import(path.join(repo, 'dist/node/server/projects-store.js'));
 
 // ---- Fake project volumes and a fake Bitbucket (milestone M19) -------------------
 const volumeDocker = createFakeVolumeDocker({
@@ -705,6 +728,37 @@ const fakeExecutor = {
   },
 };
 
+// ---- The setup screen's fakes (Phase 8 spec section 4) ---------------------------
+// The real setup service runs with these parts, so no test calls Docker,
+// gcloud, or Vertex. /__e2e/setup changes what they answer.
+const FRESH = process.env.ACC_E2E_FRESH === '1';
+const setupModes = { docker: true, image: 'ready', gcloud: true, probe: true };
+let finishBuild = null;
+const freshSetup = {
+  runner: {
+    run: async (command) =>
+      command === 'gcloud' && setupModes.gcloud
+        ? { code: 0, stdout: 'token\n', stderr: '' }
+        : { code: 1, stdout: '', stderr: 'There was a problem refreshing your current auth tokens' },
+  },
+  probe: async (target) => {
+    fakeCalls.push({ kind: 'model-probe', ...target });
+    if (!setupModes.probe) throw Object.assign(new Error('Permission denied on the project'), { status: 403 });
+  },
+  checks: {
+    docker: () =>
+      setupModes.docker
+        ? { ok: true, message: 'Docker answers. Its version is 29.0.0.' }
+        : { ok: false, message: "ACC can't reach Docker.", fix: 'Start Docker Desktop and wait until it says that it is running. Then run this check again.' },
+    'host-path': () => ({ ok: true, message: `ACC found the host path ${HOST_WORKSPACE} and proved it.` }),
+    'claude-binaries': () => ({ ok: true, message: 'The Claude binaries for x64 and arm64 are ready.' }),
+  },
+  runnerImage: {
+    exists: async () => setupModes.image === 'ready',
+    build: () => new Promise((resolve) => (finishBuild = resolve)),
+  },
+};
+
 const ctx = createContext(config, {
   log: () => {},
   claudeConfigDir: claudeDir,
@@ -717,8 +771,10 @@ const ctx = createContext(config, {
   bitbucketFetch,
   pushFetch,
   projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
-  ghVolumes: { runner: ghDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
-  bitbucketVolume: { runner: bbDocker, image: 'acc-runner:e2e', buildImage: async () => { bitbucketImage.ready = true; } },
+  accounts: { runner: loginDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },
+  // Phase 8: setup is complete, unless ACC_E2E_FRESH asks for a fresh instance.
+  setup: FRESH ? freshSetup : 'ready',
+  privateDefaults: process.env.ACC_E2E_PRIVATE_DEFAULTS ? parsePrivateDefaults(JSON.parse(process.env.ACC_E2E_PRIVATE_DEFAULTS)) : null,
   // Milestone M21: the browser terminal never reaches Docker.
   terminals: { backend: fakeTty, runtimes: { list: async () => terminalRuntimes }, runner: terminalDocker, image: 'acc-runner:e2e' },
   // A fixed runtime git version, so a task preview never tries to start a container.
@@ -752,21 +808,6 @@ const ctx = createContext(config, {
   },
 });
 const app = await buildApp({ ...ctx, logger: false });
-// Invented GitHub logins, so the login volume section shows no real account (milestone M18).
-ctx.settings.set('accounts.identities', {
-  personal: { login: GH_LOGINS.personal, name: 'Test Person', email: 'home@example.invalid' },
-  work: { login: GH_LOGINS.work, name: 'Test Person', email: 'office@example.invalid' },
-});
-// A real-looking Vertex project ID, so the placeholder warning banner (milestone
-// M23) stays off the page in every browser test except the one that tests it.
-ctx.settings.set('sessions.defaultProvider', {
-  ...ctx.settings.get('sessions.defaultProvider'),
-  env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: 'example-gcp-project' },
-});
-// Trusts the fake NAS host key once, so the browser tests need not check and
-// trust it themselves before a NAS action (milestone M23).
-await ctx.nas.trustHostKey();
-
 // ---- Test-only seeding routes ---------------------------------------------------
 /** Waits for the first bus event that matches, or fails after `ms`. */
 function nextEvent(match, ms = 5000) {
@@ -785,6 +826,13 @@ function nextEvent(match, ms = 5000) {
 }
 
 const resultFor = (id) => (e) => e.type === 'conversation.message' && e.data.conversationId === id && e.data.message.type === 'result';
+
+/** Changes what the setup fakes answer. { "image": "ready" } also ends a build that waits. */
+app.post('/__e2e/setup', async (req) => {
+  Object.assign(setupModes, req.body ?? {});
+  if (setupModes.image === 'ready') finishBuild?.();
+  return { modes: setupModes };
+});
 
 app.post('/__e2e/alerts', async (req) => ({ alert: ctx.alerts.raise(req.body) }));
 
@@ -810,15 +858,15 @@ app.post('/__e2e/gh-volumes', async (req) => {
   if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
   return { volumes: ghVolumeState, image: ghImage };
 });
-/** Sets what a fake Bitbucket login volume holds. Without a `volume`, it is bitbucket-config. The body is such as { "line": null } or { "line": "https://x-bitbucket-api-token-auth:tok@bitbucket.org" }. */
+/** Sets what a fake Bitbucket login volume holds, such as { "line": null } or { "line": "https://x-bitbucket-api-token-auth:tok@bitbucket.org" }. */
 app.post('/__e2e/bitbucket-volume', async (req) => {
   const b = req.body ?? {};
   if ('line' in b) {
-    if (b.line === null) delete bitbucketVolumeState[b.volume ?? BB_VOLUME];
-    else bitbucketVolumeState[b.volume ?? BB_VOLUME] = b.line;
+    if (b.line === null) delete bitbucketVolumeState[b.volume];
+    else bitbucketVolumeState[b.volume] = b.line;
   }
-  if (typeof b.imageReady === 'boolean') bitbucketImage.ready = b.imageReady;
-  return { line: bitbucketVolumeState[b.volume ?? BB_VOLUME] ?? null, image: bitbucketImage };
+  if (typeof b.imageReady === 'boolean') ghImage.ready = b.imageReady;
+  return { line: bitbucketVolumeState[b.volume] ?? null, image: ghImage };
 });
 /** Sets the Vertex project ID to a placeholder or back, to test the placeholder warning banner (milestone M23). */
 app.post('/__e2e/vertex-project', async (req) => {
@@ -1075,12 +1123,31 @@ app.post('/__e2e/runtime-running', async (req) => {
 });
 
 // ---- Start --------------------------------------------------------------------
+// Setup and the accounts need no seed on a fresh instance.
+if (!FRESH) {
+  // A real-looking Vertex project ID, as Dave would have saved it.
+  ctx.settings.set('sessions.defaultProvider', {
+    ...ctx.settings.get('sessions.defaultProvider'),
+    env: { ...ctx.settings.get('sessions.defaultProvider').env, ANTHROPIC_VERTEX_PROJECT_ID: 'example-gcp-project' },
+  });
+  // Invented GitHub accounts, added through the real route (Phase 8 spec section 5).
+  for (const [label, login] of [['Personal', GH_LOGINS.personal], ['Office', GH_LOGINS.work]]) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/accounts',
+      headers: { host: `127.0.0.1:${port}` },
+      payload: { kind: 'github', label, login, commitName: 'Test Person', commitEmail: `${login}@example.invalid` },
+    });
+    if (res.statusCode !== 201) throw new Error(`The launcher could not add ${login}: ${res.body}`);
+  }
+}
+
 // ACC never scans the workspace (milestone M19). The launcher adds the
 // fixture projects the way Dave does, parent folders first.
 const recordIndex = new RecordFolderIndex(ctx.config.hostClaudeProjectsDir);
-for (const rel of ADDED_PROJECTS) {
+for (const rel of FRESH ? [] : ADDED_PROJECTS) {
   const facts = inspectProjectFolder(path.posix.join(ctx.config.workspaceDir, rel), { translator: ctx.translator, records: recordIndex, accRepoDir: ctx.config.accRepoDir });
-  ctx.store.addProject(facts, inferAccount(facts.gitRemote, ctx.settings.get('accounts.ownerMap')));
+  ctx.store.addProject(facts, { vcAccountId: ctx.accounts.suggest(facts.gitRemote)?.id ?? null, asanaAccountId: null });
 }
 await ctx.indexer.run('startup');
 for (const p of ctx.store.list()) {
