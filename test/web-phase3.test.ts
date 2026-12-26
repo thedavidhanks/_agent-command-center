@@ -2,6 +2,7 @@
 // filter, the creation form's account rules, the labels that name a change,
 // the project settings draft, and the sentences for database-only changes.
 import { describe, expect, it } from 'vitest';
+import type { AccountView } from '../src/shared/account-model.js';
 import type { CatalogItem } from '../src/shared/catalog.js';
 import type { CreationForm, CreationPreview } from '../src/shared/creation.js';
 import {
@@ -13,18 +14,18 @@ import {
   creationChoices,
   describeFieldChange,
   describeFieldChanges,
+  creationTarget,
   fitToAccount,
+  initialVcAccount,
   githubConfirmed,
   groupCatalog,
   inChange,
   isEmptyChange,
   joinAnd,
   parseRules,
-  remoteAllowed,
   repoToConfirm,
   rulesText,
   shellWord,
-  templateAllowed,
   toggleInChange,
   withClaudeMd,
 } from '../src/web/lib/phase3-logic.js';
@@ -101,39 +102,36 @@ describe('groupCatalog', () => {
 });
 
 describe('the creation form account rules', () => {
-  const base: CreationForm = { name: 'n', description: 'd', kind: 'code', account: 'work', remote: 'github-work', template: 'salesforce', addons: ['bitbucket', 'playwright'] };
+  const acct = (id: string, kind: AccountView['kind'], extra: Partial<AccountView> = {}) => ({ id, kind, displayName: id, identifier: id, settings: null, ...extra }) as AccountView;
+  const accounts = [acct('g2', 'github'), acct('g1', 'github'), acct('b1', 'bitbucket'), acct('a1', 'asana')];
+  const base: CreationForm = { name: 'n', description: 'd', kind: 'code', vcAccountId: 'b1', asanaAccountId: null, template: 'salesforce', addons: ['bitbucket', 'playwright'] };
 
-  it('keeps each account to its own GitHub, and keeps Salesforce and Bitbucket for work', () => {
-    expect(remoteAllowed('personal', 'github-work')).toBe(false);
-    expect(remoteAllowed('work', 'github-personal')).toBe(false);
-    expect(remoteAllowed('personal', 'nas')).toBe(true);
-    expect(templateAllowed('personal', 'salesforce')).toBe(false);
-    expect(templateAllowed('work', 'salesforce')).toBe(true);
-    expect(addonAllowed('personal', 'bitbucket')).toBe(false);
-    expect(addonAllowed('personal', 'playwright')).toBe(true);
+  it('starts with the only version control account, and otherwise lets Dave pick', () => {
+    expect(initialVcAccount([])).toBeNull();
+    expect(initialVcAccount(accounts)).toBeNull();
+    expect(initialVcAccount([acct('b1', 'bitbucket'), acct('a1', 'asana')])).toBe('b1');
   });
 
-  it('fixes the form after a switch to personal and says what changed', () => {
-    const { form, notes } = fitToAccount({ ...base, account: 'personal' });
-    expect(form.remote).toBe('github-personal');
-    expect(form.template).toBe('none');
-    expect(form.addons).toEqual(['playwright']);
-    expect(notes).toHaveLength(3);
-    expect(notes[0]).toMatch(/^The remote changed to GitHub personal/);
-  });
-
-  it('keeps Bitbucket for work projects and moves a personal Bitbucket remote to GitHub personal (M19)', () => {
-    expect(remoteAllowed('work', 'bitbucket')).toBe(true);
-    expect(remoteAllowed('personal', 'bitbucket')).toBe(false);
-    const personal = fitToAccount({ ...base, remote: 'bitbucket', account: 'personal', template: 'none', addons: [] });
-    expect(personal.form.remote).toBe('github-personal');
-    expect(personal.notes).toEqual(['The remote changed to GitHub personal, because only work projects can use Bitbucket.']);
+  it('drops the Bitbucket add-on when the account is not a Bitbucket account', () => {
+    const { form, notes } = fitToAccount({ ...base, vcAccountId: 'g1' }, accounts);
+    expect(form).toMatchObject({ vcAccountId: 'g1', template: 'salesforce', addons: ['playwright'] });
+    expect(notes).toEqual(['The Bitbucket login add-on was removed, because it needs a Bitbucket account.']);
+    expect(fitToAccount({ ...base, vcAccountId: null }, accounts).form.addons).toEqual(['playwright']);
   });
 
   it('changes nothing when the form already fits', () => {
-    expect(fitToAccount(base)).toEqual({ form: base, notes: [] });
-    const nas = fitToAccount({ ...base, account: 'personal', remote: 'nas', template: 'node', addons: [] });
-    expect(nas.notes).toEqual([]);
+    expect(fitToAccount(base, accounts)).toEqual({ form: base, notes: [] });
+    expect(addonAllowed(null, 'bitbucket')).toBe(false);
+    expect(addonAllowed(null, 'playwright')).toBe(true);
+  });
+
+  it("says where the account's kind puts the remote", () => {
+    expect(creationTarget(null)).toMatch(/GitHub, Bitbucket, or the NAS/);
+    expect(creationTarget(acct('g', 'github', { identifier: 'octo' }))).toBe('ACC creates a private GitHub repo under octo and commits as this account.');
+    expect(creationTarget(acct('b', 'bitbucket', { settings: { email: 'e', workspace: 'team-ws', projectKey: null } }))).toMatch(/in the workspace team-ws/);
+    expect(creationTarget(acct('n', 'nas', { settings: { host: 'nas.local', user: 'u', port: 22, basePath: '/volume1/git' } }))).toBe(
+      'ACC creates a bare repo on the NAS nas.local in /volume1/git and commits as this account.',
+    );
   });
 });
 
@@ -155,6 +153,8 @@ function preview(remote: Partial<CreationPreview['remote']>): CreationPreview {
     actions: [],
     warnings: [],
     problems: [],
+    suggestedVcAccountId: null,
+    remoteKind: { kind: 'nas', supported: true },
     planKey: 'k',
   };
 }
@@ -230,7 +230,6 @@ describe('the project settings draft', () => {
 
 describe('sentences for database-only changes', () => {
   it('describes each kind of change in a full sentence', () => {
-    expect(describeFieldChange({ field: 'account', before: 'none', after: 'work' })).toBe('The account changed from none to work.');
     const rule = { id: 1, text: 'Run the tests before you commit.', enabled: true };
     expect(describeFieldChange({ field: 'rules', before: null, after: rule })).toBe('ACC added the project rule "Run the tests before you commit.".');
     expect(describeFieldChange({ field: 'rules', before: rule, after: null })).toBe('ACC removed the project rule "Run the tests before you commit.".');

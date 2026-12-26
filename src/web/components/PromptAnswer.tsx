@@ -9,6 +9,7 @@ import {
   buildAnswer,
   chooseOther,
   emptyDraft,
+  isPlan,
   isQuestion,
   parseQuestions,
   permissionView,
@@ -90,6 +91,9 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
   const [reason, setReason] = useState('');
   const [rule, setRule] = useState(suggestion ?? '');
   const { busy, error, submit } = useSubmit(prompt, onAnswered, onStale);
+  const outside = prompt.source === 'outside';
+  // An approval for every later plan would skip Dave's reading of it.
+  const plan = isPlan(prompt) && !outside;
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const ruleRef = useRef<HTMLInputElement>(null);
   const ids = useId();
@@ -103,17 +107,26 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
 
   useImperativeHandle(handle, () => ({
     allowOnce: () => submit({ decision: 'allow_once' }),
-    allowAlways: () => (mode === 'always' ? allowAlways() : setMode('always')),
+    allowAlways: () => {
+      if (plan) return;
+      if (mode === 'always') allowAlways();
+      else setMode('always');
+    },
     startDeny: () => setMode('deny'),
     pick: () => {},
   }));
 
-  const outside = prompt.source === 'outside';
   return (
     <div className="prompt prompt--permission">
       <OutsideNote prompt={prompt} />
       <p className="prompt-lead">
-        The agent asks to use <strong>{view.tool}</strong>.
+        {plan ? (
+          'The agent wrote a plan and asks to start the work.'
+        ) : (
+          <>
+            The agent asks to use <strong>{view.tool}</strong>.
+          </>
+        )}
         {prompt.agentId && ' A helper agent asked.'}
       </p>
       {view.primary && (
@@ -147,7 +160,7 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
             if (reason.trim()) submit({ decision: 'deny', message: reason.trim() });
           }}
         >
-          <label htmlFor={`${ids}-reason`}>Why deny it? The agent reads this reason.</label>
+          <label htmlFor={`${ids}-reason`}>{plan ? 'What should the plan change? The agent reads this.' : 'Why deny it? The agent reads this reason.'}</label>
           <textarea
             id={`${ids}-reason`}
             ref={reasonRef}
@@ -165,7 +178,7 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
           />
           <div className="actions">
             <button type="submit" className="btn btn-danger" disabled={busy || !reason.trim()}>
-              Deny with this reason
+              {plan ? 'Send and keep planning' : 'Deny with this reason'}
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => setMode('choose')}>
               Cancel
@@ -217,13 +230,15 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
       {mode === 'choose' && (
         <div className="actions">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => submit({ decision: 'allow_once' })}>
-            Allow once <kbd>y</kbd>
+            {plan ? 'Approve the plan' : 'Allow once'} <kbd>y</kbd>
           </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => setMode('always')}>
-            {outside ? 'Allow always in this session…' : 'Allow always…'} <kbd>a</kbd>
-          </button>
+          {!plan && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setMode('always')}>
+              {outside ? 'Allow always in this session…' : 'Allow always…'} <kbd>a</kbd>
+            </button>
+          )}
           <button type="button" className="btn" disabled={busy} onClick={() => setMode('deny')}>
-            Deny… <kbd>n</kbd>
+            {plan ? 'Keep planning…' : 'Deny…'} <kbd>n</kbd>
           </button>
         </div>
       )}

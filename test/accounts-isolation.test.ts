@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NewAccount } from '../src/server/accounts/store.js';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
+import { RuntimeTaskAdapter } from '../src/server/runtime/adapters.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
 import { ASANA, BITBUCKET, NAS, PERSONAL, seedAccounts, useAccount, WORK } from './helpers/accounts.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
@@ -129,5 +130,121 @@ describe('changing the account of a project', () => {
     ctx.runtime.conversationIdle(pid(), 'conv-1');
     await ctx.runtime.ensureRunning(pid());
     expect(mountedLogins()).toEqual([WORK.loginStore]);
+  });
+});
+
+describe('a change of account while the container starts', () => {
+  /** Holds the next docker run until the returned function is called. */
+  const hold = () => {
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const started = new Promise<void>((r) => (reached = r));
+    fake.beforeRun = async () => {
+      reached();
+      await gate;
+    };
+    return { release, started };
+  };
+
+  it('is refused until the start is done', async () => {
+    await put('personal');
+    const h = hold();
+    const start = ctx.runtime.ensureRunning(pid());
+    await h.started;
+    const res = await put('work');
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/container is starting/);
+    expect(ctx.store.get(pid())!.vcAccountId).toBe('personal');
+    h.release();
+    await start;
+    expect((await put('work')).statusCode).toBe(200);
+    await ctx.runtime.ensureRunning(pid());
+    expect(mountedLogins()).toEqual([WORK.loginStore]);
+  });
+
+  it('never hands out the container of the old account, even when the change went past that check', async () => {
+    useAccount(ctx, pid(), PERSONAL);
+    let changed = false;
+    fake.beforeRun = () => {
+      if (!changed) useAccount(ctx, pid(), WORK);
+      changed = true;
+    };
+    const handle = await ctx.runtime.ensureRunning(pid());
+    expect(handle.containerId).toBe(fake.find(NAME)!.Id);
+    expect(mountedLogins()).toEqual([WORK.loginStore]);
+  });
+
+  it('also gives the project its new login when it had none', async () => {
+    let changed = false;
+    fake.beforeRun = () => {
+      if (!changed) useAccount(ctx, pid(), WORK);
+      changed = true;
+    };
+    await ctx.runtime.ensureRunning(pid());
+    expect(mountedLogins()).toEqual([WORK.loginStore]);
+  });
+
+  it('fails and leaves no container when the account keeps changing', async () => {
+    useAccount(ctx, pid(), PERSONAL);
+    fake.beforeRun = () => void useAccount(ctx, pid(), ctx.store.get(pid())!.vcAccountId === 'personal' ? WORK : PERSONAL);
+    await expect(ctx.runtime.ensureRunning(pid())).rejects.toThrow(/kept changing/);
+    expect(fake.find(NAME)).toBeUndefined();
+  });
+
+  it('runs gh as the account that the container holds', async () => {
+    useAccount(ctx, pid(), PERSONAL);
+    let changed = false;
+    fake.beforeRun = () => {
+      if (!changed) useAccount(ctx, pid(), WORK);
+      changed = true;
+    };
+    const before = fake.calls.length;
+    await new RuntimeTaskAdapter(ctx.runtime).run(ctx.store.get(pid())!, ['gh', 'issue', 'list']);
+    const gh = fake.calls.slice(before).find((c) => c.args.includes('acc-gh'))!;
+    expect(gh.args).toContain(WORK.identifier);
+    expect(gh.args).not.toContain(PERSONAL.identifier);
+  });
+
+  it('removes only a container that mounts the old login', async () => {
+    useAccount(ctx, pid(), WORK);
+    await ctx.runtime.ensureRunning(pid());
+    expect(await ctx.runtime.dropAccContainer(pid(), PERSONAL.loginStore)).toBe(false);
+    expect(mountedLogins()).toEqual([WORK.loginStore]);
+    expect(await ctx.runtime.dropAccContainer(pid(), WORK.loginStore)).toBe(true);
+    expect(fake.find(NAME)).toBeUndefined();
+  });
+});
+
+describe('a remote that changed under the account', () => {
+  const moveTo = (remote: string) => ctx.db.prepare('UPDATE projects SET git_remote = ? WHERE id = ?').run(remote, pid());
+  const shown = async () => ((await app.inject({ method: 'GET', url: '/api/projects' })).json() as { projects: { id: number; vcAccountId: string; accountProblem: string | null }[] }).projects.find((p) => p.id === pid())!;
+
+  it('gets no login at the next start, and the project says why', async () => {
+    moveTo('https://github.com/octo-personal/a.git');
+    useAccount(ctx, pid(), PERSONAL);
+    await ctx.runtime.ensureRunning(pid());
+    expect(mountedLogins()).toEqual([PERSONAL.loginStore]);
+    expect((await shown()).accountProblem).toBeNull();
+
+    moveTo('https://bitbucket.org/team-ws/a.git');
+    await ctx.runtime.ensureRunning(pid());
+    expect(mountedLogins()).toEqual([]);
+    expect(await shown()).toMatchObject({ vcAccountId: 'personal', accountProblem: expect.stringMatching(/needs a Bitbucket account.*no login/) });
+    const before = fake.calls.length;
+    await expect(new RuntimeTaskAdapter(ctx.runtime).run(ctx.store.get(pid())!, ['gh', 'issue', 'list'])).rejects.toThrow(/needs a Bitbucket account/);
+    expect(fake.calls).toHaveLength(before);
+
+    // An account that fits clears the problem.
+    expect((await put('bb')).statusCode).toBe(200);
+    expect((await shown()).accountProblem).toBeNull();
+  });
+
+  it('keeps the account when the new host is one that ACC does not know', async () => {
+    useAccount(ctx, pid(), PERSONAL);
+    moveTo('https://git.other.invalid/x/a.git');
+    await ctx.runtime.ensureRunning(pid());
+    expect(mountedLogins()).toEqual([PERSONAL.loginStore]);
+    expect((await shown()).accountProblem).toBeNull();
   });
 });

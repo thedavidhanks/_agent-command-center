@@ -43,40 +43,26 @@ Do these steps once on each machine.
 
 Git ignores `deploy/.env`, so each machine keeps its own copy.
 
-5. Required, not optional. The repo's code ships only placeholder personal
-   details (a GitHub login of `your-personal-login`, a NAS user of
-   `your-nas-user`, a Vertex project of `your-gcp-project`, and so on), because
-   the repo is public. Until Dave replaces every placeholder that his instance
-   needs, GitHub logins, NAS SSH, commit identity, and Vertex all stay broken,
-   and Settings and Home both show a warning that names the placeholders still
-   in place. Fix each one with either of these, and a value fixed one way
-   always wins over the other:
+5. Optional: write a private defaults file. The setup screen then shows its
+   values already filled in, and ACC saves each one only when Dave confirms it.
+   The repo's code ships only placeholders, because the repo is public.
 
-   1. On the Settings page, under Accounts, type Dave's real GitHub logins,
-      commit names, and commit emails, and save them. This also works on an
-      instance that is already running.
-   2. Write Dave's real values into a private defaults file before the first
-      start, so Settings shows them without Dave typing them in by hand:
+   ```sh
+   docker run --rm -i -v acc-data:/data busybox sh -c 'cat > /data/private-defaults.json' <<'JSON'
+   {
+     "accounts": [
+       { "kind": "github", "label": "Personal", "login": "your-personal-login", "commitName": "Your Name", "commitEmail": "you@example.com" },
+       { "kind": "nas", "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace", "commitName": "Your Name", "commitEmail": "you@example.com" }
+     ],
+     "ownerMap": { "your-personal-login": "Personal" },
+     "vertexProjectId": "your-gcp-project"
+   }
+   JSON
+   ```
 
-      ```sh
-      docker run --rm -v acc-data:/data busybox sh -c 'cat > /data/private-defaults.json' <<'JSON'
-      {
-        "accounts": {
-          "personal": { "login": "your-personal-login", "name": "Your Name", "email": "you@example.com" },
-          "work": { "login": "your-work-login", "name": "Your Name", "email": "you@work.example" }
-        },
-        "ownerMap": { "your-personal-login": "personal", "your-work-login": "work" },
-        "nas": { "host": "your-nas-host", "user": "your-nas-user", "port": 22, "basePath": "/volume1/git-workspace" },
-        "vertexProjectId": "your-gcp-project"
-      }
-      JSON
-      ```
-
-      Replace every placeholder with Dave's real value first. The file lives
-      in the `acc-data` volume, never in the repo, so git never sees it. A
-      value Dave later saves on a settings page always wins over this file.
-      See "Private defaults file" in `docs/build/DEVELOPING.md` for the full
-      shape.
+   The file lives in the `acc-data` volume, never in the repo. It never holds
+   a token. The older shape with `accounts.personal` and `accounts.work` still
+   works. See "Private defaults file" in `docs/build/DEVELOPING.md`.
 
 ## First start
 
@@ -97,6 +83,11 @@ docker ps --filter name=acc-daily
 
 The STATUS column says `healthy` once `/api/health` answers.
 
+A new instance shows only the setup screen. It walks Dave through the system
+checks, the model provider, and one version control account. Optional steps
+and the first project follow, and both can be skipped (Phase 8 spec, section 4).
+The first system check may build ACC's container image, which takes a few minutes.
+
 The same compose command also works from a terminal in the dev container.
 The dev container already sets `HOST_WORKSPACE_DIR` and `HOST_USERPROFILE`, and those shell values win over `deploy/.env`.
 They point at the same folders, so the result is the same.
@@ -108,13 +99,29 @@ git pull
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-An instance that ran before milestone M23 never saved Dave's real GitHub
-logins, commit identity, NAS host and user, or Vertex project ID anywhere,
-because no setting existed for them yet. After this update those values are
-still the ship-time placeholders until Dave sets them, which silently breaks
-GitHub logins, NAS SSH, commit identity, and Vertex. Open Settings once after
-the update and follow its warning, or do step 5 of "Before the first start"
-above, before Dave relies on any of those features again.
+### The first update to Phase 8
+
+Phase 8 converts the stored accounts once, at its first start. The older
+version can't read the converted data, so make a backup first. These commands
+stop the daily instance, copy its data volume, and start the new version:
+
+```sh
+docker compose -f deploy/compose.yaml stop
+docker volume create acc-data-backup
+docker run --rm -v acc-data:/from:ro -v acc-data-backup:/to busybox cp -a /from/. /to/
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+1. ACC also makes its own backup of the database and the token files in its
+   data folder before it changes anything.
+2. The old "personal" and "work" accounts become accounts with the labels
+   "Personal" and "Work". They keep their login volumes.
+3. ACC refuses to start when a project uses an account that it can't find,
+   for example because the private defaults file is missing. Nothing has
+   changed at that point. `docker logs acc-daily` names the file and the fix.
+4. An instance that already has a project and an account skips the setup screen.
+5. The backup volume holds tokens. Delete it with
+   `docker volume rm acc-data-backup` once the new version works.
 
 Compose builds a new image and replaces the container.
 The replacement stops the server for a few seconds.

@@ -10,6 +10,7 @@ import type { BranchList, GitHubIssue, Task, TaskPreview } from '../../shared/ta
 import type { CapabilityItem, Project, RuntimeStatus } from '../../shared/types';
 import type { Conversation } from '../../shared/sessions';
 import { api, subscribeEvents } from '../api';
+import { AccountTag } from '../components/AccountTag';
 import { HostConversations } from '../components/HostConversations';
 import { AccOffer, DefinitionPicker, FailedChecks } from '../components/RuntimeChoice';
 import { RefreshIcon } from '../components/icons';
@@ -119,11 +120,11 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
     );
   };
 
-  // Dave's open Asana tasks in the workspace of the project's account (spec section 6.13, item 1.2).
+  // Dave's open Asana tasks in the workspace of the project's Asana account (spec section 6.13, item 1.2).
   const loadAsana = () => {
     setAsanaError(null);
     setIssues(null);
-    if (project.account === 'none') {
+    if (project.asanaAccountId === null) {
       setAsanaError('none');
       return;
     }
@@ -187,8 +188,8 @@ function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t
         <p className="notice" role="status" data-testid="asana-error">
           {asanaError === 'none' ? (
             <>
-              This project has the account "none", so it has no Asana workspace.{' '}
-              <Link to={`/projects/${project.id}/settings`}>Set its account in project settings</Link>.
+              This project has no Asana account, so ACC can&rsquo;t list any tasks.{' '}
+              <Link to={`/projects/${project.id}/settings`}>Pick one in the project settings</Link>.
             </>
           ) : (
             <>
@@ -728,7 +729,7 @@ export function ProjectPage({ id }: { id: number }) {
         <div className="page-title">
           <h1>{project.name}</h1>
           <span className="tag">{project.kind}</span>
-          {project.account !== 'none' && <span className="tag">{project.account} account</span>}
+          <AccountTag project={project} />
           {project.hasGit && <span className="tag">git</span>}
         </div>
         <p className="page-path" data-testid="project-place">
@@ -741,6 +742,11 @@ export function ProjectPage({ id }: { id: number }) {
           )}
         </p>
         {project.description && <p className="page-desc">{project.description}</p>}
+        {project.accountProblem && (
+          <p className="notice" role="status" data-testid="account-problem">
+            {project.accountProblem} <Link to={`/projects/${project.id}/settings#accounts`}>Pick another account</Link>
+          </p>
+        )}
         <div className="page-actions">
           <Link className="btn" to={`/projects/${project.id}/settings`}>
             Project settings

@@ -178,8 +178,9 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
    Its preview step fills the width, with a sticky 22rem create panel on the right.
 7. Project settings split 7 to 5 between the file sections and the settings that live in ACC's database.
 8. The trial pages split 7 to 4 between the cases or results and a side column. The draft's cost panel is sticky in the side column.
-9. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
-10. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
+9. The setup screen puts a 17rem progress list left of one step panel (Phase 8). Its header shows no navigation until setup is complete.
+10. Every split collapses to one column under 1100px. Under 860px the rail wraps and the search takes its own row.
+11. Space follows a 4px step. Groups use 4px to 8px, and panels use 16px.
 
 ## Elevation & Depth
 
@@ -338,6 +339,22 @@ Inputs are 32px tall with a strong rule. Focus draws a 2px focus-blue ring.
 ### Navigation
 
 The rail's current page gets a lighter tab with an underline in rail ink.
+
+### Setup steps (Phase 8)
+
+1. Each step is a strip whose holder cell names its state: Done, Needs you, Failed, Skipped, or Checking.
+2. A step that Dave can't open yet says "Not yet" in a neutral cell and is not a link.
+3. Each check shows its result, one sentence, and, after a failure, how to fix it. New results arrive in a polite live region.
+4. A value from the private defaults file carries the tag "From your private defaults file" and a sentence that says ACC has not saved it.
+5. Moving to another step puts focus on that step's heading.
+
+### Accounts (Phase 8)
+
+1. The Accounts section lists GitHub, Bitbucket, NAS, and Asana accounts under one heading each. Rows are divided by hairlines and never boxed.
+2. The tag beside the name gives the account's state in words, such as "check passed" or "needs a sign-in".
+3. Fill and Remove open their preview in place. The confirm button names the volume or the account.
+4. Every version control picker shows the kind after the name, as in "Volunteer (GitHub)". "Add an account" opens the same form below the picker.
+5. The setup banner names each failed check and links to its step. It is the only banner about settings.
 
 ### Focus
 

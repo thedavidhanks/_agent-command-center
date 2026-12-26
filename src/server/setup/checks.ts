@@ -117,7 +117,7 @@ export async function checkGoogleSignIn(runner: CommandRunner): Promise<CheckRes
   if (r.code === 0) return { ok: true, message: 'The Google sign-in works.' };
   // Like the monitor, a missing gcloud skips the check. The model call then finds a bad sign-in.
   if (r.code === 127 || /command not found/.test(r.stderr)) return { ok: true, message: 'ACC skipped the sign-in check, because gcloud is not installed.' };
-  if (r.timedOut) return { ok: false, message: 'The Google sign-in check did not finish in 60 seconds.', fix: "Check this computer's network connection, then run this check again." };
+  if (r.timedOut) return { ok: false, reason: 'network', message: 'The Google sign-in check did not finish in 60 seconds.', fix: "Check this computer's network connection, then run this check again." };
   return { ok: false, reason: 'signin', message: `The Google sign-in does not work. gcloud said: ${clean(r.stderr) || `exit ${r.code}`}`, fix: SIGNIN_FIX };
 }
 
@@ -138,7 +138,9 @@ export function explainModelError(err: unknown, target: { projectId: string; reg
   if (status === 429) {
     return { ok: false, message: `${failed} Vertex said that the quota is used up: ${text}`, fix: 'Wait a minute, then run this check again. If it fails again, raise the quota of the model in the Google Cloud console.' };
   }
-  return { ok: false, message: `${failed} The error was: ${text}`, fix: "Check the project ID, the region, and this computer's network connection. Then run this check again." };
+  // The SDK reports a call that got no answer without a status.
+  const network = status === undefined && /connection error|timed? ?out|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|ECONN|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT/i.test(text);
+  return { ok: false, ...(network ? { reason: 'network' as const } : {}), message: `${failed} The error was: ${text}`, fix: "Check the project ID, the region, and this computer's network connection. Then run this check again." };
 }
 
 /** Step 1. The values are real, the Google sign-in works, and one model call returns. */

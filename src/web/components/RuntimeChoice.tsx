@@ -10,19 +10,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { AccAddon, AccSwitchPreview, AccTemplate, CapabilityItem, DefinitionPlan, RuntimeKind, RuntimeStatus } from '../../shared/runtime';
 import type { Project } from '../../shared/types';
+import { useAccounts } from '../accounts-store';
 import { api, subscribeEvents } from '../api';
 import { localTime } from '../lib/format';
 import {
   ADDON_LABEL,
   TEMPLATE_LABEL,
-  addonAllowedFor,
   definitionConfirmLabel,
   definitionFileSentences,
   definitionSummary,
   failedItems,
   failureHeadline,
-  templateAllowedFor,
-  workOnlyReason,
+  choiceBlockedReason,
 } from '../lib/runtime-logic';
 import { HttpError } from '../phase3-api';
 import { Link } from '../router';
@@ -179,19 +178,15 @@ export function DefinitionPicker({ project, status, onChanged }: { project: Proj
   const [written, setWritten] = useState<string[] | null>(null);
   const id = useId();
   const previewRef = useRef<HTMLDivElement | null>(null);
-  const account = project.account;
+  const { accounts } = useAccounts();
+  const accountKind = accounts?.find((a) => a.id === project.vcAccountId)?.kind ?? null;
 
   // Opening the picker starts from the stored choice and drops anything the account can't use.
   const start = () => {
     const fixed: string[] = [];
-    let t: AccTemplate | 'none' = status.template ?? 'none';
-    if (!templateAllowedFor(account, t)) {
-      fixed.push('The template starts at "Base image only", because only work projects can use the Salesforce template.');
-      t = 'none';
-    }
-    const a = status.addons.filter((x) => addonAllowedFor(account, x));
-    if (a.length !== status.addons.length) fixed.push('The Bitbucket login starts unchecked, because only work projects can use it.');
-    setTemplate(t);
+    const a = status.addons.filter((x) => choiceBlockedReason(accountKind, x) === null);
+    if (a.length !== status.addons.length) fixed.push('The Bitbucket login starts unchecked, because this project has no Bitbucket account.');
+    setTemplate(status.template ?? 'none');
     setAddons(a);
     setNotes(fixed);
     setPlan(null);
@@ -286,7 +281,7 @@ export function DefinitionPicker({ project, status, onChanged }: { project: Proj
             <legend>Template</legend>
             <div className="check-list">
               {TEMPLATES.map((t) => {
-                const reason = workOnlyReason(account, t);
+                const reason = choiceBlockedReason(accountKind, t);
                 return (
                   <label key={t} className={`choice${reason ? ' is-disabled' : ''}`}>
                     <input
@@ -314,7 +309,7 @@ export function DefinitionPicker({ project, status, onChanged }: { project: Proj
             <legend>Add-ons</legend>
             <div className="check-list">
               {ADDONS.map((a) => {
-                const reason = workOnlyReason(account, a);
+                const reason = choiceBlockedReason(accountKind, a);
                 return (
                   <label key={a} className={`choice${reason ? ' is-disabled' : ''}`}>
                     <input

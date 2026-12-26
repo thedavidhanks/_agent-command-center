@@ -55,6 +55,23 @@ Dave made these decisions on 2026-12-24 while this spec was written.
 12. Dave decided on 2026-12-25 (Q2) that any project can choose the
     Salesforce add-on. The add-on stays off unless Dave picks it. This
     replaces the main spec's limit to work projects.
+13. Dave decided on 2026-12-25 (Q3) that a project whose remote is not on
+    GitHub, Bitbucket, or a known NAS can use any version-control account or
+    none, like a folder with no remote. The migration keeps such a project's
+    old account.
+14. Dave decided on 2026-12-25, in his R1 review, that the clone URL picks
+    the version-control account when he adds a project by git origin. For
+    example, `https://github.com/<login>/<repo>` picks the GitHub account
+    with that login. ACC picks it as soon as Dave types the URL. The owner
+    map still wins (section 5.5), and Dave can pick another account
+    afterwards. When no account matches the owner, the form says so and
+    fills in that login for a new account.
+15. Dave decided on 2026-12-26 that the New project form has no Remote
+    choice. The version-control account that Dave picks decides where ACC
+    creates the origin. A GitHub account gets a private repo under its
+    login, a Bitbucket account a private repo in its workspace, and a NAS
+    account a bare repo on its NAS. The form lists every version-control
+    account, grouped by kind, and offers no "None".
 
 ## 3. Concepts
 
@@ -223,7 +240,8 @@ the home page.
    never mounts the volume of another account.
 2. Dave can rename or clear a label at any time. A label change touches no
    volume and no project.
-3. Dave can't remove an account while a project uses it. The refusal lists
+3. Dave can't remove an account while a project uses it. Section 10, item
+   13, says which volumes a removal keeps. The refusal lists
    those projects. After he moves them to another account or to none, the
    removal deletes the account's row and, after a preview that Dave
    confirms, its volume or its entry in the token file.
@@ -259,8 +277,9 @@ the home page.
    Null means none.
 2. The version-control account's kind must match the project's remote: a
    GitHub origin needs a GitHub account, a Bitbucket origin a Bitbucket
-   account, and a NAS remote a NAS account. A folder with no remote can use
-   any version-control account or none. The server refuses a mismatch.
+   account, and a NAS remote a NAS account. A folder with no remote, or with
+   a remote on any other host (section 2, item 13), can use any
+   version-control account or none. The server refuses a mismatch.
 3. When a conversation starts, ACC fetches the token from the project's
    account and sets the commit identity from that account (main spec
    section 6.10, item 3). A project with no account gets no token and no
@@ -270,6 +289,10 @@ the home page.
    lists the accounts of the matching kind by display name, plus "None".
    The picker that matches the project's remote suggests an account from
    the owner map. Its "Add account" choice opens the account form inline.
+   On the New project page the picker differs (section 2, item 15). It lists
+   every version-control account, grouped by kind, and has no "None". The
+   picked account's kind decides the remote, so the form has no Remote
+   choice and the server reads the remote from the account.
 5. The Bitbucket work identity that main spec section 6.10, item 5, fixes
    for every Bitbucket repo is replaced by each Bitbucket account's own
    commit identity.
@@ -299,7 +322,9 @@ with no manual step.
 4. Each Asana token becomes an Asana account labeled "Personal" or "Work".
    The token file moves to version 2.
 5. Each project's `personal` or `work` value becomes the matching account's
-   ID. A value whose account has no identity configured becomes null.
+   ID. ACC refuses to start, and changes nothing, when a project uses an
+   account that has no identity configured (section 10, item 14). A project
+   gets an account that fits its remote.
 6. An instance that has a project and at least one account after the
    migration gets setup complete set to true, so the daily instance never
    sees the setup screen.
@@ -456,6 +481,31 @@ The build agent adds its own defaults from section 8.5 below them.
 7. The step 1 check makes one real model call, which costs a little.
 8. The build agent's message log lives at
    `docs/build/phase-8-messages.md`.
+
+The build agent made these calls during the build.
+
+9. Moved to section 2, item 13, after Dave's decision on 2026-12-25.
+10. Step 0 has one more check. ACC builds its container image, `acc-runner`,
+    in the background when it is missing, because sign-in terminals and
+    account checks run from it.
+11. The development instance needs the Claude binary only for its own
+    processor type. The daily instance needs both.
+12. The Bitbucket form also asks for the Atlassian email, because Bitbucket's
+    API needs it. ACC reads the username from the API.
+13. An account that the migration made keeps its login volume or key files
+    when Dave removes it, because the development and daily instances share
+    them. ACC deletes only a volume or folder that it named for that account.
+14. Before the migration changes anything, ACC backs up the database and the
+    token files in its data folder. It refuses to start when a project's old
+    account can't be found, instead of dropping it.
+15. Changing a project's version-control account is refused while an agent
+    works in the project or its container is starting.
+16. Creating a new project needs a version-control account, because its
+    commits need an identity.
+17. ACC hands out no login for a project whose remote no longer fits its
+    account. The project page says so.
+18. A "personal" project with a Bitbucket remote migrates to no account,
+    because the old Bitbucket login was the work one.
 
 ## 11. Phase 8 acceptance
 

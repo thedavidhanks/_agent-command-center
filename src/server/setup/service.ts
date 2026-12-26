@@ -40,8 +40,8 @@ export const CHECK_TITLES: Record<ReadinessCheckId, string> = {
   'version-control': 'Version control account',
 };
 
-/** A stored Docker pass older than this is checked again before a project is added. */
-const DOCKER_FRESH_MS = 60_000;
+/** An add request checks an old Docker pass, and some old failures, again after this long. */
+const RETRY_AFTER_MS = 60_000;
 
 export type CheckFn = () => CheckResult | Promise<CheckResult>;
 
@@ -320,7 +320,8 @@ export class SetupService {
    * Decides whether a project may be added. It runs the checks that never ran
    * and the failing step 0 checks, which cost nothing, so Docker that is back
    * does not keep blocking Dave. An old Docker pass is checked again, so a
-   * stopped Docker is noticed. It never repeats a passing model call or a
+   * stopped Docker is noticed. After an offline start, an old failure of the
+   * accounts, the sign-in, or the network is tried again. It never repeats a passing model call or a
    * failed image build.
    * Returns null when ACC is ready.
    */
@@ -329,7 +330,15 @@ export class SetupService {
     const now = (this.d.now?.() ?? new Date()).getTime();
     const open = this.status().checks.filter((c) => {
       if (c.id === 'runner-image' && (this.building || this.stored(c.id)?.reason === 'build')) return false;
-      if (c.id === 'docker' && c.checkedAt && now - Date.parse(c.checkedAt) > DOCKER_FRESH_MS) return true;
+      // Accounts carry their own check time. The stored entry says when this check last ran, even if an account check could not run.
+      const ran = Math.max(Date.parse(this.d.settings.get('setup.checks')[c.id]?.checkedAt ?? '') || 0, Date.parse(c.checkedAt ?? '') || 0);
+      const old = now - ran > RETRY_AFTER_MS;
+      if (c.id === 'docker' && c.checkedAt && old) return true;
+      if (c.state === 'fail' && old) {
+        if (c.id === 'version-control') return true;
+        const reason = this.stored(c.id)?.reason;
+        if (c.id === 'provider' && (reason === 'signin' || reason === 'network')) return true;
+      }
       return c.state === 'unchecked' || (c.state === 'fail' && SYSTEM_CHECKS.includes(c.id));
     });
     const failing = (open.length > 0 ? await this.run(open.map((c) => c.id)) : this.status()).checks.filter((c) => c.state !== 'pass');

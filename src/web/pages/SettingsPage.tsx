@@ -1,22 +1,22 @@
-// The settings page (spec section 6.16, item 7): the sign-in status and
-// reminder hours (section 6.8), the login checks of each running runtime, the
-// GitHub login checks, the NAS details and key (section 6.11, item 5), the
-// Asana tokens (section 6.10, items 8 to 10), the outside-session hook
-// installs (section 6.7, items 6 to 15), and the judge's daily limit (section
-// 6.19, item 12). Milestone M18 added the model IDs, the helper model, and
-// the model guidance (section 6.20, items 7, 8, and 10). Milestone M25 added
-// the phone push channel through ntfy (GitHub issue #1).
+// The settings page (spec section 6.16, item 7, and Phase 8 spec section 6):
+// the sign-in status and reminder hours (section 6.8), the login checks of
+// each running runtime, the accounts, the outside-session hook installs
+// (section 6.7, items 6 to 15), and the judge's daily limit (section 6.19,
+// item 12). Milestone M18 added the model IDs, the helper model, and the
+// model guidance (section 6.20, items 7, 8, and 10). Milestone M25 added the
+// phone push channel through ntfy (GitHub issue #1). While setup is not
+// complete, only the sections that a setup step links to show.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
 import { localTime } from '../lib/format';
 import { HookSection, JudgeLimitSection } from './HookSettings';
 import { TrialSettingsSection } from './TrialSettings';
-import { AsanaSection, GitHubSection, NasSection } from './SettingsSections';
-import { BitbucketSection } from './BitbucketSettings';
 import { PushSection } from './PushSettings';
 import { AccountsSection, ModelsSection, ProviderSection } from './AccountSettings';
-import { PlaceholderWarning } from './PlaceholderWarning';
 import { TerminalIcon } from '../components/icons';
+import { setupPath, signinBlocked } from '../lib/setup-logic';
+import { Link, useNavigationCount } from '../router';
+import { useSetup } from '../setup-store';
 import { useTerminal } from '../terminal-store';
 
 const CHECK_LABEL: Record<string, string> = { gcloud: 'Google (gcloud)', gh: 'GitHub', sf: 'Salesforce', bitbucket: 'Bitbucket' };
@@ -30,6 +30,7 @@ function SigninSection() {
   const [busy, setBusy] = useState(false);
   const id = useId();
   const terminal = useTerminal();
+  const noTerminal = signinBlocked(useSetup().status);
 
   const apply = useCallback((s: SigninSnapshot, resetDraft = true) => {
     setSnap(s);
@@ -105,6 +106,8 @@ function SigninSection() {
             type="button"
             className="btn btn-primary"
             data-testid="signin-terminal"
+            disabled={noTerminal !== null}
+            aria-describedby={noTerminal ? `${id}-noterm` : undefined}
             onClick={(e) => terminal.open({ purpose: 'google' }, { opener: e.currentTarget })}
           >
             <TerminalIcon /> Open a terminal to sign in
@@ -116,6 +119,11 @@ function SigninSection() {
             Check sign-ins now
           </button>
         </div>
+        {noTerminal && (
+          <p className="hint" id={`${id}-noterm`}>
+            {noTerminal}
+          </p>
+        )}
         {message && (
           <p role={message.error ? 'alert' : 'status'} className={message.error ? 'error' : 'hint'}>
             {message.text}
@@ -210,31 +218,48 @@ function SigninSection() {
   );
 }
 
-export function SettingsPage() {
+/** Scrolls to the section that a link names, such as /settings#accounts, and moves focus to its heading. */
+function useSectionLink() {
+  const navigations = useNavigationCount();
+  useEffect(() => {
+    const section = location.hash ? document.getElementById(location.hash.slice(1)) : null;
+    if (!section) return;
+    section.scrollIntoView({ block: 'start' });
+    const title = section.querySelector('h2');
+    title?.setAttribute('tabindex', '-1');
+    title?.focus({ preventScroll: true });
+  }, [navigations]);
+}
+
+export function SettingsPage({ duringSetup = false }: { duringSetup?: boolean }) {
+  useSectionLink();
   return (
     <div className="page page-settings">
       <header className="page-head">
         <div className="page-title">
           <h1>Settings</h1>
+          <Link to={setupPath()} className="btn btn-sm page-title-tool" data-testid="run-setup">
+            {duringSetup ? 'Back to setup' : 'Run setup again'}
+          </Link>
         </div>
+        {duringSetup && <p className="page-desc">Setup is not finished, so this page shows only the settings that a setup step uses.</p>}
       </header>
-      <PlaceholderWarning />
       <div className="settings-grid">
         <div className="settings-main">
           <SigninSection />
-          <HookSection />
-          <GitHubSection />
+          {!duringSetup && <HookSection />}
           <AccountsSection />
           <ProviderSection />
           <ModelsSection />
         </div>
         <div className="settings-side">
           <PushSection />
-          <NasSection />
-          <BitbucketSection />
-          <AsanaSection />
-          <JudgeLimitSection />
-          <TrialSettingsSection />
+          {!duringSetup && (
+            <>
+              <JudgeLimitSection />
+              <TrialSettingsSection />
+            </>
+          )}
         </div>
       </div>
     </div>

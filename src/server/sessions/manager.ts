@@ -21,7 +21,9 @@ import type {
   ConversationState,
   ConversationTotals,
   ModelUsageTotals,
+  PermissionMode,
 } from '../../shared/sessions.js';
+import { isPermissionMode, modelHasAutoMode, PERMISSION_MODE_LABEL, PERMISSION_MODES } from '../../shared/sessions.js';
 import { AccountsStore, displayNameOf } from '../accounts/store.js';
 import type { Db } from '../db/index.js';
 import type { Settings } from '../settings.js';
@@ -44,6 +46,8 @@ import { DockerSkillPluginWriter, type SessionSkill, type SkillPluginWriter } fr
 /** The part of the SDK's Query that the manager uses. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
+  /** Resolves with the mode now in effect, and rejects when Claude Code refuses the mode. */
+  setPermissionMode(mode: PermissionMode): Promise<{ mode?: string } | undefined>;
   close(): void;
 }
 
@@ -123,6 +127,9 @@ export const SIGN_IN_ERRORS = new Set(['authentication_failed', 'cloud_credentia
  */
 export const ACC_RUN_ORIGINS: ReadonlySet<string> = new Set(['acc', 'imported']);
 
+/** A process that is still starting answers only once it is ready. */
+const MODE_CHANGE_TIMEOUT_MS = 30_000;
+
 export const DEFAULT_RESUME_TEXT = 'The app restarted while you were replying. Continue where you left off.';
 
 interface Live {
@@ -144,6 +151,13 @@ interface Live {
   /** Set when the Claude process died and the SDK did not notice. */
   exitFailure: string | null;
   idleTimer: NodeJS.Timeout | null;
+  /** Mode changes run one after another. */
+  modeChange: Promise<unknown>;
+  /** Mode changes that wait for Claude Code's answer. ACC ignores Claude Code's own mode reports meanwhile. */
+  modePending: number;
+  initSeen: boolean;
+  /** Dave approved a plan, and Claude Code has not reported the mode after it yet. */
+  planApproved: boolean;
   done: Promise<void>;
 }
 
@@ -151,6 +165,8 @@ export class SessionManager {
   readonly store: ConversationsStore;
   private readonly accounts: AccountsStore;
   private readonly live = new Map<number, Live>();
+  /** Models for which Claude Code refused auto mode since ACC started. */
+  private readonly noAutoModels = new Set<string>();
   private readonly starting = new Map<number, Promise<Live>>();
   private readonly deliveries = new Map<number, Promise<void>>();
   private readonly docker: DockerClient;
@@ -190,11 +206,60 @@ export class SessionManager {
   }
 
   get(id: number): Conversation | null {
-    return this.store.get(id, this.isLive(id));
+    const c = this.store.get(id, this.isLive(id));
+    return c && this.withModes(c);
   }
 
   list(filter: Parameters<ConversationsStore['list']>[0] = {}): Conversation[] {
-    return this.store.list(filter, (id) => this.isLive(id));
+    return this.store.list(filter, (id) => this.isLive(id)).map((c) => this.withModes(c));
+  }
+
+  /** The permission modes for a conversation that Dave has not started yet. */
+  modesFor(projectId: number, taskId: number | null): PermissionMode[] {
+    const project = this.store.project(projectId);
+    if (!project) throw new SessionError(404, 'Project not found');
+    const task = taskId === null ? null : this.store.task(taskId);
+    if (taskId !== null && task?.projectId !== projectId) throw new SessionError(404, 'Task not found in this project');
+    return this.modesOfModel(this.expectedModel(project, task));
+  }
+
+  private modesOfModel(model: string | null): PermissionMode[] {
+    const auto = modelHasAutoMode(model) && !this.noAutoModels.has(model ?? '');
+    return PERMISSION_MODES.filter((m) => m !== 'auto' || auto);
+  }
+
+  private modelIds() {
+    const { settings } = this.o;
+    return { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+  }
+
+  private modesOf(c: Pick<Conversation, 'model' | 'projectId' | 'taskId'>): PermissionMode[] {
+    if (c.model) return this.modesOfModel(resolveModelAlias(c.model, this.modelIds()));
+    const project = this.store.project(c.projectId);
+    return this.modesOfModel(project ? this.expectedModel(project, c.taskId === null ? null : this.store.task(c.taskId)) : null);
+  }
+
+  private withModes(c: Conversation): Conversation {
+    const permissionModes = this.modesOf(c);
+    return { ...c, permissionModes, permissionMode: permissionModes.includes(c.permissionMode) ? c.permissionMode : 'acceptEdits' };
+  }
+
+  /**
+   * The model that a new conversation would start with, by the same order as
+   * `startLive`. Null when only the project's container can tell.
+   */
+  private expectedModel(project: ProjectFacts, task: TaskFacts | null): string | null {
+    const models = this.modelIds();
+    const pin = task?.modelPin ?? project.modelPin;
+    if (pin) return resolveModelAlias(pin, models);
+    const provider = parseProviderJson(project.providerJson);
+    const fallback = this.o.settings.get('sessions.defaultProvider').model ?? models.opus;
+    if (provider.kind === 'vertex') return resolveModelAlias(provider.model ?? fallback, models);
+    if (provider.kind === 'own' && project.storage !== 'volume') {
+      const own = readOwnProvider(project.containerPath, project.containerPath, {});
+      if (own.named) return own.model ? resolveModelAlias(own.model, models) : null;
+    }
+    return resolveModelAlias(fallback, models);
   }
 
   messages(id: number, afterSeq = 0, limit = 500): ConversationMessage[] {
@@ -202,7 +267,13 @@ export class SessionManager {
   }
 
   /** Creates a conversation in a project, optionally inside a task. */
-  create(input: { projectId: number; taskId?: number | null; title?: string | null; model?: string | null }): Conversation {
+  create(input: {
+    projectId: number;
+    taskId?: number | null;
+    title?: string | null;
+    model?: string | null;
+    permissionMode?: PermissionMode;
+  }): Conversation {
     const project = this.store.project(input.projectId);
     if (!project) throw new SessionError(404, 'Project not found');
     const taskId = input.taskId ?? null;
@@ -215,6 +286,7 @@ export class SessionManager {
       taskId,
       title: input.title?.trim() || null,
       model: input.model?.trim() || null,
+      permissionMode: input.permissionMode,
     });
     const conversation = this.get(id)!;
     this.o.bus.publish('conversation.created', { conversation });
@@ -267,6 +339,114 @@ export class SessionManager {
       });
     this.deliveries.set(id, delivery);
     return message;
+  }
+
+  /**
+   * Changes the conversation's permission mode (spec section 6.7, item 16). A
+   * running Claude process takes the new mode at once. Otherwise the next
+   * process starts in it. Returns a notice when Claude Code refused auto mode
+   * and ACC chose Accept edits instead.
+   */
+  async setPermissionMode(id: number, mode: PermissionMode): Promise<string | null> {
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    if (!ACC_RUN_ORIGINS.has(row.origin)) throw new SessionError(409, 'Only conversations that ACC runs have a permission mode here');
+    if (row.state === 'in_vscode') throw new SessionError(409, 'The conversation is open in VS Code. Bring it back first.');
+    const live = this.live.get(id);
+    if (live && !live.closing) return this.changeMode(live, mode);
+    // A process that is starting reads the stored mode just before it starts.
+    this.storeMode(id, mode);
+    return null;
+  }
+
+  private storeMode(id: number, mode: PermissionMode): void {
+    if (this.store.row(id)?.permission_mode === mode) return;
+    this.store.setPermissionMode(id, mode);
+    const { permissionMode, permissionModes } = this.get(id)!;
+    this.o.bus.publish('conversation.mode', { conversationId: id, permissionMode, permissionModes });
+  }
+
+  private changeMode(live: Live, mode: PermissionMode): Promise<string | null> {
+    live.modePending++;
+    const change = live.modeChange.then(() => this.applyMode(live, mode)).finally(() => live.modePending--);
+    live.modeChange = change.catch(() => {});
+    return change;
+  }
+
+  private async applyMode(live: Live, mode: PermissionMode): Promise<string | null> {
+    const id = live.conversationId;
+    let refusal: string;
+    try {
+      const answer = await withTimeout(live.q.setPermissionMode(mode), MODE_CHANGE_TIMEOUT_MS);
+      const inEffect = answer?.mode ?? mode;
+      if (inEffect === mode) {
+        this.storeMode(id, mode);
+        return null;
+      }
+      refusal = `Claude Code stays in the mode "${inEffect}"`;
+    } catch (err) {
+      // The process ended meanwhile, so the next one starts in this mode.
+      if (this.live.get(id) !== live) {
+        this.storeMode(id, mode);
+        return null;
+      }
+      refusal = errorText(err);
+    }
+    if (mode !== 'auto') throw new SessionError(409, `Claude Code did not change the permission mode to ${PERMISSION_MODE_LABEL[mode]}: ${refusal}`);
+    if (/unavailable for this model/i.test(refusal)) this.rememberNoAuto(id);
+    await this.applyMode(live, 'acceptEdits');
+    return this.autoRefusedText(id, refusal);
+  }
+
+  private rememberNoAuto(id: number): void {
+    const model = this.store.row(id)?.model;
+    if (model) this.noAutoModels.add(model);
+  }
+
+  private autoRefusedText(id: number, refusal?: string): string {
+    const model = this.store.row(id)?.model;
+    return `Auto mode is not available for ${model ?? 'this model'}, so ACC uses Accept edits.${refusal ? ` Claude Code said: ${refusal}` : ''}`;
+  }
+
+  /**
+   * Follows a mode that Claude Code reports itself. This happens when a new
+   * process does not get the mode that ACC asked for, when Dave approves a
+   * plan, and when the agent enters plan mode on its own.
+   */
+  private syncMode(live: Live, reported: unknown, atStart: boolean): void {
+    if (live.modePending > 0 || typeof reported !== 'string') return;
+    const id = live.conversationId;
+    const row = this.store.row(id);
+    if (!row) return;
+    const approved = live.planApproved;
+    if (!atStart && reported !== 'plan') live.planApproved = false;
+    if (reported === row.permission_mode) return;
+
+    let next: PermissionMode;
+    if (row.permission_mode === 'auto' && reported !== 'plan') {
+      if (atStart) this.rememberNoAuto(id);
+      this.note(id, this.autoRefusedText(id));
+      next = 'acceptEdits';
+    } else if (atStart || !isPermissionMode(reported)) {
+      // ACC's stored mode is the one that Dave sees, so it wins.
+      next = row.permission_mode;
+    } else if (row.permission_mode === 'plan' && approved) {
+      next = row.mode_after_plan;
+    } else {
+      this.storeMode(id, reported);
+      return;
+    }
+    if (next === reported) {
+      this.storeMode(id, next);
+      return;
+    }
+    this.changeMode(live, next).then(
+      (notice) => notice && this.note(id, notice),
+      (err: unknown) => {
+        if (isPermissionMode(reported)) this.storeMode(id, reported);
+        this.note(id, errorText(err));
+      },
+    );
   }
 
   /** Resolves when every message sent so far has reached the Claude process, or failed to. */
@@ -463,7 +643,10 @@ export class SessionManager {
 
     // GitHub token and commit identity (spec section 6.10, item 3).
     // Only the project's own account counts, and only GitHub has a token here.
-    const account = this.accounts.vc(project.vcAccountId);
+    // ACC reads the project again, because the container start took a while.
+    const now = this.store.project(project.id) ?? project;
+    const account = now.accountProblem ? null : this.accounts.vc(now.vcAccountId);
+    if (now.accountProblem) this.note(id, now.accountProblem);
     let ghToken: string | null = null;
     if (account?.kind === 'github') {
       const t = await this.ghToken(handle, account.identifier);
@@ -471,7 +654,7 @@ export class SessionManager {
       if (!t.token) this.note(id, `ACC could not get a GitHub token for ${account.identifier}: ${t.problem ?? 'unknown reason'}. The agent runs without one.`);
     }
 
-    const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+    const models = this.modelIds();
     const providerSetting = parseProviderJson(project.providerJson);
     // "own setup" reads the project's own dev container and Claude settings
     // files, so ACC can tell one that names a provider from one that names
@@ -541,6 +724,13 @@ export class SessionManager {
     const conversationId = id;
     const agents = this.projectAgentsFor(project.id);
 
+    this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
+    // The pin can have changed since Dave chose auto mode.
+    if (this.store.row(id)!.permission_mode === 'auto' && !this.modesOfModel(model ?? null).includes('auto')) {
+      this.note(id, this.autoRefusedText(id));
+      this.storeMode(id, 'acceptEdits');
+    }
+
     const options: Options = {
       cwd,
       ...(model ? { model } : {}),
@@ -550,8 +740,8 @@ export class SessionManager {
       // .claude/settings.json and .claude/settings.local.json env instead of
       // silently losing to them (spec section 6.14, item 3, bug fix).
       ...(Object.keys(envResult.forcedEnv).length > 0 ? { settings: { env: envResult.forcedEnv } } : {}),
-      // Spec section 6.7, item 16, and section 6.6, item 4.
-      permissionMode: 'acceptEdits',
+      // Spec section 6.7, item 16. ACC reads the row again, because Dave can change the mode during a slow start.
+      permissionMode: this.store.row(id)!.permission_mode,
       settingSources: ['user', 'project', 'local'],
       settingsDelivery: 'initialize',
       systemPrompt: { type: 'preset', preset: 'claude_code', append },
@@ -561,8 +751,8 @@ export class SessionManager {
       ...(agents ? { agents } : {}),
       // ACC project skills arrive as one local plugin (spec section 11, item 17). It loads no MCP servers.
       ...(skillsDir ? { plugins: [{ type: 'local' as const, path: skillsDir, skipMcpDiscovery: true }] } : {}),
-      canUseTool: (toolName, input, opts) =>
-        broker.request({
+      canUseTool: async (toolName, input, opts) => {
+        const result = await broker.request({
           conversationId,
           projectId: project.id,
           toolName,
@@ -573,14 +763,20 @@ export class SessionManager {
           decisionReason: opts.decisionReason ?? null,
           helpersActive: helpers.activeCount > 0,
           signal: opts.signal,
-        }),
+        });
+        if (toolName !== 'ExitPlanMode' || result?.behavior !== 'allow') return result;
+        // An approved plan returns to the mode from before the plan.
+        const l = this.live.get(conversationId);
+        if (l) l.planApproved = true;
+        const mode = this.store.row(conversationId)?.mode_after_plan ?? 'acceptEdits';
+        return { ...result, updatedPermissions: [{ type: 'setMode' as const, mode, destination: 'session' as const }] };
+      },
       hooks: { PreToolUse: [{ hooks: [this.baselineHook(conversationId, handle, project, task)] }] },
       spawnClaudeCodeProcess: spawner.spawn,
       stderr: (text) => this.log('claude stderr', { conversationId: id, text: text.slice(0, 2000) }),
       ...this.o.extraOptions,
     };
 
-    this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
     this.log('starting a Claude process', {
       conversationId: id,
       container: handle.container,
@@ -621,6 +817,10 @@ export class SessionManager {
       needsSignIn: false,
       exitFailure: null,
       idleTimer: null,
+      modeChange: Promise.resolve(),
+      modePending: 0,
+      initSeen: false,
+      planApproved: false,
       done: Promise.resolve(),
     };
     live.done = this.pump(live);
@@ -671,7 +871,12 @@ export class SessionManager {
     if (m.type === 'system' && m.subtype === 'init') {
       const init = m as { model?: string };
       if (init.model) this.store.update(id, { model: init.model });
+      if (!live.initSeen) {
+        live.initSeen = true;
+        this.syncMode(live, (m as { permissionMode?: unknown }).permissionMode, true);
+      }
     }
+    if (m.type === 'system' && m.subtype === 'status') this.syncMode(live, (m as { permissionMode?: unknown }).permissionMode, false);
 
     if (m.type === 'assistant') {
       const error = (m as { error?: string }).error;

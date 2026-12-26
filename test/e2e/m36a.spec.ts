@@ -77,7 +77,7 @@ test('A project with no provider of its own shows "own setup" on its settings pa
   const pid = await projectId(request, 'climbing-log');
   await page.goto(`/projects/${pid}/settings`);
   const section = page.getByTestId('account-section');
-  await expect(section.getByRole('heading', { name: 'Account, provider, and remote' })).toBeVisible();
+  await expect(section.getByRole('heading', { name: 'Accounts, provider, and remote' })).toBeVisible();
 
   const ownRadio = section.getByRole('radio', { name: "The project\u2019s own setup" });
   const defaultRadio = section.getByRole('radio', { name: 'The default provider' });

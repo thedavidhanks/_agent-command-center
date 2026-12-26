@@ -102,8 +102,19 @@ export interface AppDeps {
 
 export const VERSION = '0.1.0';
 
+/** How long a closing server waits for open requests. Docker kills the container after 10 seconds. */
+const CLOSE_GRACE_MS = 2000;
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: deps.logger ?? false });
+
+  // A browser opens spare connections that never send a request. Node does not
+  // count them as idle, so without this timer one of them blocks close() for good.
+  app.addHook('preClose', async () => {
+    const timer = setTimeout(() => app.server.closeAllConnections(), CLOSE_GRACE_MS);
+    timer.unref();
+    app.server.once('close', () => clearTimeout(timer));
+  });
 
   // The WebSocket plugin registers first, so its onRequest hook marks an
   // upgrade before the local-only check runs. When that check refuses an

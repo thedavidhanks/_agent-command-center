@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { buildApp } from '../src/server/app.js';
@@ -143,5 +144,23 @@ describe('server on a socket', () => {
     expect(await page.text()).toContain('<title>ACC</title>');
     const api404 = await fetch(`http://127.0.0.1:${addr.port}/api/nope`);
     expect(api404.status).toBe(404);
+  });
+
+  it('closes while a browser holds a connection that never sent a request', async () => {
+    f = makeFixture();
+    ctx = createContext(f.config, { describer: new FakeDescriber() });
+    app = await buildApp(ctx);
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as net.AddressInfo;
+    const accepted = new Promise((r) => app.server.once('connection', r));
+    const socket = net.connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    try {
+      await accepted;
+      const late = new Promise((r) => setTimeout(() => r('still open'), 4000));
+      expect(await Promise.race([app.close().then(() => 'closed'), late])).toBe('closed');
+    } finally {
+      socket.destroy();
+    }
   });
 });

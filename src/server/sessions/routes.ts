@@ -1,7 +1,7 @@
 // Conversation routes (spec sections 6.6 and 6.16). Events for new messages,
 // state changes, and usage reach the browser through /ws.
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
-import type { ConversationState } from '../../shared/sessions.js';
+import { PERMISSION_MODES, type ConversationState, type PermissionMode } from '../../shared/sessions.js';
 import { SessionError, type SessionManager } from './manager.js';
 
 export interface SessionRoutesOptions {
@@ -32,7 +32,7 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
     };
   });
 
-  app.post<{ Params: { id: string }; Body: { taskId?: number; title?: string; model?: string; message?: string } }>(
+  app.post<{ Params: { id: string }; Body: { taskId?: number; title?: string; model?: string; permissionMode?: PermissionMode; message?: string } }>(
     '/api/projects/:id/conversations',
     {
       schema: {
@@ -44,6 +44,7 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
             taskId: { type: 'integer' },
             title: { type: 'string', maxLength: 200 },
             model: { type: 'string', maxLength: 100 },
+            permissionMode: { type: 'string', enum: PERMISSION_MODES },
             message: { type: 'string', maxLength: 200_000 },
           },
         },
@@ -57,9 +58,23 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
           taskId: body.taskId ?? null,
           title: body.title ?? null,
           model: body.model ?? null,
+          permissionMode: body.permissionMode,
         });
         const message = body.message?.trim() ? sessions.send(conversation.id, body.message) : null;
         return reply.code(201).send({ conversation: sessions.get(conversation.id), message });
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  // The permission modes that a new conversation can start in (spec section 6.7, item 16).
+  app.get<{ Params: { id: string }; Querystring: { taskId?: string } }>(
+    '/api/projects/:id/permission-modes',
+    { schema: { params: idParam, querystring: { type: 'object', properties: { taskId: { type: 'string', pattern: '^[0-9]+$' } } } } },
+    async (req, reply) => {
+      try {
+        return { permissionModes: sessions.modesFor(Number(req.params.id), req.query.taskId ? Number(req.query.taskId) : null) };
       } catch (err) {
         return fail(reply, err);
       }
@@ -101,6 +116,31 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
       try {
         const message = sessions.send(Number(req.params.id), req.body.text);
         return reply.code(202).send({ message });
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  // Changes the permission mode, also while the agent works (spec section 6.7, item 16).
+  app.put<{ Params: { id: string }; Body: { permissionMode: PermissionMode } }>(
+    '/api/conversations/:id/permission-mode',
+    {
+      schema: {
+        params: idParam,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['permissionMode'],
+          properties: { permissionMode: { type: 'string', enum: PERMISSION_MODES } },
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const id = Number(req.params.id);
+        const notice = await sessions.setPermissionMode(id, req.body.permissionMode);
+        return { conversation: sessions.get(id), notice };
       } catch (err) {
         return fail(reply, err);
       }

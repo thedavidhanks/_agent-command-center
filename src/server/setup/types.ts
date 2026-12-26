@@ -10,10 +10,11 @@ export interface CheckResult {
   fix?: string | null;
   /**
    * "signin" marks a failure of the Google sign-in, so a new sign-in runs the
-   * check again. "build" marks a failed image build, which only an explicit
+   * check again. "network" marks a call that did not reach Google. An add
+   * request retries both once they are a minute old. "build" marks a failed image build, which only an explicit
    * check or a new start repeats.
    */
-  reason?: 'signin' | 'build';
+  reason?: 'signin' | 'network' | 'build';
 }
 
 /** A result in the settings table. */

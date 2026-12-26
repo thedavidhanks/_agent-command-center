@@ -68,6 +68,16 @@ export class FakeQuery implements QueryLike {
     return undefined;
   }
 
+  /** The modes that the manager asked for, and the modes that this query refuses. */
+  modes: string[] = [];
+  refusedModes = new Set<string>();
+
+  async setPermissionMode(mode: string): Promise<{ mode: string }> {
+    this.modes.push(mode);
+    if (this.refusedModes.has(mode)) throw new Error(`Cannot set permission mode to ${mode}: ${mode} mode unavailable for this model`);
+    return { mode };
+  }
+
   close(): void {
     this.closed = true;
     this.controller.abort();

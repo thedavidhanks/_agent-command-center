@@ -168,8 +168,8 @@ test('Settings shows the sign-in status and placeholders', async ({ page }) => {
   await page.goto('/settings');
   await expect(page.getByTestId('signin-status')).toContainText('Last sign-in');
   await expect(page.getByLabel('Sign-in lifetime in hours')).toHaveValue('16');
-  await expect(page.getByRole('heading', { name: 'GitHub accounts' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'NAS' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'NAS', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Judge runs per day' })).toBeVisible();
   await expectAccessible(page, 'Settings page');
 });

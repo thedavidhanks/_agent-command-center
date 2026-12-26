@@ -7,9 +7,10 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import type { PushStatus } from '../../shared/push';
 import { pushApi } from '../add-api';
 import { localTime } from '../lib/format';
-import { Message, type Msg } from './SettingsSections';
+import { Message, type Msg } from '../components/Message';
 
-export function PushSection() {
+/** `bare` drops the panel and its heading, for the setup screen's optional step (Phase 8 spec section 4.3, step 3). */
+export function PushSection({ bare = false, onStatus }: { bare?: boolean; onStatus?: (s: PushStatus) => void }) {
   const [status, setStatus] = useState<PushStatus | null>(null);
   const [draft, setDraft] = useState({ serverUrl: '', delayMinutes: '2', noProjectNames: false, enabled: false });
   const [topic, setTopic] = useState('');
@@ -21,7 +22,8 @@ export function PushSection() {
   const adopt = useCallback((s: PushStatus) => {
     setStatus(s);
     setDraft({ serverUrl: s.serverUrl, delayMinutes: String(s.delayMinutes), noProjectNames: s.noProjectNames, enabled: s.enabled });
-  }, []);
+    onStatus?.(s);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     pushApi.get().then(adopt, (e: Error) => setMsg({ text: e.message, error: true }));
@@ -71,16 +73,8 @@ export function PushSection() {
     );
 
   const refused = Boolean(status?.lastTest && !status.lastTest.ok);
-  return (
-    <section className="panel" aria-labelledby={`${id}-t`} data-testid="push-section">
-      <div className="panel-head">
-        <h2 id={`${id}-t`}>Phone push</h2>
-        {status && (
-          <span className={`tag tag--${status.topicConfigured ? (refused ? 'danger' : status.enabled ? 'ok' : 'neutral') : 'neutral'}`}>
-            {status.topicConfigured ? (refused ? 'last test failed' : status.enabled ? 'on' : 'off') : 'not set up'}
-          </span>
-        )}
-      </div>
+  const content = (
+    <>
       <p className="hint">
         ACC can push a short alert to your phone through ntfy when something needs you. ACC keeps the topic and the access token in a file in its
         data volume and never shows them again. A push never holds file contents, code, prompts, tool input, tokens, or a URL that points at ACC.
@@ -193,6 +187,20 @@ export function PushSection() {
         </div>
       </form>
       <Message msg={msg} />
+    </>
+  );
+  if (bare) return <div className="account-list" data-testid="push-section">{content}</div>;
+  return (
+    <section className="panel" aria-labelledby={`${id}-t`} data-testid="push-section">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>Phone push</h2>
+        {status && (
+          <span className={`tag tag--${status.topicConfigured ? (refused ? 'danger' : status.enabled ? 'ok' : 'neutral') : 'neutral'}`}>
+            {status.topicConfigured ? (refused ? 'last test failed' : status.enabled ? 'on' : 'off') : 'not set up'}
+          </span>
+        )}
+      </div>
+      {content}
     </section>
   );
 }

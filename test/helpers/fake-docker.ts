@@ -63,6 +63,8 @@ export class FakeDocker implements CommandRunner {
   readonly calls: { command: string; args: string[]; opts?: CommandOptions }[] = [];
   /** Answers an exec before the built-in answers when it returns a result (milestone M17). */
   onExec: ((container: FakeContainer, argv: string[], user: string) => CommandResult | undefined) | null = null;
+  /** Runs before each docker run, so a test can hold a start or change something under it. */
+  beforeRun: (() => Promise<void> | void) | null = null;
   /** Answers devcontainer CLI calls. */
   devcontainer: (args: string[], opts?: CommandOptions) => CommandResult = () => fail('devcontainer: not set up');
   clock = Date.parse('2026-12-23T10:00:00Z');
@@ -130,6 +132,7 @@ export class FakeDocker implements CommandRunner {
       case 'exec':
         return this.exec(rest, opts);
       case 'run':
+        await this.beforeRun?.();
         return this.runContainer(rest);
       case 'build': {
         const tag = rest[rest.indexOf('--tag') + 1]!;

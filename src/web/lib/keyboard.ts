@@ -90,6 +90,7 @@ export const SHORTCUTS: { keys: string[]; does: string }[] = [
   { keys: ['1', '…', '9'], does: 'Picks an option in the active question. Focus must be in this list or nowhere.' },
   { keys: ['/'], does: 'Moves to the search bar.' },
   { keys: ['?'], does: 'Shows or hides this list.' },
+  { keys: ['Shift', 'Tab'], does: 'Changes the permission mode of a conversation. Focus must be in its message box or its message list.' },
   { keys: ['Esc'], does: 'Leaves a field or closes this list.' },
 ];
 

@@ -281,7 +281,7 @@ describe.skipIf(!ENABLED)('runtime manager against real Docker', () => {
     createdContainers.push(handle.containerId);
     expect(handle).toMatchObject({ kind: 'devcontainer', remoteUser: 'vscode', projectFolder: '/workspaces/m2t-repo', startedByAcc: true });
     const labels = JSON.parse(docker('inspect', '--format', '{{json .Config.Labels}}', handle.containerId)) as Record<string, string>;
-    expect(labels['devcontainer.local_folder']).toBe(path.win32.isAbsolute(hostWorkspace) ? `${hostWorkspace}\\m2t-repo` : `${hostWorkspace}/m2t-repo`);
+    expect(labels['devcontainer.local_folder']).toBe(hostFlavorOf(hostWorkspace) === 'win32' ? `${hostWorkspace}\\m2t-repo` : `${hostWorkspace}/m2t-repo`);
     expect(labels['acc.test']).toBe('true');
     const env = await ctx.runtime.exec(handle, ['sh', '-c', 'printf "%s" "$HOST_FOLDER"']);
     expect(env.stdout.trim()).toBe(labels['devcontainer.local_folder']);

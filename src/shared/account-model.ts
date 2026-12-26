@@ -132,9 +132,18 @@ export interface AccountPrefill {
   fields: Record<string, string | number | null>;
 }
 
+/** What a git URL says about the account (Phase 8 spec section 5.4, item 4). The body of POST /api/remote-account's answer. */
+export interface RemoteAccountMatch {
+  /** The account that fits the URL's owner, or null. */
+  suggestedVcAccountId: string | null;
+  remoteKind: RemoteKind;
+  /** The owner in a GitHub or Bitbucket URL, as typed. */
+  owner: string | null;
+}
+
 /** The VC kind that a remote needs, or null when any VC account fits (no remote) (section 5.4, item 2). */
 export interface RemoteKind {
   kind: VcKind | null;
-  /** False when the remote's host matches no kind and no NAS account. Only "None" fits then. */
+  /** False when the remote's host matches no kind and no NAS account. Any version-control account or "None" fits then, as for a folder with no remote. */
   supported: boolean;
 }

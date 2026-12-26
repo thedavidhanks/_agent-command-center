@@ -5,8 +5,9 @@ across Dave's projects. Dave is its only user. The app never serves a user
 other than Dave. It also never accepts a request from outside Dave's own
 machine.
 
-ACC has built every phase through Phase 7 of its design. Phase 7 adds phone
-alerts through ntfy, and it is built on `main` today. The design spec lists
+ACC has built every phase through Phase 8 of its design. Phase 7 adds phone
+alerts through ntfy. Phase 8 adds first-run setup and labeled accounts. Both
+are built on `main` today. The design spec lists
 each phase's scope and acceptance criteria in section 8.
 
 ACC does not scan Dave's workspace for projects. Dave decided this on

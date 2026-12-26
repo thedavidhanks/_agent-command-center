@@ -188,7 +188,6 @@ describe('creating a project with a Bitbucket remote', () => {
     kind: 'code',
     vcAccountId: 'set-by-each-test',
     asanaAccountId: null,
-    remote: 'bitbucket',
     template: 'none',
     addons: [],
     catalogItems: [],
@@ -201,10 +200,11 @@ describe('creating a project with a Bitbucket remote', () => {
     return res.json().preview as CreationPreview;
   }
 
-  it('refuses a GitHub account, and a Bitbucket account without a token', async () => {
+  it('makes a GitHub remote for a GitHub account, and refuses a Bitbucket account without a token', async () => {
     const e = await setup();
+    // The account's kind decides the remote (Phase 8 spec section 2, item 15).
     const personal = await preview(e, { ...form, vcAccountId: 'personal' });
-    expect(personal.problems.join(' ')).toMatch(/is a GitHub account/);
+    expect(personal.remote.kind).toBe('github');
     seedAccounts(e.ctx, BITBUCKET);
     const unset = await preview(e, { ...form, vcAccountId: 'bb' });
     expect(unset.problems.join(' ')).toMatch(/no token for the Bitbucket account "Team"/);

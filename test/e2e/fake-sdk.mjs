@@ -67,6 +67,12 @@ class FakeQuery {
     return undefined;
   }
 
+  /** Haiku has no auto mode, as in Claude Code. */
+  async setPermissionMode(mode) {
+    if (mode === 'auto' && /haiku/.test(this.options.model ?? '')) throw new Error('Cannot set permission mode to auto: auto mode unavailable for this model');
+    return { mode };
+  }
+
   close() {
     this.controller.abort();
     this.out.end();

@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AccountInput, AccountRemovalPreview, AccountResult, AccountView, OwnerMap } from '../src/shared/account-model.js';
 import type { Project } from '../src/shared/types.js';
+import { loginVolumeName } from '../src/server/accounts/service.js';
 import { AccountsStore } from '../src/server/accounts/store.js';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
@@ -36,7 +37,8 @@ async function open(privateDefaults: PrivateDefaultsFile | null = null) {
   ctx = createContext(f.config, {
     describer: new FakeDescriber(),
     privateDefaults,
-    accounts: { runner: docker },
+    // The seeded accounts own their acc-test- volumes, as if ACC had named them.
+    accounts: { runner: docker, volumeName: (kind, id) => (kind === 'github' && ['personal', 'work'].includes(id) ? `acc-test-gh-${id}` : loginVolumeName(kind, id)) },
     hostKeyScanner: { scan: async () => ({ code: 0, stdout: HOST_KEY, stderr: '' }) },
     sshExecutor: { run: async () => ({ code: 0, stdout: 'git version 2.39.1\nACC_BASE_OK\n', stderr: '' }) },
     asanaFetch: async () => {
@@ -204,14 +206,48 @@ describe('NAS keys', () => {
     expect((await call('GET', '/api/accounts/personal/nas-key')).status).toBe(400);
   });
 
-  it("removes only ACC's own files of a migrated account that keeps its key in the SSH folder itself", async () => {
+  it('forgets a trusted host key, so the last check no longer counts and ACC refuses to sign in', async () => {
+    const one = await add(NAS_INPUT);
+    const two = await add({ ...NAS_INPUT, host: 'nas-two.invalid' });
+    const url = `/api/accounts/${one.id}`;
+    for (const { id } of [one, two]) {
+      await call('POST', `/api/accounts/${id}/nas-key`, {});
+      const { scanned } = (await call<{ scanned: { fingerprint: string } }>('GET', `/api/accounts/${id}/host-key`)).body;
+      await call('POST', `/api/accounts/${id}/host-key`, { fingerprint: scanned.fingerprint });
+    }
+    expect((await call<AccountResult>('POST', `${url}/check`)).body.account.lastCheck).toMatchObject({ ok: true });
+
+    const r = await call<AccountResult>('DELETE', `${url}/host-key`);
+    expect(r.status).toBe(200);
+    expect(r.body.account).toMatchObject({ id: one.id, secretConfigured: true, lastCheck: null });
+    expect((await call('GET', `${url}/host-key`)).body).toMatchObject({ status: 'no-key', pinned: null });
+    expect((await call<AccountResult>('POST', `${url}/check`)).body.account.lastCheck).toMatchObject({ ok: false });
+    expect((await call('GET', `/api/accounts/${two.id}/host-key`)).body).toMatchObject({ status: 'match' });
+    expect((await call('DELETE', '/api/accounts/missing/host-key')).status).toBe(404);
+    seedAccounts(ctx, PERSONAL);
+    expect((await call('DELETE', '/api/accounts/personal/host-key')).status).toBe(400);
+  });
+
+  it('keeps the key files of a migrated account, because the other ACC instance shares them', async () => {
     seedAccounts(ctx, { ...NAS, loginStore: '.' });
     await call('POST', '/api/accounts/nas/nas-key', {});
     expect(existsSync(path.join(ctx.nas.sshDir, 'acc_nas_ed25519'))).toBe(true);
     writeFileSync(path.join(ctx.nas.sshDir, 'id_ed25519'), 'someone else');
     const plan = (await call<AccountRemovalPreview>('GET', '/api/accounts/nas/removal')).body;
+    expect(plan.actions.join(' ')).toMatch(/key files stay.*acc_nas_ed25519.*other ACC instance/);
+    expect(plan.actions.join(' ')).not.toMatch(/deletes its key files/);
     expect((await call('DELETE', '/api/accounts/nas', { planKey: plan.planKey })).status).toBe(200);
-    expect(readdirSync(ctx.nas.sshDir)).toEqual(['id_ed25519']);
+    expect(readdirSync(ctx.nas.sshDir).sort()).toEqual(['acc_nas_ed25519', 'acc_nas_ed25519.pub', 'id_ed25519']);
+    expect(await list()).toEqual([]);
+  });
+
+  it("removes the key folder that ACC made for the account", async () => {
+    const nas = await add(NAS_INPUT);
+    await call('POST', `/api/accounts/${nas.id}/nas-key`, {});
+    const plan = (await call<AccountRemovalPreview>('GET', `/api/accounts/${nas.id}/removal`)).body;
+    expect(plan.actions.join(' ')).toMatch(/deletes its key files/);
+    expect((await call('DELETE', `/api/accounts/${nas.id}`, { planKey: plan.planKey })).status).toBe(200);
+    expect(existsSync(path.join(ctx.nas.sshDir, `acc-nas-${nas.id}`))).toBe(false);
   });
 });
 
@@ -251,6 +287,22 @@ describe('removing an account', () => {
     expect(ctx.accounts.ownerMap()).toEqual({ 'octo-work': 'work' });
     expect((await list()).map((a) => a.id)).toEqual(['work']);
     expect((await call('GET', '/api/accounts/personal/removal')).status).toBe(404);
+  });
+
+  it('keeps the login volume of a migrated account, and removes its row and token', async () => {
+    seedAccounts(ctx, { ...WORK, loginStore: 'gh-config-work' }, { ...BITBUCKET, loginStore: 'bitbucket-config' });
+    docker.volumes.set('gh-config-work', ['octo-work']);
+    docker.volumes.set('bitbucket-config', ['octo-bucket']);
+    ctx.bitbucket.tokens.set('bb', BB_TOKEN);
+    for (const [id, volume] of [['work', 'gh-config-work'], ['bb', 'bitbucket-config']] as const) {
+      const plan = (await call<AccountRemovalPreview>('GET', `/api/accounts/${id}/removal`)).body;
+      expect(plan.actions.join(' ')).toMatch(new RegExp(`${volume} stays.*other ACC instance`));
+      expect(plan.actions.join(' ')).not.toContain('deletes the Docker volume');
+      expect((await call('DELETE', `/api/accounts/${id}`, { planKey: plan.planKey })).body).toEqual({ removed: true });
+    }
+    expect([...docker.volumes.keys()].sort()).toEqual(['bitbucket-config', 'gh-config-work']);
+    expect(ctx.bitbucket.tokens.has('bb')).toBe(false);
+    expect(await list()).toEqual([]);
   });
 
   it('keeps the account when Docker does not remove the volume', async () => {
@@ -301,7 +353,9 @@ describe("a project's accounts", () => {
     const local = addProject('local');
     for (const id of Object.values(accounts)) expect((await put(local.id, { vcAccountId: id })).status).toBe(200);
     const elsewhere = addProject('elsewhere', 'https://git.other.invalid/x/a.git');
-    for (const id of Object.values(accounts)) expect((await put(elsewhere.id, { vcAccountId: id })).status).toBe(400);
+    // ACC does not know that host, so any account fits, as for a folder without a remote.
+    for (const id of [...Object.values(accounts), null]) expect((await put(elsewhere.id, { vcAccountId: id })).status).toBe(200);
+    expect(ctx.accounts.remoteKind(elsewhere.gitRemote)).toEqual({ kind: null, supported: false });
   });
 
   it('takes the NAS account of the right host only', async () => {
@@ -446,5 +500,19 @@ describe('the setup screen follows account changes (Phase 8 spec section 3, item
     expect(seen).toEqual([]);
     await app.inject({ method: 'POST', url: '/api/accounts', payload: { kind: 'github', login: 'octo-hook', commitName: 'Octo Cat', commitEmail: 'octo@example.com' } });
     expect(seen).toEqual(['setup.changed']);
+  });
+});
+
+describe('the account that a clone URL points to (Phase 8 spec section 2, item 14)', () => {
+  it('matches the owner without regard to case, and names an owner that has no account', async () => {
+    const a = await add({ kind: 'github', login: 'octo-club', commitName: 'Octo Cat', commitEmail: 'octo@example.com' });
+    const ask = (remote: string) => call('POST', '/api/remote-account', { remote });
+    const github = { kind: 'github', supported: true };
+    for (const url of ['https://github.com/octo-club/octo-club2', 'https://github.com/Octo-Club/notes.git', 'git@github.com:octo-club/notes.git']) {
+      expect((await ask(url)).body, url).toMatchObject({ suggestedVcAccountId: a.id, remoteKind: github });
+    }
+    expect((await ask('https://github.com/Octo-Nobody/notes')).body).toEqual({ suggestedVcAccountId: null, remoteKind: github, owner: 'Octo-Nobody' });
+    expect((await ask('https://github.com/octo-club')).body).toMatchObject({ suggestedVcAccountId: null, owner: null });
+    expect((await ask('https://git.example.invalid/octo-club/x')).body).toMatchObject({ suggestedVcAccountId: null, owner: null });
   });
 });
