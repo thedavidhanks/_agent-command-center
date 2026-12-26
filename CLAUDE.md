@@ -9,7 +9,7 @@ across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
 ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
 by pointing ACC at its folder or its git origin.
 
-The app is built through Phase 8. Phase 9 is approved and not built yet. The server lives in `src/server/`. The
+The app is built through Phase 9. The server lives in `src/server/`. The
 front end lives in `src/web/`. The tests live in `test/`. The design spec
 in
 [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
@@ -38,7 +38,7 @@ Work proceeds in phases (spec section 8):
    what the call does and why the agent asks. Its spec is the main spec's
    section 6.7, items 21 to 28, and its acceptance checks are in section 8.
    Dave approved it on 2026-12-26. He decided that it is built after Phase 8
-   merges, on its own branch. Phase 9 is not built yet.
+   merges, on its own branch. Phase 9 is built on the `phase-9` branch.
 
 ## Commands
 
@@ -81,7 +81,8 @@ worktrees therefore collide. Run them one at a time, and pass
 Some tests reach real services, so they run only when a variable is set.
 
 1. `ACC_LIVE=1` turns on the tests that call Claude on Vertex. Examples are
-   `test/live-index.test.ts` and `test/live-review.test.ts`.
+   `test/live-index.test.ts`, `test/live-review.test.ts`, and
+   `test/live-explain.test.ts`.
 2. `ACC_DOCKER_TESTS=1` turns on the tests that use the real Docker daemon.
    Examples are `test/runtime-docker.test.ts` and
    `test/gh-volume-docker.test.ts`.

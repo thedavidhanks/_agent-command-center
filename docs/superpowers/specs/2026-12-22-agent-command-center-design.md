@@ -1829,6 +1829,8 @@ An agent built and tested the dev container on the Windows desktop.
 10. **Phase 9: explained permission prompts.**
     Dave approved Phase 9 on 2026-12-26. He decided that it is built after
     Phase 8 merges, on its own branch (section 6.7, items 21 to 28).
+    Phase 9 is built. The live check on 2026-12-26 explained the
+    hidden-deletion example below in 2.2 seconds.
     - A `Bash` permission prompt shows the agent's description at once.
       ACC's explanation follows within about 10 seconds.
     - A command whose description leaves out a side effect gets an
@@ -1960,7 +1962,8 @@ An agent built and tested the dev container on the Windows desktop.
     Chromium.
 21. The explainer's system prompt, the layout of the explanation in the
     prompt, and where ACC counts the explainer's token use (section 6.7,
-    item 23).
+    item 23). The Phase 9 build stores the model and the token counts on
+    the prompt's own row.
 
 ## 12. Calls made without Dave's explicit decision
 
@@ -2493,3 +2496,11 @@ which names the work that added it.
 141. Section 6.7, item 26, keeps about the last 1,500 characters of the
      agent's last words. That length is the builder's call. Dave has not
      decided on it.
+142. Section 6.7, item 21, covers every permission prompt. ACC still gives
+     a plan approval (`ExitPlanMode`) no explanation, because the plan is
+     already the agent's own account of what it will do. This is the
+     builder's call. Dave has not decided on it.
+143. Section 6.7, item 24, lets ACC's explanation arrive late. ACC calls an
+     explanation failed after 60 seconds. After a restart, it tries again
+     for an open prompt whose explanation was still running. Both are the
+     builder's calls. Dave has not decided on them.

@@ -2,6 +2,7 @@
 // "needs you" list share these components.
 //
 // 1. A permission prompt offers allow once, allow always, and deny with a reason.
+//    It says what the call does and why the agent asks (items 21 to 28).
 // 2. A question prompt shows each question and its options, marks the
 //    recommended option, and offers an "Other" answer in Dave's own words.
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
@@ -19,6 +20,7 @@ import {
   type QuestionDraft,
 } from '../lib/prompt-logic';
 import { subscribeEvents } from '../api';
+import { AccExplanation, AgentSays, WhyAsked } from './PromptWhy';
 import { SessionsApiError, sessionsApi } from '../sessions/api';
 import type { Prompt, PromptAnswer as Answer } from '../../shared/sessions';
 
@@ -129,12 +131,15 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
         )}
         {prompt.agentId && ' A helper agent asked.'}
       </p>
+      <AgentSays text={view.agentSays} />
       {view.primary && (
         <div className="prompt-primary">
           <span className="prompt-label">{view.primaryLabel}</span>
           <pre className="code-block">{view.primary}</pre>
         </div>
       )}
+      <AccExplanation prompt={prompt} />
+      <WhyAsked prompt={prompt} />
       {view.details.length > 0 && (
         <details className="prompt-details">
           <summary>Other input ({view.details.length})</summary>

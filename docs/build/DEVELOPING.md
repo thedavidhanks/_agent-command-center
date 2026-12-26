@@ -292,6 +292,13 @@ Milestone M3 added these modules.
    2. Every new session loads the stored rules as allow or deny rules.
 9. `prompts/baseline.ts` decides whether a shell command breaks the baseline deny list.
    The session's `PreToolUse` hook calls it for every tool call that has a `command`.
+10. `prompts/explainer.ts` asks ACC's own Claude (Haiku, through `review/vertex-call.ts`) to explain a permission prompt's call (spec section 6.7, items 22 to 25).
+    1. The broker starts the call when the prompt opens and never waits for it. The prompt's `explanation_state` goes from `pending` to `ready` or `failed`, and the broker publishes `prompt.updated` with `explanation`.
+    2. A call that takes longer than 60 seconds fails. After a restart, `resumeExplanations()` retries an open prompt's pending call.
+    3. Questions and plan approvals get no explanation. Under Vitest the default broker has no explainer, so no test calls Vertex.
+11. `prompts/why.ts` reads why the agent asks (spec section 6.7, item 26). The broker adds it as `context` to every open prompt that `GET /api/prompts` and `GET /api/prompts/:id` return.
+    1. An ACC session's last words come from the stored messages, found by the prompt's tool use ID. A helper's words come from its own stream.
+    2. An outside session's last words come from the end of its transcript. ACC keeps the transcript path's last two parts and reads them under `config.claudeConfigProjectsDir` (container) or `config.hostClaudeProjectsDir` (host). Under Vitest neither folder is set unless a test passes `prompts.transcriptRoots`.
 
 ### Docker exec through the socat proxy
 
@@ -537,6 +544,7 @@ Radio buttons and checkboxes do not count as text fields, so the keys keep worki
    5. It reports a fixed runtime git version, so a task preview never tries to start a container.
    6. The session manager gets a fixed runtime handle, a Docker client that refuses every command, and no GitHub token.
    7. `VITEST=1` also makes the Asana, SSH, GitHub, and push clients refuse every call.
+   8. The prompt broker gets a fake explainer (Phase 9). A command with `rm -rf` gets a risk and a mismatch, and a command with `explain-fails` fails.
 5. The launcher adds test-only routes under `/__e2e/` to seed alerts, prompts, and a demo conversation.
    1. `/__e2e/prompt` sends a message that makes the fake agent call `canUseTool`. The broker then opens a real prompt and raises its alert.
    2. `/__e2e/conversation` makes the fake agent run a demo exchange with a helper call and usage.
@@ -997,7 +1005,7 @@ The alert service subscribes to the events below and imports no code from the mo
 | Event | Payload | Publisher | Effect |
 |---|---|---|---|
 | `prompt.created` | `{ promptId, conversationId, projectId, kind: 'permission' \| 'question', helpersActive, source?, summary?, toolName? }` | M3 prompt broker | Raises a new alert with key `prompt:<promptId>`. It is never postponed. |
-| `prompt.updated` | `{ promptId, helpersActive?, answerInVscode? }` | M3 | Updates the prompt's alert. `answerInVscode` marks an outside prompt whose hook timed out. |
+| `prompt.updated` | `{ promptId, helpersActive?, answerInVscode?, explanation? }` | M3 | Updates the prompt's alert. `answerInVscode` marks an outside prompt whose hook timed out. `explanation` (Phase 9) only tells the browser to reload the prompt, and the alert ignores it. |
 | `prompt.answered` | `{ promptId, outcome? }` | M3 | Resolves the prompt's alert. Publish it for every final outcome, including closed in VS Code. |
 | `conversation.state` | `{ conversationId, projectId?, state, error?, errorCode?, runtimeId?, activeHelpers? }` | M3 session manager | `error` raises a conversation error. `needs_signin` joins the shared Google sign-in alert. `running`, `waiting`, `idle`, and `in_vscode` resolve the conversation's error. |
 | `conversation.helpers` | `{ conversationId, activeHelpers }` | M3 | Moves the conversation's permission prompts between ranks 3 and 4. |
@@ -1516,6 +1524,8 @@ The pair of conversation and dedupe key is unique, so running the script again f
 4. Under Vitest, the default classifier and judge refuse every call. Tests inject fakes with `createContext(config, { review: { classifier, judge, globalFiles } })`.
 5. `ACC_LIVE=1 npx vitest run test/live-review.test.ts` runs the live test.
    It makes one classifier call on `claude-haiku-4-5` and one judge call on `claude-opus-5-5` with synthetic text.
+6. The prompt explainer (Phase 9) uses `models.haiku` the same way. `ACC_LIVE=1 npx vitest run test/live-explain.test.ts` makes two Haiku calls with synthetic commands.
+   On 2026-12-26 the hidden-deletion case came back in 2.2 seconds and named the deletion as a mismatch.
 
 ### Proposed changes (spec section 6.19, items 13 to 18)
 

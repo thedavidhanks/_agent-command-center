@@ -146,6 +146,49 @@ test('The task page shows the chat, the pending prompts, and the usage', async (
   await expectAccessible(page, 'Task page with sessions');
 });
 
+test('A permission prompt says what the call does and why the agent asks (Phase 9, spec section 6.7, items 21 to 28)', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Cache cleanup');
+  await seedPrompt(request, {
+    projectId: pid,
+    taskId: task.id,
+    kind: 'permission',
+    toolName: 'Bash',
+    input: { command: 'ls build && rm -rf build/cache', description: 'List the build files' },
+  });
+  await page.goto(`/tasks/${task.id}`);
+  const prompts = page.getByTestId('prompts-panel');
+  // The agent's own description shows at once, and it leaves the other input.
+  await expect(prompts.getByTestId('agent-says')).toContainText('List the build files');
+  await expect(prompts.getByText(/Other input/)).toHaveCount(0);
+  // ACC's explanation names what the description leaves out.
+  const explain = prompts.getByTestId('acc-explanation');
+  await expect(explain.getByTestId('explain-mismatch')).toContainText('also deletes build/cache');
+  await expect(explain.getByTestId('explain-risks')).toContainText('cannot be undone');
+  await expect(explain).toContainText('Deletes the build/cache folder.');
+  // Why: the task's title and the agent's last words, as it wrote them.
+  const why = prompts.getByTestId('why-asked');
+  await expect(why).toContainText('Task: Cache cleanup');
+  await expect(why.getByTestId('last-words')).toHaveText('I need your go-ahead to use Bash.');
+  await expectAccessible(page, 'Task page with an explained permission prompt');
+
+  // A reload shows the stored explanation (item 25).
+  await page.reload();
+  await expect(prompts.getByTestId('explain-mismatch')).toContainText('also deletes build/cache');
+});
+
+test('A permission prompt still works when ACC cannot explain it (Phase 9, spec section 6.7, item 24)', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Lint fixes');
+  await seedPrompt(request, { projectId: pid, taskId: task.id, kind: 'permission', toolName: 'Bash', input: { command: 'npm run explain-fails' } });
+  await page.goto(`/tasks/${task.id}`);
+  const prompts = page.getByTestId('prompts-panel');
+  await expect(prompts.getByTestId('acc-explanation')).toContainText('ACC could not explain this call. No Vertex project is set');
+  await expect(prompts.getByTestId('agent-says')).toHaveCount(0);
+  await prompts.getByRole('button', { name: /Allow once/ }).click();
+  await expect(prompts).toContainText('No agent in this task waits on you.');
+});
+
 test('A new task can start its first conversation from the chat panel', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
   const task = await startTask(request, pid, 'Empty chat');

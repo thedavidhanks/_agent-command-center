@@ -123,6 +123,8 @@ export interface PermissionView {
   primaryLabel: string;
   /** Other input fields, as text. */
   details: [string, string][];
+  /** The agent's own description of the call, such as Bash's `description` (spec section 6.7, item 22). */
+  agentSays: string | null;
 }
 
 const PRIMARY_FIELDS: [string, string][] = [
@@ -150,13 +152,17 @@ export function permissionView(prompt: Pick<Prompt, 'toolName' | 'input'>): Perm
       break;
     }
   }
+  // Bash's description shows as "The agent says", so it leaves the details.
+  const d = input.description;
+  const agentSays = prompt.toolName === 'Bash' && typeof d === 'string' && d.trim() ? d.trim() : null;
   const details: [string, string][] = [];
   for (const [key, value] of Object.entries(input)) {
     if (key === primaryKey || value === undefined || value === null || value === '') continue;
+    if (agentSays !== null && key === 'description') continue;
     const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
     details.push([key, text.length > 4000 ? `${text.slice(0, 4000)}…` : text]);
   }
-  return { tool: prompt.toolName ?? 'a tool', primary, primaryLabel, details };
+  return { tool: prompt.toolName ?? 'a tool', primary, primaryLabel, details, agentSays };
 }
 
 /**

@@ -1098,3 +1098,83 @@ pre.code-inline {
   font-size: var(--fs-sm);
   max-width: 75ch;
 }
+
+/* ---- What a permission prompt's call does, and why (spec 6.7, items 21 to 28) ---- */
+.prompt-says p {
+  max-width: 75ch;
+}
+.prompt-explain {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  max-width: 75ch;
+}
+.prompt-explain.is-pending {
+  border-left-color: var(--line-strong);
+}
+.prompt-explain.is-failed {
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+}
+.explain-list {
+  display: grid;
+  gap: var(--s-1);
+  margin: 0;
+}
+.explain-row {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: var(--s-2);
+}
+.explain-row dt {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--ink-2);
+}
+.explain-row dd {
+  margin: 0;
+}
+.explain-row--risk dt,
+.explain-row--risk dd {
+  color: var(--warn);
+}
+.explain-row--mismatch {
+  padding: var(--s-1) var(--s-2);
+  margin: 0 calc(-1 * var(--s-2));
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+}
+.explain-row--mismatch dt,
+.explain-row--mismatch dd {
+  color: var(--danger);
+}
+@media (max-width: 40rem) {
+  .explain-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+.prompt-why {
+  display: grid;
+  gap: var(--s-1);
+  max-width: 75ch;
+}
+.prompt-why-words {
+  margin: 0;
+  display: grid;
+  gap: var(--s-1);
+}
+.prompt-why-words blockquote {
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-left: 3px solid var(--line-strong);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 14rem;
+  overflow-y: auto;
+}

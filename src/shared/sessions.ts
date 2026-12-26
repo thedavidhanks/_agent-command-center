@@ -131,6 +131,59 @@ export interface Prompt {
   answeredAt: string | null;
   /** Details of a prompt from the outside-session hook (spec section 6.7, items 7 and 8). Null for ACC prompts. */
   outside?: OutsidePromptInfo | null;
+  /** ACC's own explanation of a permission prompt's call (spec section 6.7, items 23 to 25). */
+  explanation?: PromptExplanationInfo;
+  /**
+   * Why the agent asks (spec section 6.7, item 26). The server fills it in
+   * for open prompts only, because it reads the messages or the transcript.
+   */
+  context?: PromptContext | null;
+}
+
+/**
+ * The state of ACC's explanation (spec section 6.7, items 23 and 24).
+ *   1. none: ACC doesn't explain this prompt, such as a question or a plan.
+ *   2. pending: ACC's Claude is still writing it.
+ *   3. ready: `explanation` holds it.
+ *   4. failed: `error` says why ACC could not explain the call.
+ */
+export interface PromptExplanationInfo {
+  state: 'none' | 'pending' | 'ready' | 'failed';
+  explanation: PromptExplanation | null;
+  error: string | null;
+}
+
+/** The four parts of ACC's explanation (spec section 6.7, item 23). */
+export interface PromptExplanation {
+  /** What the call does, in plain words. */
+  does: string;
+  /** What the call changes. A call that only reads says so. */
+  changes: string;
+  /** Any risk. Empty when ACC's Claude saw none. */
+  risks: string;
+  /** What the call does that the agent's description leaves out or contradicts. Empty when it matches. */
+  mismatch: string;
+}
+
+/** Why the agent asks (spec section 6.7, item 26). */
+export interface PromptContext {
+  /** The task's title, else the conversation's title. Null for an outside session. */
+  title: { kind: 'task' | 'conversation'; text: string } | null;
+  /**
+   * The agent's last words before the call, exactly as it wrote them, cut to
+   * their last 1,500 characters or so (items 26.2 and 27).
+   */
+  lastWords: string | null;
+  /** True when ACC kept only the end of the last words. */
+  lastWordsClipped: boolean;
+  /**
+   * 1. said: `lastWords` holds the agent's words.
+   * 2. silent: the agent wrote nothing before the call (item 26.4).
+   * 3. unreadable: ACC could not read the outside session's transcript (item 26.3).
+   */
+  lastWordsState: 'said' | 'silent' | 'unreadable';
+  /** Why ACC could not read the transcript, when it could not. */
+  unreadableReason: string | null;
 }
 
 /** Where an outside-session prompt came from (spec section 6.7, items 7, 8, and 15). */
