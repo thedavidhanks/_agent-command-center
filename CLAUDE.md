@@ -9,7 +9,7 @@ across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
 ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
 by pointing ACC at its folder or its git origin.
 
-The app is built through Phase 8. The server lives in `src/server/`. The
+The app is built through Phase 8. Phase 9 is approved and not built yet. The server lives in `src/server/`. The
 front end lives in `src/web/`. The tests live in `test/`. The design spec
 in
 [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
@@ -34,6 +34,11 @@ Work proceeds in phases (spec section 8):
    Phase 8, and the main spec stays the source of truth for everything else.
    Section 8 of that spec sets how the build agent reports on ntfy. Section
    11 lists its acceptance checks. Phase 8 is built.
+7. Phase 9 covers explained permission prompts. A permission prompt shows
+   what the call does and why the agent asks. Its spec is the main spec's
+   section 6.7, items 21 to 28, and its acceptance checks are in section 8.
+   Dave approved it on 2026-12-26. He decided that it is built after Phase 8
+   merges, on its own branch. Phase 9 is not built yet.
 
 ## Commands
 

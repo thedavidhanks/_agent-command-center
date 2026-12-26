@@ -143,7 +143,6 @@ const baseForm: CreationForm = {
   kind: 'code',
   vcAccountId: 'nas',
   asanaAccountId: null,
-  remote: 'nas',
   template: 'none',
   addons: [],
   catalogItems: ['github-workflow@github-workflows'],
@@ -221,14 +220,15 @@ describe('project creation preview', () => {
     expect(p.definition!.files.map((f) => f.path)).toEqual(['containers/garden-notes/Dockerfile', 'containers/garden-notes/definition.json']);
   });
 
-  it("refuses a remote that does not match the account's kind, and a project without an account", async () => {
+  it("takes the remote from the account's kind, and refuses a project without an account", async () => {
     const e = await setup();
-    const forms: [Partial<CreationForm>, RegExp][] = [
-      [{ vcAccountId: 'nas', remote: 'github' }, /is a NAS account, so the remote must be on NAS/],
-      [{ vcAccountId: 'personal', remote: 'nas' }, /is a GitHub account/],
-      [{ vcAccountId: 'work', remote: 'bitbucket' }, /is a GitHub account/],
-      [{ vcAccountId: null }, /Pick a version control account/],
-    ];
+    // The account's kind decides the remote (Phase 8 spec section 2, item 15).
+    expect((await previewVia(e, { ...baseForm, vcAccountId: 'nas' })).remote.kind).toBe('nas');
+    expect((await previewVia(e, { ...baseForm, vcAccountId: 'personal' })).remote).toMatchObject({ kind: 'github', githubLogin: 'octo-personal' });
+    // The form has no remote field any more. An old client's remote is dropped, and the account still decides.
+    const old = await e.app.inject({ method: 'POST', url: '/api/creation/preview', payload: { ...baseForm, vcAccountId: 'nas', remote: 'github' } });
+    expect(old.json().preview.remote.kind).toBe('nas');
+    const forms: [Partial<CreationForm>, RegExp][] = [[{ vcAccountId: null }, /Pick a version control account/]];
     for (const [form, re] of forms) {
       const preview = await previewVia(e, { ...baseForm, ...form });
       expect(preview.problems.join(' '), JSON.stringify(form)).toMatch(re);
@@ -352,7 +352,7 @@ describe('project creation', () => {
 
   it('creates a GitHub repo only with its own confirmation', async () => {
     const e = await setup();
-    const form: CreationForm = { ...baseForm, vcAccountId: 'personal', remote: 'github' };
+    const form: CreationForm = { ...baseForm, vcAccountId: 'personal' };
     const preview = await previewVia(e, form);
     expect(preview.remote.githubRepo).toBe('octo-personal/garden-notes');
 

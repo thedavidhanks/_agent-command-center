@@ -650,6 +650,57 @@ to. A running container that the app did not start counts as attached.
     as Salesforce org aliases.
 20. Trials use the stricter "trial-safe" bundle instead (section 6.20).
 
+#### Explaining a permission prompt
+
+Dave decided on 2026-12-26 that every permission prompt says what the tool
+call does and why the agent asks for it. He chose both the agent's own
+description and an explanation from ACC's own Claude. He chose to see the
+agent's last words and the task's title as the reason. Phase 9 builds this
+(section 8).
+
+21. These items cover permission prompts from ACC sessions and from outside
+    sessions. They don't cover `AskUserQuestion` prompts.
+22. The prompt first shows the agent's own description of the call. For
+    `Bash`, that is the tool's `description` field. The prompt labels it
+    "The agent says." It appears as soon as the prompt appears. A call with
+    no description leaves this line out.
+23. ACC also asks its own Claude to explain the call. The call goes through
+    `@anthropic-ai/vertex-sdk`, as the classifier's does (section 6.20).
+    ACC sends the tool's name, its full input, the agent's description, and
+    the folder that the agent works in. Claude returns four things:
+    1. What the call does, in plain words. For a command, this covers each
+       part of a pipeline or chain and each flag that matters.
+    2. What the call changes. Examples are files, git state, or another
+       machine over the network. A call that only reads says so.
+    3. Any risk. Examples are deleting files, reaching outside the project's
+       folder, and sending data to another service.
+    4. Anything the call does that the agent's description leaves out or
+       contradicts. When the description matches, this part is empty.
+24. ACC's explanation appears when it arrives. Dave can answer before then,
+    and the prompt never waits for it. When the call fails, the prompt says
+    that ACC could not explain the call and gives the reason. The prompt
+    still works.
+25. ACC stores the explanation with the prompt. A reload or a second browser
+    tab shows the stored explanation and doesn't repeat the call.
+26. The prompt also shows why the agent asks:
+    1. It shows the task's title. A conversation with no task shows the
+       conversation's title. An outside session has no title, so the prompt
+       shows its folder, as it already does.
+    2. It shows the agent's last words. These are the text that the agent
+       wrote after Dave's last message and before the tool call. ACC keeps
+       the last 1,500 characters or so. For a helper agent, the last words
+       come from that helper's own messages.
+    3. For an ACC session, the last words come from the stored messages
+       (section 6.6, item 7). For an outside session, they come from the
+       transcript that the hook names (item 7). When ACC can't read that
+       transcript, the prompt says so.
+    4. When the agent wrote nothing before the call, the prompt says that
+       the agent gave no reason.
+27. ACC shows the last words exactly as the agent wrote them, labeled as
+    the agent's. It doesn't summarize or rewrite them.
+28. Phone alerts (Phase 7) don't change. A push carries no explanation and
+    no last words.
+
 ### 6.8 Sign-in alerts
 
 1. An assistant message whose `error` is `authentication_failed`,
@@ -841,9 +892,12 @@ accounts table.
 ### 6.11 Project creation
 
 1. Dave fills in a form with these fields: name, description, kind (code or
-   topic), account (personal or work), remote (NAS, GitHub personal, or
-   GitHub work), dev container template (none, Node, Python, or
-   Salesforce), dev container add-ons, catalog items, and permission bundles.
+   topic), version-control account, Asana account, dev container template
+   (none, Node, Python, or Salesforce), dev container add-ons, catalog
+   items, and permission bundles. Dave decided on 2026-12-26 that the form
+   has no remote field. The version-control account's kind decides the
+   remote: GitHub, Bitbucket, or the NAS
+   ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 2, item 15).
 2. The app creates `projects/<slug>/` inside this repo. The app's own
    `.gitignore` excludes `projects/`.
 3. The app writes these files:
@@ -1770,9 +1824,23 @@ An agent built and tested the dev container on the Windows desktop.
      a push" to drop the project's name.
    - Every project's phone-alerts switch starts off. Dave turns it on,
      project by project, before that project's alerts reach his phone.
-
 9. **Phase 8: first-run setup and accounts.** Dave approved the
    [Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md) on 2026-12-25. Its section 11 lists the acceptance checks.
+10. **Phase 9: explained permission prompts.**
+    Dave approved Phase 9 on 2026-12-26. He decided that it is built after
+    Phase 8 merges, on its own branch (section 6.7, items 21 to 28).
+    - A `Bash` permission prompt shows the agent's description at once.
+      ACC's explanation follows within about 10 seconds.
+    - A command whose description leaves out a side effect gets an
+      explanation that names it. One example is the description "List the
+      build files" with the command `ls build && rm -rf build/cache`.
+    - When the Vertex call fails, the prompt says that ACC could not explain
+      the call, and Dave can still answer it.
+    - A reload shows the stored explanation without a second Vertex call.
+    - A prompt from an ACC session shows the task's title and the agent's
+      last words. A prompt from a helper shows that helper's last words.
+    - A prompt from an outside session inside a dev container shows the
+      agent's last words from its transcript.
 
 ## 9. Stack
 
@@ -1890,6 +1958,9 @@ An agent built and tested the dev container on the Windows desktop.
 20. How the Playwright add-on gets a browser on arm64. Google Chrome has no
     Linux arm64 build, so containers on the MacBook need Playwright's own
     Chromium.
+21. The explainer's system prompt, the layout of the explanation in the
+    prompt, and where ACC counts the explainer's token use (section 6.7,
+    item 23).
 
 ## 12. Calls made without Dave's explicit decision
 
@@ -2415,3 +2486,10 @@ which names the work that added it.
      private defaults file, then ACC's own environment, then the
      placeholder. That order is the builder's call. Dave has not decided on
      it.
+140. Section 6.7, item 23, has the explainer use the classifier's model,
+     Claude Haiku. A fast, cheap model suits a call that runs on every
+     permission prompt. This model choice is the builder's call. Dave has
+     not decided on it.
+141. Section 6.7, item 26, keeps about the last 1,500 characters of the
+     agent's last words. That length is the builder's call. Dave has not
+     decided on it.

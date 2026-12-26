@@ -102,10 +102,11 @@ test('The new project page previews everything and creates a GitHub project afte
 
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read and notes on each one.');
-  // Only a project with a Bitbucket account can use the Bitbucket login.
-  await page.getByRole('radio', { name: /^GitHub/ }).check();
-  await expect(page.getByRole('checkbox', { name: /Bitbucket login/ })).toBeDisabled();
+  // The account's kind decides the remote (Phase 8 spec section 2, item 15), and only a
+  // project with a Bitbucket account can use the Bitbucket login.
   await page.getByRole('combobox', { name: 'Version control account' }).selectOption(home.id);
+  await expect(page.getByTestId('vc-picker')).toContainText('ACC creates a private GitHub repo under octo-home');
+  await expect(page.getByRole('checkbox', { name: /Bitbucket login/ })).toBeDisabled();
   await page.getByLabel('Template').selectOption('node');
   await page.getByRole('checkbox', { name: /impeccable/ }).check();
   await page.getByRole('checkbox', { name: /read-only/ }).check();
@@ -151,7 +152,6 @@ test('A stale creation plan shows the new preview instead of creating', async ({
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Garden journal');
   await page.getByLabel('Description').fill('Planting dates and harvest notes.');
-  await page.getByRole('radio', { name: /^GitHub/ }).check();
   await page.getByRole('combobox', { name: 'Version control account' }).selectOption(home.id);
   await page.getByTestId('show-preview').click();
   const create = page.getByTestId('create-project');
