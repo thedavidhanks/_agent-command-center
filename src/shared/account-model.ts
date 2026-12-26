@@ -52,6 +52,13 @@ export interface AccountView {
   settings: BitbucketAccountSettings | NasAccountSettings | AsanaAccountSettings | null;
   /** Whether ACC holds this account's token, key, or filled login volume. */
   secretConfigured: boolean;
+  /**
+   * Whether a check can pass at all. It can't before a GitHub sign-in, without
+   * a token, or before Dave trusts the NAS's host key.
+   */
+  readyToCheck: boolean;
+  /** Whether ACC's own shared GitHub login holds this account, so its login can be copied. */
+  canCopyLogin: boolean;
   /** Null until the first check. */
   lastCheck: AccountCheckResult | null;
   /** The projects that use this account. */

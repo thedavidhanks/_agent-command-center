@@ -320,7 +320,9 @@ test('A NAS whose host key changed works again after Dave forgets the old key an
   await bothSchemes(page, 'The question before ACC forgets a host key');
   await mine.getByRole('button', { name: 'Forget the key' }).click();
   await expect(mine).toContainText('ACC forgot the host key.');
-  await expect(mine.locator('.tag')).toHaveText('not checked');
+  // A check can't pass without a trusted key, so the button waits too.
+  await expect(mine.locator('.tag')).toHaveText('needs a trusted host key');
+  await expect(mine.getByRole('button', { name: 'Check now' })).toHaveCount(0);
   await expect(read).toBeFocused();
 
   await page.keyboard.press('Enter');

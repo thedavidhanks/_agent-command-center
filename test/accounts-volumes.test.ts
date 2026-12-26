@@ -90,7 +90,7 @@ describe('GitHub login volumes', () => {
 
   it('checks a login in read-only containers that mount only that volume, and never mounts a missing volume', async () => {
     const missing = await check('personal');
-    expect(missing).toMatchObject({ secretConfigured: false, lastCheck: { ok: false, message: expect.stringContaining(`no volume named ${VOL.personal}`) } });
+    expect(missing).toMatchObject({ secretConfigured: false, readyToCheck: false, lastCheck: null });
     expect(docker.runs).toEqual([]);
 
     docker.volumes.set(VOL.work, [LOGIN.work]);

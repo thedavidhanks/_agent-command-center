@@ -50,6 +50,8 @@ export function account(over: Partial<AccountView> & Pick<AccountView, 'id' | 'k
     commitEmail: asana ? null : 'person@example.invalid',
     settings: null,
     secretConfigured: true,
+    readyToCheck: over.secretConfigured ?? true,
+    canCopyLogin: over.kind === 'github',
     lastCheck: { ok: true, at: AT, message: `The ${KIND_NAMES[over.kind]} account works.` },
     projects: [],
     createdAt: AT,
@@ -255,7 +257,7 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
             planKey: 'fill-1',
           });
         case 'POST fill':
-          return put({ ...a, secretConfigured: true });
+          return put({ ...a, secretConfigured: true, readyToCheck: true });
         case 'GET nas-key':
           return reply(key(a.secretConfigured));
         case 'POST nas-key':
@@ -267,6 +269,7 @@ export async function mockPhase8(page: Page, s: MockState): Promise<MockState> {
             scanned: { keyType: 'ssh-ed25519', fingerprint: 'SHA256:example', line: 'x' },
           });
         case 'POST host-key':
+          s.accounts[at] = { ...a, readyToCheck: true };
           return reply({ status: 'match', ok: true, message: 'ACC now trusts the NAS host key: ssh-ed25519 SHA256:example.', pinned: null, scanned: null });
       }
     }

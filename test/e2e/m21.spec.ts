@@ -445,7 +445,7 @@ test('a GitHub account signs in in a throwaway container that mounts only its ow
   const card = (name: string) => page.getByTestId('accounts-github').getByRole('listitem', { name, exact: true });
   const panel = page.getByTestId('terminal-panel');
 
-  await card(home.displayName).getByRole('button', { name: 'Sign in in a terminal' }).click();
+  await card(home.displayName).getByRole('button', { name: /^Sign in/ }).click();
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   await expect(panel.getByRole('heading', { name: 'Sign in to GitHub as octo-home' })).toBeVisible();
   await expect(panel.getByTestId('terminal-facts')).toContainText(/acc-dev-term-gh-/);
@@ -465,7 +465,7 @@ test('a GitHub account signs in in a throwaway container that mounts only its ow
 
   // A volume that already holds two logins refuses a sign-in, as it refuses a fill.
   const before = (await fakeCalls(request)).filter((c) => c.kind === 'terminal-container').length;
-  await card(office.displayName).getByRole('button', { name: 'Sign in in a terminal' }).click();
+  await card(office.displayName).getByRole('button', { name: /^Sign in/ }).click();
   await expect(panel).toContainText('octo-home');
   expect((await fakeCalls(request)).filter((c) => c.kind === 'terminal-container')).toHaveLength(before);
   await noOpenTerminals(request);

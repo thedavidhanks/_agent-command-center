@@ -16,7 +16,7 @@ import { ActionError } from '../components/ActionError';
 import { ChevronIcon, TerminalIcon } from '../components/icons';
 import { OwnerMapEditor } from '../components/OwnerMapEditor';
 import { Tabs } from '../components/Tabs';
-import { isPlaceholder } from '../lib/accounts-logic';
+import { isPlaceholder, vcStepBlocked } from '../lib/accounts-logic';
 import {
   canOpenStep,
   firstBlockedStep,
@@ -296,7 +296,7 @@ function ProviderStep({ status }: { status: SetupStatus }) {
 // ---- Step 2: Version control -------------------------------------------------------------
 
 /** GitHub, Bitbucket, and NAS as tabs. The optional step reuses it for more accounts. */
-function VcAccounts({ status, level = 3, openWhenEmpty }: { status: SetupStatus; level?: 3 | 4; openWhenEmpty: boolean }) {
+function VcAccounts({ status, level = 3, openWhenEmpty, setup = false }: { status: SetupStatus; level?: 3 | 4; openWhenEmpty: boolean; setup?: boolean }) {
   const { accounts } = useAccounts();
   const [picked, setPicked] = useState<VcKind | null>(null);
   const count = (k: VcKind) => (accounts ?? []).filter((a) => a.kind === k).length;
@@ -314,19 +314,21 @@ function VcAccounts({ status, level = 3, openWhenEmpty }: { status: SetupStatus;
           count(k) > 0 ? <span className="tab-note"> {count(k)} added</span> : waiting(k) > 0 ? <span className="tab-note"> {waiting(k)} to confirm</span> : undefined,
       }))}
     >
-      <AccountList key={kind} kind={kind} prefill={status.prefill.accounts} level={level} openWhenEmpty={openWhenEmpty} />
+      <AccountList key={kind} kind={kind} prefill={status.prefill.accounts} level={level} openWhenEmpty={openWhenEmpty} setup={setup} />
     </Tabs>
   );
 }
 
 function VersionControlStep({ status }: { status: SetupStatus }) {
+  const { accounts } = useAccounts();
   const passed = stepPassed(status, 'version-control');
   return (
     <>
       <p className="page-desc">Add at least one account. ACC clones, commits, and pushes with it. One account of any kind is enough to go on.</p>
-      <VcAccounts status={status} openWhenEmpty />
-      <CheckResults checks={stepChecks(status, 'version-control')} />
-      <StepFooter step="version-control" blocked={passed ? null : 'One account must pass its check before you can go on.'} />
+      <VcAccounts status={status} openWhenEmpty setup />
+      {/* Until a check passes, each account already says what it needs. */}
+      {passed && <CheckResults checks={stepChecks(status, 'version-control')} />}
+      <StepFooter step="version-control" blocked={passed ? null : (vcStepBlocked(accounts ?? []) ?? 'ACC is reading the check.')} />
     </>
   );
 }

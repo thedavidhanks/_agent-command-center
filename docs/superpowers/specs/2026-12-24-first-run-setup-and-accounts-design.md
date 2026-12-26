@@ -130,6 +130,11 @@ Dave made these decisions on 2026-12-24 while this spec was written.
    A pre-filled value is not saved until Dave confirms it.
 4. A field still holding a ship-time placeholder, such as
    `your-gcp-project`, counts as empty. It never passes a check.
+   The step shows only what its current stage needs. Dave decided this on
+   2026-12-26. An account that still needs a sign-in or a trusted host key
+   has no Check now, and it does not count as failed. Copying ACC's shared
+   login is offered only when that login holds the account. Adding another
+   account of the kind waits until this one is set up.
 5. The front end is designed with the `impeccable` skill (main spec section
    6.16). It reuses the existing form parts, the placeholder tag, and the
    spacing tokens from the Settings and Add project pages.

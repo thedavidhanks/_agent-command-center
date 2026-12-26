@@ -36,10 +36,11 @@ export function accountNameById(accounts: AccountView[] | null, id: string | nul
 }
 
 /** The tag beside each account. The word names the state, so colour never carries it alone. */
-export function accountTag(a: Pick<AccountView, 'kind' | 'secretConfigured' | 'lastCheck' | 'settings'>): { text: string; tone: Tone } {
+export function accountTag(a: Pick<AccountView, 'kind' | 'secretConfigured' | 'readyToCheck' | 'lastCheck' | 'settings'>): { text: string; tone: Tone } {
   if (!a.secretConfigured) {
     return { text: a.kind === 'github' ? 'needs a sign-in' : a.kind === 'nas' ? 'needs a key' : 'needs a token', tone: 'warn' };
   }
+  if (!a.readyToCheck) return { text: 'needs a trusted host key', tone: 'warn' };
   if (needsWorkspace(a)) return { text: 'needs a workspace', tone: 'warn' };
   if (!a.lastCheck) return { text: 'not checked', tone: 'neutral' };
   return a.lastCheck.ok ? { text: 'check passed', tone: 'ok' } : { text: 'check failed', tone: 'danger' };
@@ -53,6 +54,18 @@ export function needsWorkspace(a: Pick<AccountView, 'kind' | 'settings'>): boole
 /** True once the account's own check passed and nothing is left to set up. */
 export function accountReady(a: Pick<AccountView, 'kind' | 'secretConfigured' | 'lastCheck' | 'settings'>): boolean {
   return a.secretConfigured && a.lastCheck?.ok === true && !needsWorkspace(a);
+}
+
+/** Why the version control step can't end yet, or null when it can. It names the one next step (Phase 8 spec section 4.3). */
+export function vcStepBlocked(accounts: AccountView[]): string | null {
+  const vc = accounts.filter((a) => isVcKind(a.kind));
+  if (vc.some((a) => a.lastCheck?.ok)) return null;
+  if (vc.length === 0) return 'Add an account before you can go on.';
+  const open = vc.filter((a) => !a.readyToCheck);
+  if (open.length < vc.length) return 'One account must pass its check before you can go on.';
+  if (open.length > 1) return 'Finish one of these accounts before you can go on.';
+  const a = open[0]!;
+  return a.kind === 'github' ? `Sign in to ${a.displayName} before you can go on.` : `Finish the steps for ${a.displayName} before you can go on.`;
 }
 
 export function usedByText(a: Pick<AccountView, 'projects'>): string {

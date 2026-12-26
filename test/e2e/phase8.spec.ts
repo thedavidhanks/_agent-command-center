@@ -67,10 +67,19 @@ test('A fresh instance shows only the setup screen, and Dave finishes it with on
   const card = page.getByTestId('account');
   await expect(card).toContainText('needs a sign-in');
   await expect(page.getByRole('button', { name: 'Continue to optional settings' })).toBeDisabled();
+  // Before the sign-in, the page shows only what this stage needs, and nothing counts as failed.
+  await expect(card.getByRole('button')).toHaveText([/Sign in to GitHub/, /Copy ACC.s shared login/, 'Edit', 'Remove']);
+  await expect(page.getByText('Sign in to Volunteer before you can go on.')).toBeVisible();
+  await expect(page.getByTestId('check-version-control')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Add another/ })).toHaveCount(0);
+  await expect(card).not.toContainText('No project uses it');
+  await look(page, 'setup-04b-vc-signin');
   await card.getByRole('button', { name: /Copy ACC.s shared login/ }).click();
   await look(page, 'setup-05-vc-fill');
   await card.getByRole('button', { name: 'Confirm: fill acc-gh-new1' }).click();
   await expect(card).toContainText('check passed');
+  await expect(card.getByRole('button')).toHaveText(['Check now', 'Edit', 'Remove']);
+  await expect(page.getByRole('button', { name: 'Add another GitHub account' })).toBeVisible();
   await expect(step(page, 'version-control')).toContainText('Done');
   await look(page, 'setup-06-vc-done');
 
@@ -178,6 +187,7 @@ test('Dave adds a NAS account with its key and host key, and it is enough to go 
   await press(page, 'Add the NAS account');
   await press(page, 'Generate the key');
   await expect(page.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519');
+  await expect(page.getByRole('button', { name: 'Check now' })).toHaveCount(0);
   await press(page, 'Read the host key');
   await expect(page.getByText('The NAS shows ssh-ed25519 SHA256:example.')).toBeVisible();
   await look(page, 'setup-13-nas');

@@ -75,6 +75,8 @@ export interface AccountsServiceDeps {
   projectChanged: (projectId: number) => void;
   /** Names a new login volume. Tests replace it, so they never touch a real volume. */
   volumeName?: (kind: 'github' | 'bitbucket', id: string) => string;
+  /** The logins in ACC's own shared GitHub login. Without it, ACC offers the copy for every account. */
+  sharedLogins?: () => string[];
   now?: () => Date;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
@@ -156,6 +158,10 @@ export class AccountsService {
     }
   }
 
+  private readyToCheck(a: StoredAccount): boolean {
+    return this.secretConfigured(a) && (a.kind !== 'nas' || this.d.nas.for(a).pinnedHostKey() !== null);
+  }
+
   private view(a: StoredAccount): AccountView {
     return {
       id: a.id,
@@ -167,6 +173,8 @@ export class AccountsService {
       commitEmail: a.commitEmail,
       settings: a.settings,
       secretConfigured: this.secretConfigured(a),
+      readyToCheck: this.readyToCheck(a),
+      canCopyLogin: a.kind === 'github' && (this.d.sharedLogins?.().some((l) => same(l, a.identifier)) ?? true),
       lastCheck: a.lastCheck,
       projects: this.d.store.projectsUsing(a.id).map(({ id, name }) => ({ id, name })),
       createdAt: a.createdAt,
@@ -440,6 +448,8 @@ export class AccountsService {
     switch (a.kind) {
       case 'github': {
         const r = await this.d.github.checkLogin(a);
+        // A missing sign-in is a step that Dave has not done yet, not a failed check.
+        if (r.signedIn === false) return { update: { lastCheck: null, loginFilled: false } };
         return { update: { lastCheck: this.stamp(r.ok, r.message), ...(r.filled === null ? {} : { loginFilled: r.filled }) } };
       }
       case 'nas': {

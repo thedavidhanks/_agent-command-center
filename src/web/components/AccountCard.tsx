@@ -182,7 +182,12 @@ function NasSetup({ account }: { account: AccountView }) {
                 type="button"
                 className="btn btn-sm btn-primary"
                 disabled={busy !== null}
-                onClick={() => void run('trust', async () => setHostKey(await accountsApi.trustHostKey(account.id, scanned.fingerprint)))}
+                onClick={() =>
+                  void run('trust', async () => {
+                    setHostKey(await accountsApi.trustHostKey(account.id, scanned.fingerprint));
+                    await reload();
+                  })
+                }
               >
                 Trust this key
               </button>
@@ -203,11 +208,14 @@ export function AccountCard({
   account,
   level = 3,
   compact = false,
+  setup = false,
 }: {
   account: AccountView;
   level?: 3 | 4;
   /** Hides Edit and Remove, for the inline panel of a picker. */
   compact?: boolean;
+  /** On the setup screen no project exists yet, so the card leaves out who uses it. */
+  setup?: boolean;
 }) {
   const { apply, drop, workspaces } = useAccounts();
   const { busy, error, run } = useAction();
@@ -281,7 +289,7 @@ export function AccountCard({
 
   const commit = account.commitName || account.commitEmail ? `Commits as ${[account.commitName, account.commitEmail && `<${account.commitEmail}>`].filter(Boolean).join(' ')}` : null;
   const identifier = account.kind === 'asana' ? (account.identifier ? `Workspace ${account.identifier}` : null) : account.identifier;
-  const facts = [identifier !== account.displayName ? identifier : null, commit, usedByText(account)].filter((f): f is string => !!f);
+  const facts = [identifier !== account.displayName ? identifier : null, commit, setup && account.projects.length === 0 ? null : usedByText(account)].filter((f): f is string => !!f);
 
   return (
     <li className="account" data-testid="account" aria-labelledby={`${id}-t`}>
@@ -302,7 +310,11 @@ export function AccountCard({
           </p>
         )}
         {account.kind === 'github' && !account.secretConfigured && (
-          <p className="hint">This account has no login yet. Copy it from ACC&rsquo;s shared GitHub login, or sign in in a terminal.</p>
+          <p className="hint">
+            {account.canCopyLogin
+              ? `Sign in to GitHub as ${account.identifier}, or copy the login that ACC\u2019s shared GitHub login already has.`
+              : `Sign in to GitHub as ${account.identifier} to finish this account.`}
+          </p>
         )}
       </div>
 
@@ -404,14 +416,16 @@ export function AccountCard({
 
       {/* The buttons stay mounted while a form or a preview is open, so focus can return to the one that opened it. */}
       <div className="actions" hidden={editing || plan !== null}>
-        {account.kind === 'github' && (
+        {account.kind === 'github' && !(setup && accountReady(account)) && (
           <>
-            <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={(e) => signIn(e.currentTarget)}>
-              <TerminalIcon /> Sign in in a terminal
+            <button type="button" className={`btn btn-sm${account.secretConfigured ? '' : ' btn-primary'}`} disabled={busy !== null} onClick={(e) => signIn(e.currentTarget)}>
+              <TerminalIcon /> {account.secretConfigured ? 'Sign in again' : 'Sign in to GitHub'}
             </button>
-            <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={(e) => open('fill', e.currentTarget)}>
-              Copy ACC&rsquo;s shared login…
-            </button>
+            {account.canCopyLogin && (
+              <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={(e) => open('fill', e.currentTarget)}>
+                Copy ACC&rsquo;s shared login…
+              </button>
+            )}
           </>
         )}
         {account.kind === 'bitbucket' && (
@@ -419,9 +433,12 @@ export function AccountCard({
             Fill the login volume…
           </button>
         )}
-        <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void check()}>
-          {busy === 'check' ? 'Checking…' : 'Check now'}
-        </button>
+        {/* A check can only fail before the account is set up. */}
+        {account.readyToCheck && (
+          <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void check()}>
+            {busy === 'check' ? 'Checking…' : 'Check now'}
+          </button>
+        )}
         {account.kind === 'asana' && !showWorkspaces && (
           <button
             type="button"

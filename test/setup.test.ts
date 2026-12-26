@@ -339,6 +339,15 @@ describe('version control', () => {
     expect(state(await status(), 'version-control')).toMatchObject({ state: 'fail', fix: expect.stringMatching(/GitHub, Bitbucket, or NAS/) });
   });
 
+  it('waits for an account that is not set up, and never checks it', async () => {
+    accounts.list = [{ ...fakeAccount('a', null), readyToCheck: false }];
+    expect(state(await status(), 'version-control')).toMatchObject({ state: 'unchecked', message: expect.stringMatching(/not set up yet/), fix: null });
+    await check('version-control');
+    expect(accounts.checked).toEqual([]);
+    ctx.settings.set('setup.complete', true);
+    expect(state(await status(), 'version-control')).toMatchObject({ state: 'fail', fix: expect.stringMatching(/Settings, Accounts/) });
+  });
+
   it('checks accounts that never passed, until one passes', async () => {
     accounts.list = [fakeAccount('a', null), fakeAccount('b', null)];
     expect(state(await status(), 'version-control').state).toBe('unchecked');
