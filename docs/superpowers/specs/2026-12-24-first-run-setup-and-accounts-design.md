@@ -66,6 +66,12 @@ Dave made these decisions on 2026-12-24 while this spec was written.
     map still wins (section 5.5), and Dave can pick another account
     afterwards. When no account matches the owner, the form says so and
     fills in that login for a new account.
+15. Dave decided on 2026-12-26 that the New project form has no Remote
+    choice. The version-control account that Dave picks decides where ACC
+    creates the origin. A GitHub account gets a private repo under its
+    login, a Bitbucket account a private repo in its workspace, and a NAS
+    account a bare repo on its NAS. The form lists every version-control
+    account, grouped by kind, and offers no "None".
 
 ## 3. Concepts
 
@@ -283,6 +289,10 @@ the home page.
    lists the accounts of the matching kind by display name, plus "None".
    The picker that matches the project's remote suggests an account from
    the owner map. Its "Add account" choice opens the account form inline.
+   On the New project page the picker differs (section 2, item 15). It lists
+   every version-control account, grouped by kind, and has no "None". The
+   picked account's kind decides the remote, so the form has no Remote
+   choice and the server reads the remote from the account.
 5. The Bitbucket work identity that main spec section 6.10, item 5, fixes
    for every Bitbucket repo is replaced by each Bitbucket account's own
    commit identity.

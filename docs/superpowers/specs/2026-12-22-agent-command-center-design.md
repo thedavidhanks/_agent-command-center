@@ -839,9 +839,12 @@ accounts table.
 ### 6.11 Project creation
 
 1. Dave fills in a form with these fields: name, description, kind (code or
-   topic), account (personal or work), remote (NAS, GitHub personal, or
-   GitHub work), dev container template (none, Node, Python, or
-   Salesforce), dev container add-ons, catalog items, and permission bundles.
+   topic), version-control account, Asana account, dev container template
+   (none, Node, Python, or Salesforce), dev container add-ons, catalog
+   items, and permission bundles. Dave decided on 2026-12-26 that the form
+   has no remote field. The version-control account's kind decides the
+   remote: GitHub, Bitbucket, or the NAS
+   ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 2, item 15).
 2. The app creates `projects/<slug>/` inside this repo. The app's own
    `.gitignore` excludes `projects/`.
 3. The app writes these files:
