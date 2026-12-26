@@ -163,17 +163,12 @@ export class CreationService {
     const kind = form.kind === 'topic' ? 'topic' : 'code';
     if (form.kind !== 'code' && form.kind !== 'topic') problems.push('The kind must be "code" or "topic".');
     // Creation pushes the first commit, so it needs an account. The account's
-    // kind decides the remote (Phase 8 spec section 5.4, item 2).
+    // kind decides the remote (Phase 8 spec section 2, item 15).
     const account = this.deps.accounts.vcFrom(form.vcAccountId);
     const asana = this.deps.accounts.asanaFrom(form.asanaAccountId);
     if (!account) problems.push('Pick a version control account. ACC creates the remote with it and pushes the first commit there.');
-    else {
-      if (form.remote !== account.kind) {
-        problems.push(`The remote and the account don't match. The account "${displayNameOf(account)}" is a ${KIND_NAMES[account.kind]} account, so the remote must be on ${KIND_NAMES[account.kind]}.`);
-      }
-      if (!account.commitName || !account.commitEmail) {
-        problems.push(`The account "${displayNameOf(account)}" has no commit name and email. Set them on the Settings page, under Accounts.`);
-      }
+    else if (!account.commitName || !account.commitEmail) {
+      problems.push(`The account "${displayNameOf(account)}" has no commit name and email. Set them on the Settings page, under Accounts.`);
     }
 
     const rawTemplate = form.template ?? null;

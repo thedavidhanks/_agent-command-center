@@ -14,8 +14,9 @@ import {
   creationChoices,
   describeFieldChange,
   describeFieldChanges,
-  defaultRemote,
-  fitToRemote,
+  creationTarget,
+  fitToAccount,
+  initialVcAccount,
   githubConfirmed,
   groupCatalog,
   inChange,
@@ -101,29 +102,36 @@ describe('groupCatalog', () => {
 });
 
 describe('the creation form account rules', () => {
-  const acct = (id: string, kind: AccountView['kind']) => ({ id, kind, displayName: id }) as AccountView;
-  const accounts = [acct('g2', 'github'), acct('g1', 'github'), acct('b1', 'bitbucket')];
-  const base: CreationForm = { name: 'n', description: 'd', kind: 'code', vcAccountId: 'b1', asanaAccountId: null, remote: 'bitbucket', template: 'salesforce', addons: ['bitbucket', 'playwright'] };
+  const acct = (id: string, kind: AccountView['kind'], extra: Partial<AccountView> = {}) => ({ id, kind, displayName: id, identifier: id, settings: null, ...extra }) as AccountView;
+  const accounts = [acct('g2', 'github'), acct('g1', 'github'), acct('b1', 'bitbucket'), acct('a1', 'asana')];
+  const base: CreationForm = { name: 'n', description: 'd', kind: 'code', vcAccountId: 'b1', asanaAccountId: null, template: 'salesforce', addons: ['bitbucket', 'playwright'] };
 
-  it('starts with the first kind that has an account', () => {
-    expect(defaultRemote([])).toBe('github');
-    expect(defaultRemote(accounts)).toBe('github');
-    expect(defaultRemote([acct('b1', 'bitbucket')])).toBe('bitbucket');
-    expect(defaultRemote([...accounts, acct('n1', 'nas')])).toBe('nas');
+  it('starts with the only version control account, and otherwise lets Dave pick', () => {
+    expect(initialVcAccount([])).toBeNull();
+    expect(initialVcAccount(accounts)).toBeNull();
+    expect(initialVcAccount([acct('b1', 'bitbucket'), acct('a1', 'asana')])).toBe('b1');
   });
 
-  it('moves to an account of the new remote and drops the Bitbucket add-on', () => {
-    const { form, notes } = fitToRemote({ ...base, remote: 'github' }, accounts);
+  it('drops the Bitbucket add-on when the account is not a Bitbucket account', () => {
+    const { form, notes } = fitToAccount({ ...base, vcAccountId: 'g1' }, accounts);
     expect(form).toMatchObject({ vcAccountId: 'g1', template: 'salesforce', addons: ['playwright'] });
     expect(notes).toEqual(['The Bitbucket login add-on was removed, because it needs a Bitbucket account.']);
-    expect(fitToRemote({ ...base, remote: 'nas' }, accounts).form.vcAccountId).toBeNull();
+    expect(fitToAccount({ ...base, vcAccountId: null }, accounts).form.addons).toEqual(['playwright']);
   });
 
   it('changes nothing when the form already fits', () => {
-    expect(fitToRemote(base, accounts)).toEqual({ form: base, notes: [] });
-    expect(fitToRemote({ ...base, remote: 'github', vcAccountId: 'g2', addons: [] }, accounts).form.vcAccountId).toBe('g2');
+    expect(fitToAccount(base, accounts)).toEqual({ form: base, notes: [] });
     expect(addonAllowed(null, 'bitbucket')).toBe(false);
     expect(addonAllowed(null, 'playwright')).toBe(true);
+  });
+
+  it("says where the account's kind puts the remote", () => {
+    expect(creationTarget(null)).toMatch(/GitHub, Bitbucket, or the NAS/);
+    expect(creationTarget(acct('g', 'github', { identifier: 'octo' }))).toBe('ACC creates a private GitHub repo under octo and commits as this account.');
+    expect(creationTarget(acct('b', 'bitbucket', { settings: { email: 'e', workspace: 'team-ws', projectKey: null } }))).toMatch(/in the workspace team-ws/);
+    expect(creationTarget(acct('n', 'nas', { settings: { host: 'nas.local', user: 'u', port: 22, basePath: '/volume1/git' } }))).toBe(
+      'ACC creates a bare repo on the NAS nas.local in /volume1/git and commits as this account.',
+    );
   });
 });
 

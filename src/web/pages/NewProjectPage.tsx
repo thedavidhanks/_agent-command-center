@@ -3,19 +3,19 @@
 // command, the remote with its commands, the single push, and the container
 // definition. The create button names what it will do. A GitHub remote needs
 // a second confirmation: Dave types the exact owner/name of the repo. A
-// Bitbucket remote (milestone M19) needs the exact workspace/name. The remote
-// names a kind, and the project's version control account must be of that kind
-// (Phase 8 spec section 5.4). NewProjectFlow is the page without its header,
+// Bitbucket remote (milestone M19) needs the exact workspace/name. The form has
+// no remote choice: the version control account's kind decides the remote
+// (Phase 8 spec section 2, item 15). NewProjectFlow is the page without its header,
 // so the setup screen can embed it (Phase 8 spec section 4.3, step 4).
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { CatalogItem, PermissionBundle } from '../../shared/catalog';
-import type { CreationForm, CreationPreview, CreationRemote, CreationResult, PlannedCommand, PlannedFile } from '../../shared/creation';
+import type { CreationForm, CreationPreview, CreationResult, PlannedCommand, PlannedFile } from '../../shared/creation';
 import type { AccAddon, AccTemplate } from '../../shared/runtime';
 import { useAccounts } from '../accounts-store';
 import { AccountPicker } from '../components/AccountPicker';
 import { ActionError } from '../components/ActionError';
 import { plural } from '../lib/format';
-import { addonAllowed, commandLine, createLabel, creationChoices, defaultRemote, fitToRemote, githubConfirmed, repoToConfirm } from '../lib/phase3-logic';
+import { addonAllowed, commandLine, createLabel, creationChoices, creationTarget, fitToAccount, githubConfirmed, initialVcAccount, repoToConfirm } from '../lib/phase3-logic';
 import { catalogApi, creationApi, HttpError } from '../phase3-api';
 import { Link } from '../router';
 
@@ -27,18 +27,11 @@ const EMPTY: CreationForm = {
   kind: 'code',
   vcAccountId: null,
   asanaAccountId: null,
-  remote: 'github',
   template: 'none',
   addons: [],
   catalogItems: [],
   bundles: [],
 };
-
-const REMOTES: { value: CreationRemote; label: string; hint: string }[] = [
-  { value: 'github', label: 'GitHub', hint: 'A private repo under the login of the account that you pick.' },
-  { value: 'bitbucket', label: 'Bitbucket', hint: 'A private repo in the workspace of the account that you pick.' },
-  { value: 'nas', label: 'NAS', hint: 'A bare repo on your NAS over SSH.' },
-];
 
 const TEMPLATES: { value: AccTemplate | 'none'; label: string }[] = [
   { value: 'none', label: 'None (the acc-runner base image)' },
@@ -319,18 +312,19 @@ export function NewProjectFlow({ onFinish }: { onFinish?: () => void }) {
   }, []);
 
   const set = (patch: Partial<CreationForm>) => setForm((f) => ({ ...f, ...patch }));
-  const setRemote = (remote: CreationRemote) => {
-    const fitted = fitToRemote({ ...form, remote }, accounts ?? []);
+  const setAccount = (vcAccountId: string | null) => {
+    const fitted = fitToAccount({ ...form, vcAccountId }, accounts ?? []);
     setForm(fitted.form);
     setNotes(fitted.notes);
   };
+  const vcAccount = accounts?.find((a) => a.id === form.vcAccountId) ?? null;
 
-  // The form starts with the first kind that has an account, as soon as ACC knows the accounts.
+  // The form starts with the only version control account, if there is just one, as soon as ACC knows the accounts.
   const started = useRef(false);
   useEffect(() => {
     if (!accounts || started.current) return;
     started.current = true;
-    setForm((f) => fitToRemote({ ...f, remote: defaultRemote(accounts) }, accounts).form);
+    setForm((f) => (f.vcAccountId ? f : { ...f, vcAccountId: initialVcAccount(accounts) }));
   }, [accounts]);
 
   const body = (): CreationForm => ({
@@ -469,25 +463,14 @@ export function NewProjectFlow({ onFinish }: { onFinish?: () => void }) {
                 </div>
               </fieldset>
             </div>
-            <fieldset className="field">
-              <legend>Remote</legend>
-              <ul className="options" aria-describedby={`${id}-remote-hint`}>
-                {REMOTES.map((r) => (
-                  <li key={r.value} className={`option${form.remote === r.value ? ' is-checked' : ''}`}>
-                    <label>
-                      <input type="radio" name={`${id}-remote`} checked={form.remote === r.value} onChange={() => setRemote(r.value)} />
-                      <span className="option-text">
-                        <span className="option-label">{r.label}</span>
-                        <span className="option-desc">{r.hint}</span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-              <p className="hint" id={`${id}-remote-hint`}>
-                ACC pushes once, to send the first commit, and never pushes on a schedule.
-              </p>
-            </fieldset>
+            <AccountPicker
+              group="vc"
+              nested
+              required
+              value={form.vcAccountId}
+              onChange={setAccount}
+              hint={`${creationTarget(vcAccount)} ACC pushes once, to send the first commit, and never pushes on a schedule.`}
+            />
             {notes.length > 0 && (
               <ul className="notice plain-list" aria-live="polite">
                 {notes.map((n) => (
@@ -495,14 +478,6 @@ export function NewProjectFlow({ onFinish }: { onFinish?: () => void }) {
                 ))}
               </ul>
             )}
-            <AccountPicker
-              group="vc"
-              nested
-              value={form.vcAccountId}
-              onChange={(vcAccountId) => set({ vcAccountId })}
-              remote={{ kind: form.remote, supported: true }}
-              hint={form.vcAccountId ? 'ACC creates the repo and commits as this account.' : 'ACC creates the repo with this account, so a new project needs one.'}
-            />
             <AccountPicker group="asana" nested value={form.asanaAccountId} onChange={(asanaAccountId) => set({ asanaAccountId })} />
           </section>
 
@@ -525,7 +500,7 @@ export function NewProjectFlow({ onFinish }: { onFinish?: () => void }) {
                 <legend>Add-ons</legend>
                 <div className="check-list">
                   {ADDONS.map((a) => {
-                    const allowed = addonAllowed(form.remote, a.value);
+                    const allowed = addonAllowed(vcAccount?.kind ?? null, a.value);
                     return (
                       <label key={a.value} className="choice">
                         <input

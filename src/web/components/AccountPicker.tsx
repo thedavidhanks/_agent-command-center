@@ -1,6 +1,8 @@
 // The "Version control account" and "Asana account" pickers of the Add
 // project, New project, and Project settings pages (Phase 8 spec section 5.4,
-// item 4). "Add an account" opens the account form in place.
+// item 4). "Add an account" opens the account form in place. On New project the
+// picker is required: it has no "None", and the account's kind decides the
+// remote (Phase 8 spec section 2, item 15).
 import { useId, useRef, useState } from 'react';
 import { KIND_NAMES, VC_KINDS, type AccountKind, type RemoteKind, type VcKind } from '../../shared/account-model';
 import { useAccounts } from '../accounts-store';
@@ -18,6 +20,7 @@ export function AccountPicker({
   nested = false,
   hint,
   problem = null,
+  required = false,
 }: {
   group: 'vc' | 'asana';
   value: string | null;
@@ -34,6 +37,8 @@ export function AccountPicker({
   problem?: string | null;
   /** Replaces the usual sentence under the picker. */
   hint?: string;
+  /** True when the project must have an account, as a new project must. The list then has no "None". */
+  required?: boolean;
 }) {
   const { accounts, error } = useAccounts();
   const [adding, setAdding] = useState<AccountKind | null>(null);
@@ -52,6 +57,13 @@ export function AccountPicker({
   const label = vc ? 'Version control account' : 'Asana account';
   const kinds: readonly VcKind[] = remote.kind ? [remote.kind] : VC_KINDS;
   const nameOf = (a: (typeof all)[number]) => (vc ? accountName(a) : a.displayName);
+  // A list of more than one kind is grouped by kind, so Dave sees where each account puts the remote.
+  const groups = vc ? groupAccounts(list).filter((g) => g.accounts.length > 0) : [];
+  const option = (a: (typeof all)[number]) => (
+    <option key={a.id} value={a.id}>
+      {nameOf(a)}
+    </option>
+  );
 
   return (
     <div className="field account-picker" data-testid={`${group}-picker`}>
@@ -66,12 +78,22 @@ export function AccountPicker({
           aria-invalid={misfit || problem ? true : undefined}
           onChange={(e) => onChange(e.target.value || null)}
         >
-          <option value="">None</option>
-          {list.map((a) => (
-            <option key={a.id} value={a.id}>
-              {nameOf(a)}
-            </option>
-          ))}
+          {required ? (
+            value === null && (
+              <option value="" disabled>
+                {list.length ? 'Pick an account' : 'No account yet'}
+              </option>
+            )
+          ) : (
+            <option value="">None</option>
+          )}
+          {groups.length > 1
+            ? groups.map((g) => (
+                <optgroup key={g.kind} label={KIND_NAMES[g.kind]}>
+                  {g.accounts.map(option)}
+                </optgroup>
+              ))
+            : list.map(option)}
           {misfit && <option value={misfit.id}>{accountName(misfit)}</option>}
         </select>
         <button
@@ -105,7 +127,9 @@ export function AccountPicker({
           </p>
         ) : (
           <p className="hint">
-            {hint ?? (vc ? vcPickerHint(remote, list.length) : 'ACC lists this account\u2019s open tasks when you start a task. ACC only reads Asana.')}
+            {required && vc && list.length === 0
+              ? 'ACC has no version control account yet. Add one: ACC creates the remote with it and commits as it.'
+              : hint ?? (vc ? vcPickerHint(remote, list.length) : 'ACC lists this account\u2019s open tasks when you start a task. ACC only reads Asana.')}
           </p>
         )}
       </div>

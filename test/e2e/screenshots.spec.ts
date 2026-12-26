@@ -120,10 +120,11 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.getByTestId('bundle-editor').getByText('1 rule has a problem').waitFor();
   await shoot(page, 'catalog-bundle-editor');
 
+  const reader = await homeAccount(request);
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read, with a short note on each one.');
-  await page.getByRole('radio', { name: /^GitHub/ }).check();
+  await page.getByRole('combobox', { name: 'Version control account' }).selectOption(reader.id);
   await page.getByLabel('Template').selectOption('node');
   await page.getByRole('checkbox', { name: /impeccable/ }).check();
   await page.getByRole('checkbox', { name: /read-only/ }).check();
