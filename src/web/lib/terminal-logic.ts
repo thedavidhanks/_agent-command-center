@@ -1,6 +1,5 @@
 // Pure logic for the browser terminal panel (milestone M21). The Vitest suite
 // checks it in test/web-terminal.test.ts.
-import type { GhVolumeStatus } from '../../shared/accounts.js';
 import {
   TERMINAL_WS_PATH,
   terminalQuery,
@@ -106,7 +105,7 @@ export function requestTitle(req: TerminalRequest): string {
     case 'google':
       return 'Sign in to Google Cloud';
     case 'github-volume':
-      return req.id ? `Sign in to GitHub for the ${req.id} account` : 'Sign in to GitHub';
+      return 'Sign in to GitHub';
     default:
       return 'Opening a terminal';
   }
@@ -115,11 +114,6 @@ export function requestTitle(req: TerminalRequest): string {
 /** The label of the button on a sign-in alert. */
 export function alertButtonLabel(signin: TerminalSignin): string {
   return signin === 'shell' ? 'Open a shell to fix it' : 'Open a terminal to sign in';
-}
-
-/** True when ACC would open a sign-in terminal for this split volume. It refuses the same states as a fill. */
-export function canSignInVolume(status: Pick<GhVolumeStatus, 'state'>): boolean {
-  return status.state === 'ready' || status.state === 'empty' || status.state === 'missing';
 }
 
 // ESC sequences: CSI, OSC (ended by BEL or ESC \), and two-byte escapes.

@@ -31,6 +31,9 @@ import { ACC_ADDONS, ACC_TEMPLATES, type AccAddon, type AccTemplate } from '../.
 import type { EventBus } from '../../shared/events.js';
 import type { CatalogService } from '../catalog/service.js';
 import { mergeBundles } from '../catalog/rules.js';
+import { KIND_NAMES } from '../../shared/account-model.js';
+import type { AccountsService } from '../accounts/service.js';
+import { displayNameOf, type AsanaAccount, type VcAccount } from '../accounts/store.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import { ConflictError, InvalidInputError } from '../git/errors.js';
@@ -43,9 +46,9 @@ import { PathTranslator } from '../paths.js';
 import { inspectProjectFolder } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
-import { isPlaceholderLogin, type Settings } from '../settings.js';
+import type { Settings } from '../settings.js';
 import { shellQuote, type GitHubExecutor, type PushExecutor, type SshExecutor } from './executors.js';
-import { validateNasSettings, type NasService } from './nas.js';
+import type { NasService } from './nas.js';
 import { resolveSelection } from './selection.js';
 
 export interface CreationServiceDeps {
@@ -53,6 +56,7 @@ export interface CreationServiceDeps {
   bus: EventBus;
   config: Pick<Config, 'accRepoDir' | 'workspaceDir'> & Partial<Pick<Config, 'hostWorkspaceDir' | 'hostClaudeProjectsDir'>>;
   settings: Settings;
+  accounts: AccountsService;
   catalog: CatalogService;
   runtime: RuntimeManager;
   indexer: Indexer;
@@ -62,8 +66,10 @@ export interface CreationServiceDeps {
   ssh: SshExecutor;
   github: GitHubExecutor;
   push: PushExecutor;
-  /** Bitbucket repo creation (milestone M19). Without it, the Bitbucket remote is refused. */
-  bitbucket?: BitbucketService;
+  /** Bitbucket repo creation (milestone M19). */
+  bitbucket: BitbucketService;
+  /** The shared translator, which follows a detected host path (Phase 8 spec section 4.3). Defaults to one built from the config. */
+  translator?: PathTranslator;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   now?: () => Date;
 }
@@ -82,9 +88,9 @@ interface NormalForm {
   description: string;
   instructions: string | null;
   kind: 'code' | 'topic';
-  account: 'personal' | 'work';
-  remote: 'nas' | 'github' | 'bitbucket';
-  githubLogin: string | null;
+  /** Null when Dave picked none, which is a problem, because creation needs a remote. */
+  account: VcAccount | null;
+  asana: AsanaAccount | null;
   template: AccTemplate | null;
   addons: AccAddon[];
   catalogItems: string[];
@@ -118,6 +124,16 @@ function text(v: unknown, max: number, what: string, problems: string[]): string
   return t;
 }
 
+/** The commit identity of an account. The placeholders show only in a preview that has problems. */
+function identityOf(account: VcAccount | null): { name: string; email: string; account: string } {
+  return { name: account?.commitName ?? 'missing', email: account?.commitEmail ?? 'missing', account: account ? displayNameOf(account) : 'none' };
+}
+
+function ofKind<K extends VcAccount['kind']>(account: VcAccount | null, kind: K): Extract<VcAccount, { kind: K }> {
+  if (account?.kind !== kind) throw new Error(`The project needs a ${KIND_NAMES[kind]} account.`);
+  return account as Extract<VcAccount, { kind: K }>;
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value, null, 2) + '\n';
 }
@@ -146,35 +162,19 @@ export class CreationService {
     const instructions = text(form.instructions, 20000, 'instructions', problems) || null;
     const kind = form.kind === 'topic' ? 'topic' : 'code';
     if (form.kind !== 'code' && form.kind !== 'topic') problems.push('The kind must be "code" or "topic".');
-    const account = form.account === 'work' ? 'work' : 'personal';
-    if (form.account !== 'personal' && form.account !== 'work') problems.push('The account must be "personal" or "work".');
-    // Every project gets a local git identity from this account, whatever its
-    // remote is (spec section 12, item 70, upgrade safety). A placeholder
-    // identity would commit as "Your Name <you@example.com>".
-    const accountIdentity = this.deps.settings.get('accounts.identities')[account];
-    if (isPlaceholderLogin(accountIdentity.login)) {
-      problems.push(
-        `Creating a project needs the real ${account} commit identity, not the placeholder name and email. Set it on the Settings page, under Accounts, or in the private defaults file.`,
-      );
-    }
-
-    let remote: 'nas' | 'github' | 'bitbucket' = 'nas';
-    let githubLogin: string | null = null;
-    if (form.remote === 'nas') remote = 'nas';
-    else if (form.remote === 'bitbucket') {
-      remote = 'bitbucket';
-      // Bitbucket is a work host only (spec section 6.10, item 5).
-      if (account !== 'work') problems.push('Only work projects can use Bitbucket. Pick the work account, or the NAS or GitHub personal.');
-    }
-    else if (form.remote === 'github-personal' || form.remote === 'github-work') {
-      remote = 'github';
-      const remoteAccount = form.remote === 'github-work' ? 'work' : 'personal';
-      githubLogin = this.deps.settings.get('accounts.identities')[remoteAccount].login;
-      // A project uses only its own account's GitHub login (anti-goal 1).
-      if (remoteAccount !== account) {
-        problems.push(`A ${account} project can't use the ${remoteAccount} GitHub account. Pick "github-${account}" or the NAS.`);
+    // Creation pushes the first commit, so it needs an account. The account's
+    // kind decides the remote (Phase 8 spec section 5.4, item 2).
+    const account = this.deps.accounts.vcFrom(form.vcAccountId);
+    const asana = this.deps.accounts.asanaFrom(form.asanaAccountId);
+    if (!account) problems.push('Pick a version control account. ACC creates the remote with it and pushes the first commit there.');
+    else {
+      if (form.remote !== account.kind) {
+        problems.push(`The remote and the account don't match. The account "${displayNameOf(account)}" is a ${KIND_NAMES[account.kind]} account, so the remote must be on ${KIND_NAMES[account.kind]}.`);
       }
-    } else problems.push('The remote must be "nas", "github-personal", "github-work", or "bitbucket".');
+      if (!account.commitName || !account.commitEmail) {
+        problems.push(`The account "${displayNameOf(account)}" has no commit name and email. Set them on the Settings page, under Accounts.`);
+      }
+    }
 
     const rawTemplate = form.template ?? null;
     let template: AccTemplate | null = null;
@@ -196,8 +196,7 @@ export class CreationService {
       instructions,
       kind,
       account,
-      remote,
-      githubLogin,
+      asana,
       template,
       addons,
       catalogItems: [...new Set((form.catalogItems ?? []).map(String))],
@@ -235,7 +234,7 @@ export class CreationService {
     // The container definition (spec sections 6.4 and 6.11, item 3).
     let definition: CreationPreview['definition'] = null;
     try {
-      const d = this.deps.runtime.previewNewDefinition(f.slug, f.account, f.template, f.addons);
+      const d = this.deps.runtime.previewNewDefinition(f.slug, f.template, f.addons);
       if (d) {
         definition = {
           folder: this.relToRepo(d.folder),
@@ -252,12 +251,12 @@ export class CreationService {
     // The files (spec section 6.11, item 3).
     const files = this.renderFiles(f, folder, selection, permissions, remote.url);
 
-    const identity = this.deps.settings.get('accounts.identities')[f.account];
+    const identity = identityOf(f.account);
     const commitMessage = `Create ${f.name} with Agent Command Center`;
     const gitCommands: PlannedCommand[] = [
       { where: 'local-git', argv: ['git', 'init', '-b', FIRST_BRANCH], description: `ACC creates a git repo in ${folder} on the branch "${FIRST_BRANCH}".` },
       { where: 'local-git', argv: ['git', 'config', 'user.name', identity.name], description: `ACC sets the repo's commit name to "${identity.name}".` },
-      { where: 'local-git', argv: ['git', 'config', 'user.email', identity.email], description: `ACC sets the repo's commit email to "${identity.email}" for the ${f.account} account.` },
+      { where: 'local-git', argv: ['git', 'config', 'user.email', identity.email], description: `ACC sets the repo's commit email to "${identity.email}" from the account "${identity.account}".` },
       { where: 'local-git', argv: ['git', 'add', '-A'], description: 'ACC stages every new file.' },
       { where: 'local-git', argv: ['git', 'commit', '-m', commitMessage], description: `ACC makes the first commit, "${commitMessage}".` },
     ];
@@ -279,7 +278,7 @@ export class CreationService {
     );
     actions.push('ACC writes no .devcontainer folder (spec section 6.11, item 3).');
 
-    const material = { slug: f.slug, files, gitCommands, remote, push, definition, plugins: selection.plugins, permissions, account: f.account, kind: f.kind };
+    const material = { slug: f.slug, files, gitCommands, remote, push, definition, plugins: selection.plugins, permissions, vcAccountId: f.account?.id ?? null, asanaAccountId: f.asana?.id ?? null, kind: f.kind };
     const planKey = createHash('sha256').update(JSON.stringify(material)).digest('hex').slice(0, 32);
     return {
       slug: f.slug,
@@ -295,6 +294,8 @@ export class CreationService {
       actions,
       warnings,
       problems,
+      suggestedVcAccountId: this.deps.accounts.vcAccounts().length === 1 ? this.deps.accounts.vcAccounts()[0]!.id : null,
+      remoteKind: { kind: f.account?.kind ?? null, supported: true },
       planKey,
     };
   }
@@ -304,15 +305,15 @@ export class CreationService {
   }
 
   private planRemote(f: NormalForm, problems: string[]): CreationRemotePlan {
-    if (f.remote === 'bitbucket') {
-      const status = this.deps.bitbucket?.status();
-      if (!this.deps.bitbucket) problems.push('Bitbucket is not set up in this ACC.');
-      else if (!status?.configured || !status.workspace) problems.push('ACC has no Bitbucket token and workspace yet. Save them in the Bitbucket section of the settings page first.');
-      const workspace = status?.workspace ?? 'workspace';
+    const { account } = f;
+    if (!account) return { kind: 'nas', url: '', githubRepo: null, githubLogin: null, nasPath: null, commands: [] };
+    if (account.kind === 'bitbucket') {
+      const { workspace, projectKey } = account.settings;
+      if (!this.deps.bitbucket.tokens.has(account.id)) problems.push(`ACC has no token for the Bitbucket account "${displayNameOf(account)}". Paste one on the Settings page, under Accounts, first.`);
       const repo = `${workspace}/${f.slug}`;
       const url = `https://bitbucket.org/${repo}.git`;
-      const body = createRepoBody({ projectKey: status?.projectKey ?? null, description: f.description });
-      const where = status?.projectKey ? ` in the project ${status.projectKey}` : '';
+      const body = createRepoBody({ projectKey, description: f.description });
+      const where = projectKey ? ` in the project ${projectKey}` : '';
       return {
         kind: 'bitbucket',
         url,
@@ -324,17 +325,14 @@ export class CreationService {
           {
             where: 'bitbucket',
             argv: ['POST', `${BITBUCKET_API_URL}/repositories/${repo}`, JSON.stringify(body)],
-            description: `ACC creates the private Bitbucket repo ${repo}${where} through the Bitbucket Cloud REST API with its saved token. This step needs its own confirmation.`,
+            description: `ACC creates the private Bitbucket repo ${repo}${where} through the Bitbucket Cloud REST API with the token of the account "${displayNameOf(account)}". This step needs its own confirmation.`,
           },
           { where: 'local-git', argv: ['git', 'remote', 'add', 'origin', url], description: `ACC adds ${url} as origin.` },
         ],
       };
     }
-    if (f.remote === 'github') {
-      const login = f.githubLogin!;
-      if (isPlaceholderLogin(login)) {
-        problems.push(`Creating a GitHub repo needs the real GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
-      }
+    if (account.kind === 'github') {
+      const login = account.identifier;
       const repo = `${login}/${f.slug}`;
       const argv = ['gh', 'repo', 'create', repo, '--private'];
       const desc = f.description.replace(/\s+/g, ' ').slice(0, 300);
@@ -351,14 +349,10 @@ export class CreationService {
         ],
       };
     }
-    let nas = this.deps.nas.settings();
-    try {
-      nas = validateNasSettings(nas);
-    } catch (err) {
-      problems.push(`The NAS settings are not valid. ${(err as Error).message}`);
-    }
-    if (!this.deps.nas.keyStatus().exists) problems.push('ACC has no NAS key yet. Generate it on the settings page and add it to the NAS first.');
-    if (!this.deps.nas.pinnedHostKey()) problems.push('ACC has not trusted the NAS host key yet. Check it and trust it on the settings page first.');
+    const nas = account.settings;
+    const connection = this.deps.nas.for(account);
+    if (!connection.keyStatus().exists) problems.push('The NAS account has no key yet. Make one on the Settings page, under Accounts, and add it to the NAS first.');
+    if (!connection.pinnedHostKey()) problems.push('ACC has not trusted the host key of this NAS yet. Check it and trust it on the Settings page, under Accounts, first.');
     const nasPath = `${nas.basePath}/${f.slug}.git`;
     const portPart = nas.port === 22 ? '' : `:${nas.port}`;
     const url = `ssh://${nas.user}@${nas.host}${portPart}${nasPath}`;
@@ -386,7 +380,7 @@ export class CreationService {
     permissions: { allow: string[]; deny: string[] },
     remoteUrl: string,
   ): PlannedFile[] {
-    const identity = this.deps.settings.get('accounts.identities')[f.account];
+    const identity = identityOf(f.account);
     const date = this.now().toISOString().slice(0, 10);
     const claudeMd = [
       `# ${f.name}`,
@@ -397,7 +391,7 @@ export class CreationService {
       '## About this project',
       '',
       `1. Agent Command Center created this ${f.kind} project on ${date}.`,
-      `2. It uses Dave's ${f.account} account. Commits use ${identity.name} <${identity.email}>.`,
+      `2. It uses Dave's ${f.account ? KIND_NAMES[f.account.kind] : 'missing'} account "${identity.account}". Commits use ${identity.name} <${identity.email}>.`,
       `3. Its git remote is ${remoteUrl}.`,
       '4. It runs in an ACC container. Its definition lives in ACC\'s own repo, not here.',
       '',
@@ -476,7 +470,7 @@ export class CreationService {
           projectId,
           preview.slug,
           f.name,
-          JSON.stringify(f),
+          JSON.stringify({ ...f, account: undefined, asana: undefined, vcAccountId: f.account?.id ?? null, asanaAccountId: f.asana?.id ?? null }),
           preview.remote.kind,
           ok ? preview.remote.url : null,
           status,
@@ -529,13 +523,14 @@ export class CreationService {
     try {
       const [create, addOrigin] = preview.remote.commands;
       if (preview.remote.kind === 'nas') {
-        await this.deps.nas.requireTrustedHostKey();
-        const res = await this.deps.ssh.run(this.deps.nas.target(), create!.argv[0]!, { timeoutMs: 60_000 });
+        const nas = this.deps.nas.for(ofKind(f.account, 'nas'));
+        await nas.requireTrustedHostKey();
+        const res = await this.deps.ssh.run(nas.target(), create!.argv[0]!, { timeoutMs: 60_000 });
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `SSH exited with code ${res.code}.`);
       } else if (preview.remote.kind === 'bitbucket') {
         const [workspace, slug] = preview.remote.bitbucketRepo!.split('/');
-        const status = this.deps.bitbucket!.status();
-        await this.deps.bitbucket!.createRepo({ workspace: workspace!, slug: slug!, projectKey: status.projectKey, description: f.description });
+        const account = ofKind(f.account, 'bitbucket');
+        await this.deps.bitbucket.createRepo(account, { workspace: workspace!, slug: slug!, projectKey: account.settings.projectKey, description: f.description });
       } else {
         const res = await this.deps.github.run(preview.remote.githubLogin!, create!.argv);
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `gh exited with code ${res.code}.`);
@@ -556,7 +551,8 @@ export class CreationService {
           remoteKind: preview.remote.kind,
           branch: FIRST_BRANCH,
           githubLogin: preview.remote.githubLogin,
-          sshKeyPath: preview.remote.kind === 'nas' ? this.deps.nas.keyPath() : null,
+          bitbucketAccountId: preview.remote.kind === 'bitbucket' ? f.account!.id : null,
+          sshKeyPath: preview.remote.kind === 'nas' ? this.deps.nas.for(ofKind(f.account, 'nas')).keyPath() : null,
         });
         if (res.code !== 0) throw new Error(firstLine(res.stderr) || `git push exited with code ${res.code}.`);
         pushOk = true;
@@ -572,14 +568,14 @@ export class CreationService {
     //    ACC reads only this one folder. It never scans the workspace (milestone M19).
     let projectId: number | null = null;
     try {
-      const translator = new PathTranslator(this.deps.config.workspaceDir, this.deps.config.hostWorkspaceDir ?? null);
+      const translator = this.deps.translator ?? new PathTranslator(this.deps.config.workspaceDir, this.deps.config.hostWorkspaceDir ?? null);
       const facts = inspectProjectFolder(projectDir.split(path.sep).join('/'), {
         translator,
         records: new RecordFolderIndex(this.deps.config.hostClaudeProjectsDir ?? path.join(this.deps.config.workspaceDir, '.no-records')),
         accRepoDir: this.deps.config.accRepoDir,
       });
-      projectId = this.deps.store.addProject(facts, f.account).id;
-      this.deps.store.patch(projectId, { account: f.account, description: f.description, descriptionLocked: true });
+      projectId = this.deps.store.addProject(facts, { vcAccountId: f.account?.id ?? null, asanaAccountId: f.asana?.id ?? null }).id;
+      this.deps.store.patch(projectId, { description: f.description, descriptionLocked: true });
       this.deps.bus.publish('project.updated', { projectId });
       steps.push({ step: 'index', ok: true, message: 'ACC added the project to its list.' });
     } catch (err) {

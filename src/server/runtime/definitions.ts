@@ -8,14 +8,13 @@
 // a definition runs the acc-runner base image unchanged.
 //
 // The core mounts never come from the definition file. The project folder,
-// the global CLAUDE.md, the shared volumes, and the GitHub volume always come
+// the global CLAUDE.md, the shared volumes, and the login volume always come
 // from code, so an edited file can't widen a project's access.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Account } from '../../shared/types.js';
 import { ACC_ADDONS, ACC_TEMPLATES, type AccAddon, type AccTemplate, type DefinitionPlan } from '../../shared/runtime.js';
-import { TARGETS, type VolumeNames } from './constants.js';
+import { BITBUCKET_GIT_ENV, TARGETS, type VolumeNames } from './constants.js';
 
 export interface DefinitionMount {
   type: 'volume';
@@ -62,18 +61,10 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN npx --yes playwright@\${PLAYWRIGHT_VERSION} install --with-deps chromium && \\
     chmod -R a+rX /opt/ms-playwright && \\
     rm -rf /var/lib/apt/lists/* /root/.npm`,
-  bitbucket: `# Add-on: Bitbucket login. The bitbucket-config volume holds a git
-# credential store. GIT_CONFIG_* variables in the definition point git at it.
+  bitbucket: `# Add-on: Bitbucket login. Every Bitbucket project gets its own account's
+# login without this add-on, so the add-on only prepares the folder.
 RUN mkdir -p ${TARGETS.bitbucket} && chown vscode:vscode ${TARGETS.bitbucket}`,
 };
-
-/** Templates and add-ons that need Dave's work account (spec section 6.4, item 5). */
-export function requiresWorkAccount(template: AccTemplate | null, addons: AccAddon[]): string[] {
-  const out: string[] = [];
-  if (template === 'salesforce') out.push('the Salesforce template');
-  if (addons.includes('bitbucket')) out.push('the Bitbucket login add-on');
-  return out;
-}
 
 export class DefinitionError extends Error {
   constructor(message: string) {
@@ -82,15 +73,11 @@ export class DefinitionError extends Error {
   }
 }
 
-/** Checks a template and add-ons against the project's account. */
-export function validateChoice(template: AccTemplate | null, addons: AccAddon[], account: Account): void {
+/** Checks a template and add-ons. Any project may use each of them. */
+export function validateChoice(template: AccTemplate | null, addons: AccAddon[]): void {
   if (template !== null && !ACC_TEMPLATES.includes(template)) throw new DefinitionError(`Unknown template "${template}".`);
   for (const a of addons) {
     if (!ACC_ADDONS.includes(a)) throw new DefinitionError(`Unknown add-on "${a}".`);
-  }
-  const needsWork = requiresWorkAccount(template, addons);
-  if (needsWork.length > 0 && account !== 'work') {
-    throw new DefinitionError(`Only work projects can use ${needsWork.join(' or ')}. This project's account is "${account}".`);
   }
 }
 
@@ -125,12 +112,6 @@ export function renderDefinition(opts: {
     env.SF_USE_GENERIC_UNIX_KEYCHAIN = 'true';
     env.SF_AUTOUPDATE_DISABLE = 'true';
     env.SF_DISABLE_AUTOUPDATE = 'true';
-  }
-  if (addons.includes('bitbucket')) {
-    mounts.push({ type: 'volume', source: opts.volumes.bitbucket, target: TARGETS.bitbucket });
-    env.GIT_CONFIG_COUNT = '1';
-    env.GIT_CONFIG_KEY_0 = 'credential.https://bitbucket.org.helper';
-    env.GIT_CONFIG_VALUE_0 = `store --file=${TARGETS.bitbucket}/credentials`;
   }
   if (addons.includes('playwright')) env.PLAYWRIGHT_BROWSERS_PATH = '/opt/ms-playwright';
 
@@ -202,7 +183,10 @@ export function writeDefinition(definitionsRoot: string, slug: string, def: Defi
 /**
  * Reads a definition from disk, or returns null when the folder has none.
  * Mounts other than the allowed named volumes are rejected, because a bind
- * would skip path translation and could expose another project.
+ * would skip path translation and could expose another project. A definition
+ * from before Phase 8 may mount a shared Bitbucket login. ACC drops that mount
+ * and its git settings, because a login now comes only from the project's own
+ * account (Phase 8 spec section 5.2, item 1).
  */
 export function readDefinition(definitionsRoot: string, slug: string, volumes: VolumeNames): Definition | null {
   const folder = definitionDir(definitionsRoot, slug);
@@ -210,9 +194,10 @@ export function readDefinition(definitionsRoot: string, slug: string, volumes: V
   const jsonPath = path.join(folder, 'definition.json');
   if (!existsSync(dockerfilePath) || !existsSync(jsonPath)) return null;
   const file = JSON.parse(readFileSync(jsonPath, 'utf8')) as Partial<DefinitionFile>;
-  const allowed = new Set([volumes.sf, volumes.bitbucket]);
+  const allowed = new Set([volumes.sf]);
   const mounts: DefinitionMount[] = [];
   for (const m of file.mounts ?? []) {
+    if (m.type === 'volume' && m.target === TARGETS.bitbucket) continue;
     if (m.type !== 'volume' || !allowed.has(m.source) || !m.target?.startsWith('/')) {
       throw new DefinitionError(`${jsonPath} has a mount that ACC does not allow: ${JSON.stringify(m)}`);
     }
@@ -222,6 +207,7 @@ export function readDefinition(definitionsRoot: string, slug: string, volumes: V
   for (const [k, v] of Object.entries(file.env ?? {})) {
     if (/^[A-Z_][A-Z0-9_]*$/i.test(k) && typeof v === 'string') env[k] = v;
   }
+  if (env.GIT_CONFIG_VALUE_0 === BITBUCKET_GIT_ENV.GIT_CONFIG_VALUE_0) for (const k of Object.keys(BITBUCKET_GIT_ENV)) delete env[k];
   return {
     generatedBy: 'acc',
     version: 1,

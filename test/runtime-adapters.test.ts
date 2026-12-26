@@ -10,6 +10,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
+import { BITBUCKET, GH_VOLUMES, useAccount, WORK } from './helpers/accounts.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -44,7 +45,7 @@ describe('runtime adapters for M4 and M5', () => {
   describe('RuntimeSource and RuntimeExec (M4)', () => {
     it('lists running containers with their projects and login volumes', async () => {
       const pid = id('sample-notes');
-      ctx.store.patch(pid, { account: 'work' });
+      useAccount(ctx, pid, WORK);
       await ctx.runtime.ensureRunning(pid);
       const list = await ctx.runtimeMonitor.list();
       expect(list).toEqual([
@@ -52,7 +53,7 @@ describe('runtime adapters for M4 and M5', () => {
           id: 'acc-dev-sample-notes',
           label: 'acc-dev-sample-notes',
           projects: [{ projectId: pid, cwd: '/workspaces/sample-notes' }],
-          volumes: { gcloud: 'gcloud-config', gh: 'gh-config-work' },
+          volumes: { gcloud: 'gcloud-config', gh: GH_VOLUMES.work },
         },
       ]);
       fake.find('acc-dev-sample-notes')!.State.Running = false;
@@ -115,11 +116,7 @@ describe('runtime adapters for M4 and M5', () => {
       const adapter = new RuntimeTaskAdapter(ctx.runtime);
       const pid = id('sample-notes');
       await expect(adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list'])).rejects.toBeInstanceOf(UnavailableError);
-      ctx.store.patch(pid, { account: 'work' });
-      ctx.settings.set('accounts.identities', {
-        ...ctx.settings.get('accounts.identities'),
-        work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
-      });
+      useAccount(ctx, pid, WORK);
       const r = await adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list']);
       expect(r.exitCode).toBe(0);
       const call = fake.calls[fake.calls.length - 1]!;
@@ -128,12 +125,11 @@ describe('runtime adapters for M4 and M5', () => {
       expect(call.args[call.args.indexOf('-w') + 1]).toBe('/workspaces/sample-notes');
     });
 
-    it('refuses to run gh with a placeholder login (milestone M23, upgrade safety)', async () => {
+    it('refuses to run gh for a project whose account is not on GitHub', async () => {
       const adapter = new RuntimeTaskAdapter(ctx.runtime);
       const pid = id('sample-notes');
-      ctx.store.patch(pid, { account: 'work' });
-      // No identity was configured, so the account still has the ship-time placeholder login.
-      await expect(adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list'])).rejects.toThrow(/placeholder/);
+      useAccount(ctx, pid, BITBUCKET);
+      await expect(adapter.run(ctx.store.get(pid)!, ['gh', 'issue', 'list'])).rejects.toBeInstanceOf(UnavailableError);
     });
   });
 

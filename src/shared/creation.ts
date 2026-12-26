@@ -1,12 +1,13 @@
 // Project creation and project settings types that the server and the
 // browser share (spec sections 6.11 and 6.12, items 4 and 5).
+import type { RemoteKind } from './account-model.js';
 import type { AccAddon, AccTemplate } from './runtime.js';
 import type { DetectedProvider, ProviderSetting } from './providers.js';
 
 export type { ProviderSetting } from './providers.js';
 
-/** The remote choices in spec section 6.11, item 1. Milestone M19 added Bitbucket, which only work projects may use. */
-export type CreationRemote = 'nas' | 'github-personal' | 'github-work' | 'bitbucket';
+/** The remote choices in spec section 6.11, item 1. The project's version-control account must be of the same kind (Phase 8 spec section 5.4, item 2). */
+export type CreationRemote = 'nas' | 'github' | 'bitbucket';
 
 /** The creation form (spec section 6.11, item 1). */
 export interface CreationForm {
@@ -17,7 +18,10 @@ export interface CreationForm {
   /** Extra instructions for CLAUDE.md. */
   instructions?: string | null;
   kind: 'code' | 'topic';
-  account: 'personal' | 'work';
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
   remote: CreationRemote;
   template?: AccTemplate | 'none' | null;
   addons?: AccAddon[];
@@ -79,6 +83,8 @@ export interface CreationPreview {
   warnings: string[];
   /** Problems that stop creation. */
   problems: string[];
+  suggestedVcAccountId: string | null;
+  remoteKind: RemoteKind;
   /** Creation needs the key of the preview that Dave saw. */
   planKey: string;
 }
@@ -221,8 +227,10 @@ export interface ProjectSettingsView {
   ownProvider: DetectedProvider | null;
   /** ACC's current default Vertex project ID and region, for the "default provider" hint (spec section 6.14, item 2). */
   defaultProvider: { projectId: string; region: string };
-  account: 'personal' | 'work' | 'none';
-  githubLogin: string | null;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
   remote: string | null;
   runtime: { choice: 'devcontainer' | 'acc' | null; template: string | null; addons: string[] };
   rules: ProjectRule[];

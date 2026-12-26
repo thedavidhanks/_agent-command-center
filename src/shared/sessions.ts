@@ -25,6 +25,43 @@ export interface ModelUsageTotals {
   costUsd: number;
 }
 
+/**
+ * A conversation's permission mode (spec section 6.7, item 16). The values are
+ * the Agent SDK's own names. The app shows `default` as Manual.
+ */
+export type PermissionMode = 'acceptEdits' | 'plan' | 'default' | 'auto';
+
+/** The order in which Shift+Tab goes through the modes. */
+export const PERMISSION_MODES: readonly PermissionMode[] = ['acceptEdits', 'plan', 'default', 'auto'];
+
+export const DEFAULT_PERMISSION_MODE: PermissionMode = 'acceptEdits';
+
+export const PERMISSION_MODE_LABEL: Record<PermissionMode, string> = {
+  acceptEdits: 'Accept edits',
+  plan: 'Plan',
+  default: 'Manual',
+  auto: 'Auto',
+};
+
+/**
+ * Whether Claude Code offers auto mode for a model. Claude 4.6 and later have
+ * it, and Claude 4.5 and earlier do not. A probe of Claude Code confirmed this
+ * on 2026-12-26. Claude Code also accepts auto for a model ID that it does not
+ * know, so any other ID counts as able.
+ */
+export function modelHasAutoMode(model: string | null): boolean {
+  const id = model ?? '';
+  if (/claude-(?:\d|instant)/.test(id)) return false; // The older name order, such as claude-3-5-sonnet.
+  const m = /claude-[a-z]+-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(id);
+  if (!m) return true;
+  const major = Number(m[1]);
+  return major > 4 || (major === 4 && Number(m[2] ?? 0) >= 6);
+}
+
+export function isPermissionMode(v: unknown): v is PermissionMode {
+  return typeof v === 'string' && (PERMISSION_MODES as readonly string[]).includes(v);
+}
+
 export interface Conversation {
   id: number;
   projectId: number;
@@ -36,6 +73,9 @@ export interface Conversation {
   cwd: string | null;
   state: ConversationState;
   model: string | null;
+  permissionMode: PermissionMode;
+  /** The modes that the conversation's model offers. A model without auto mode leaves it out. */
+  permissionModes: PermissionMode[];
   title: string | null;
   firstPrompt: string | null;
   totals: ConversationTotals;
@@ -146,6 +186,8 @@ declare module './events.js' {
   interface ServerEventMap {
     'conversation.created': { conversation: Conversation };
     'conversation.message': { conversationId: number; message: ConversationMessage };
+    /** The permission mode changed, by Dave or by Claude Code (spec section 6.7, item 16). */
+    'conversation.mode': { conversationId: number; permissionMode: PermissionMode; permissionModes: PermissionMode[] };
     'conversation.usage': {
       conversationId: number;
       totals: ConversationTotals;

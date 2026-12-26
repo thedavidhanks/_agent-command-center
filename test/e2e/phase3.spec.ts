@@ -5,7 +5,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { clearAlerts, expectAccessible, fixtureWorkspace, portOf, projectId, writeFixture } from './helpers.js';
+import { asanaAccount, ensureAccount, clearAlerts, expectAccessible, fixtureWorkspace, homeAccount, portOf, projectId, removeAccount, setAccounts, writeFixture } from './helpers.js';
 
 interface FakeCall {
   kind: string;
@@ -16,19 +16,6 @@ interface FakeCall {
 
 async function fakeCalls(request: APIRequestContext): Promise<FakeCall[]> {
   return ((await (await request.get('/__e2e/calls')).json()) as { calls: FakeCall[] }).calls;
-}
-
-/** Saves the work Asana token and workspace, and gives the project the work account. */
-async function connectAsana(request: APIRequestContext, pid: number): Promise<void> {
-  expect((await request.put('/api/settings/asana/work', { data: { token: 'asana-test-work-token' } })).ok()).toBeTruthy();
-  expect((await request.put('/api/settings/asana/work/workspace', { data: { workspaceGid: '1001' } })).ok()).toBeTruthy();
-  expect((await request.patch(`/api/projects/${pid}`, { data: { account: 'work' } })).ok()).toBeTruthy();
-}
-
-async function ensureNasKey(request: APIRequestContext): Promise<void> {
-  const r = await request.get('/api/settings/nas');
-  const { key } = (await r.json()) as { key: { exists: boolean } };
-  if (!key.exists) expect((await request.post('/api/settings/nas/key', { data: {} })).status()).toBe(201);
 }
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
@@ -107,6 +94,7 @@ test('Dave creates, validates, and deletes a permission bundle', async ({ page }
 });
 
 test('The new project page previews everything and creates a GitHub project after the repo confirm', async ({ page, request }) => {
+  const home = await homeAccount(request);
   await page.goto('/');
   await page.getByRole('main').getByRole('link', { name: 'New project' }).click();
   await expect(page).toHaveURL(/\/projects\/new$/);
@@ -114,10 +102,10 @@ test('The new project page previews everything and creates a GitHub project afte
 
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read and notes on each one.');
-  // A personal project can't pick the work GitHub, and Salesforce and Bitbucket need work.
-  await expect(page.getByRole('radio', { name: /GitHub work/ })).toBeDisabled();
+  // Only a project with a Bitbucket account can use the Bitbucket login.
+  await page.getByRole('radio', { name: /^GitHub/ }).check();
   await expect(page.getByRole('checkbox', { name: /Bitbucket login/ })).toBeDisabled();
-  await page.getByRole('radio', { name: /GitHub personal/ }).check();
+  await page.getByRole('combobox', { name: 'Version control account' }).selectOption(home.id);
   await page.getByLabel('Template').selectOption('node');
   await page.getByRole('checkbox', { name: /impeccable/ }).check();
   await page.getByRole('checkbox', { name: /read-only/ }).check();
@@ -159,14 +147,16 @@ test('The new project page previews everything and creates a GitHub project afte
 });
 
 test('A stale creation plan shows the new preview instead of creating', async ({ page, request, baseURL }) => {
-  await ensureNasKey(request);
+  const home = await homeAccount(request);
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Garden journal');
   await page.getByLabel('Description').fill('Planting dates and harvest notes.');
+  await page.getByRole('radio', { name: /^GitHub/ }).check();
+  await page.getByRole('combobox', { name: 'Version control account' }).selectOption(home.id);
   await page.getByTestId('show-preview').click();
   const create = page.getByTestId('create-project');
-  await expect(create).toHaveText(/^Create projects\/garden-journal: write 3 files, commit, create the NAS repo/);
-  await expect(page.getByTestId('github-confirm')).toHaveCount(0);
+  await expect(create).toHaveText(/^Create projects\/garden-journal: write 3 files, commit, create the private GitHub repo octo-home\/garden-journal/);
+  await page.getByTestId('github-confirm').getByRole('textbox').fill('octo-home/garden-journal');
 
   // Someone makes the folder after Dave saw the preview.
   writeFixture(portOf(baseURL), '_agent-command-center/projects/garden-journal', { 'notes.md': 'made by hand\n' });
@@ -245,7 +235,7 @@ test('Dave adds an ACC project rule and copies it for CLAUDE.md', async ({ page,
 
 test('The Asana picker fills the start form and the first message', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
-  await connectAsana(request, pid);
+  await setAccounts(request, pid, { asanaAccountId: (await asanaAccount(request)).id });
   await page.goto(`/projects/${pid}`);
   await page.getByRole('button', { name: 'Pick an Asana task' }).click();
   const picker = page.getByTestId('asana-picker');
@@ -269,48 +259,104 @@ test('The Asana picker fills the start form and the first message', async ({ pag
   expect(calls.filter((c) => c.kind === 'asana').every((c) => c.url?.startsWith('https://app.asana.com/api/1.0/'))).toBe(true);
 });
 
-test('A project with the account none explains why the Asana picker is empty', async ({ page, request }) => {
+test('A project without an Asana account explains why the Asana picker is empty', async ({ page, request }) => {
   const pid = await projectId(request, 'demo-app');
+  await setAccounts(request, pid, { asanaAccountId: null });
   await page.goto(`/projects/${pid}`);
   await page.getByRole('button', { name: 'Pick an Asana task' }).click();
-  await expect(page.getByTestId('asana-error')).toContainText('has the account "none"');
-  await expect(page.getByTestId('asana-error').getByRole('link', { name: 'Set its account in project settings' })).toBeVisible();
+  await expect(page.getByTestId('asana-error')).toContainText('This project has no Asana account');
+  await expect(page.getByTestId('asana-error').getByRole('link', { name: 'Pick one in the project settings' })).toBeVisible();
 });
 
-test('Settings shows the NAS key, the failed test with setup steps, and the Asana tokens', async ({ page }) => {
-  await page.goto('/settings');
-  const nas = page.getByTestId('nas-section');
-  await expect(nas.getByLabel('Host')).toHaveValue('your-nas-host');
-  const generate = nas.getByRole('button', { name: 'Generate the key' });
-  if (await generate.isVisible()) await generate.click();
-  await expect(nas.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519 ');
-  await expect(nas.getByRole('button', { name: 'Copy the public key' })).toBeVisible();
-  await nas.getByRole('button', { name: 'Test connection' }).click();
-  const result = nas.getByTestId('nas-test');
-  await expect(result).toContainText('ACC could not sign in to your-nas-user@your-nas-host over SSH.');
-  await expect(result.locator('.setup-steps li').first()).toContainText('Open DSM on the Synology');
+test('Dave adds a NAS account with its key, and a failed check lists the setup steps', async ({ page, request }) => {
+  await removeAccount(request, 'Attic NAS');
+  await page.goto('/settings#accounts');
+  const nas = page.getByTestId('accounts-nas');
+  await nas.getByRole('button', { name: /^Add a/ }).click();
+  const form = nas.getByTestId('account-form-nas');
+  await form.getByLabel('Host').fill('nas.example.invalid');
+  await form.getByLabel('SSH user').fill('builder');
+  await form.getByLabel('Base path').fill('/volume1/git');
+  await form.getByLabel('Commit name').fill('Test Person');
+  await form.getByLabel('Commit email').fill('builder@example.invalid');
+  await form.getByLabel('Label').fill('Attic NAS');
+  await form.getByRole('button', { name: 'Add the NAS account' }).click();
+  const mine = nas.getByRole('listitem', { name: 'Attic NAS', exact: true });
+  await mine.getByRole('button', { name: 'Generate the key' }).click();
+  await expect(mine.getByLabel('Public key', { exact: true })).toContainText('ssh-ed25519 ');
+  await mine.getByRole('button', { name: 'Read the host key' }).click();
+  await mine.getByRole('button', { name: 'Trust this key' }).click();
+  await expect(mine).toContainText('ACC now trusts the NAS host key');
+  await mine.getByRole('button', { name: 'Check now' }).click();
+  await expect(mine.locator('.tag')).toHaveText('check failed');
+  await expect(mine).toContainText('Open DSM on the Synology');
+  await bothSchemes(page, 'Settings with a failed NAS check');
+  await removeAccount(request, 'Attic NAS');
+});
 
-  const personal = page.getByTestId('asana-personal');
-  await personal.getByLabel('Personal Asana token').fill('asana-test-personal-token');
-  await personal.getByRole('button', { name: 'Save the token' }).click();
-  await expect(personal.getByRole('status')).toHaveText('ACC saved the token and uses the workspace Home.');
-  // The field never shows the saved token again.
-  await expect(personal.getByLabel('Personal Asana token')).toHaveValue('');
-  await expect(personal).toContainText('token saved');
-  await expect(page.locator('body')).not.toContainText('asana-test-personal-token');
+test('A NAS whose host key changed works again after Dave forgets the old key and trusts the new one', async ({ page, request }) => {
+  await removeAccount(request, 'Attic NAS');
+  const fakes = (data: object) => request.post('/__e2e/fakes', { data });
+  await fakes({ sshTest: 'ok', hostKey: 'first' });
+  const { id } = await ensureAccount(request, {
+    kind: 'nas', label: 'Attic NAS', host: 'nas.example.invalid', user: 'builder', port: 22, basePath: '/volume1/git',
+    commitName: 'Test Person', commitEmail: 'builder@example.invalid',
+  });
+  await request.post(`/api/accounts/${id}/nas-key`, { data: {} });
+  const { scanned } = (await (await request.get(`/api/accounts/${id}/host-key`)).json()) as { scanned: { fingerprint: string } };
+  expect((await request.post(`/api/accounts/${id}/host-key`, { data: { fingerprint: scanned.fingerprint } })).ok()).toBeTruthy();
+  await request.post(`/api/accounts/${id}/check`);
 
-  const work = page.getByTestId('asana-work');
-  await work.getByLabel('Work Asana token').fill('asana-test-work-token');
-  await work.getByRole('button', { name: 'Save the token' }).click();
-  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Example TSS sandbox' });
-  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Example TSS sandbox.');
-  await work.getByRole('button', { name: 'Test', exact: true }).click();
-  await expect(work.getByRole('status')).toContainText('Jane Example');
-  await expect(page.getByTestId('github-section')).toContainText('Login volumes for ACC containers');
-  await bothSchemes(page, 'Settings with the NAS test');
-  // The test listed the workspaces again, so Dave can switch back here.
-  await work.getByLabel('Workspace for the work account').selectOption({ label: 'Example University' });
-  await expect(work.getByRole('status')).toHaveText('The work account now uses the workspace Example University.');
+  await page.goto('/settings#accounts');
+  const mine = page.getByTestId('accounts-nas').getByRole('listitem', { name: 'Attic NAS', exact: true });
+  await expect(mine.locator('.tag')).toHaveText('check passed');
+  await fakes({ hostKey: 'changed' });
+  await mine.getByText('SSH key and host key').click();
+  const read = mine.getByRole('button', { name: 'Read the host key' });
+  await read.click();
+  await expect(mine).toContainText('The NAS host key changed.');
+  await mine.getByRole('button', { name: 'Forget the trusted key' }).click();
+  await expect(mine).toContainText('can\u2019t sign in to this NAS until you trust a host key again');
+  await bothSchemes(page, 'The question before ACC forgets a host key');
+  await mine.getByRole('button', { name: 'Forget the key' }).click();
+  await expect(mine).toContainText('ACC forgot the host key.');
+  await expect(mine.locator('.tag')).toHaveText('not checked');
+  await expect(read).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await mine.getByRole('button', { name: 'Trust this key' }).click();
+  await expect(mine).toContainText('ACC now trusts the NAS host key');
+  await mine.getByRole('button', { name: 'Check now' }).click();
+  await expect(mine.locator('.tag')).toHaveText('check passed');
+  await fakes({ sshTest: 'fail', hostKey: 'first' });
+  await removeAccount(request, 'Attic NAS');
+});
+
+test('Dave adds Asana accounts, picks a workspace, and the token never comes back', async ({ page, request }) => {
+  await removeAccount(request, 'Home tasks');
+  await removeAccount(request, 'Sandbox tasks');
+  await page.goto('/settings#accounts');
+  const asana = page.getByTestId('accounts-asana');
+  const add = async (label: string, token: string) => {
+    await asana.getByRole('button', { name: /^Add an/ }).click();
+    const form = asana.getByTestId('account-form-asana');
+    await form.getByLabel('Personal access token').fill(token);
+    await form.getByLabel('Label').fill(label);
+    await form.getByRole('button', { name: 'Add the Asana account' }).click();
+    return asana.getByRole('listitem', { name: label, exact: true });
+  };
+  // A token that sees one workspace uses it at once.
+  const home = await add('Home tasks', 'asana-test-personal-token');
+  await expect(home.locator('.tag')).toHaveText('check passed');
+  // A token that sees more asks for one.
+  const sandbox = await add('Sandbox tasks', 'asana-test-work-token');
+  await sandbox.getByLabel('Asana workspace').selectOption({ label: 'Example TSS sandbox' });
+  await expect(sandbox.locator('.tag')).toHaveText('check passed');
+  await expect(sandbox).toContainText('1002');
+  expect(await (await request.get('/api/accounts')).text()).not.toMatch(/asana-test-(personal|work)-token/);
+  await expect(page.locator('body')).not.toContainText('asana-test-work-token');
+  await removeAccount(request, 'Home tasks');
+  await removeAccount(request, 'Sandbox tasks');
 });
 
 test('The catalog, new project, and project settings pages pass axe in light and dark mode', async ({ page, request }) => {

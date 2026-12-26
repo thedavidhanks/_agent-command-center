@@ -19,6 +19,7 @@ import type {
   RuntimeStatus,
 } from '../../shared/runtime.js';
 import type { Project } from '../../shared/types.js';
+import { AccountsStore, displayNameOf, type VcAccount } from '../accounts/store.js';
 import { PROVIDER_VARS } from '../../shared/providers.js';
 import type { Instance } from '../config.js';
 import type { Db } from '../db/index.js';
@@ -33,6 +34,7 @@ import {
   LABELS,
   TARGETS,
   VSCODE_USER,
+  loginMount,
   gitSupportsRelativeWorktrees,
   type VolumeNames,
 } from './constants.js';
@@ -104,8 +106,6 @@ export interface RuntimeManagerOptions {
   volumes?: VolumeNames;
   /** Provider variables for the default provider (spec section 6.14, item 2). */
   providerDefaults: () => Record<string, string>;
-  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
-  identities: () => Record<'personal' | 'work', { login: string; name: string; email: string }>;
   /** Labels added to every container and image ACC creates, such as acc.test=true. */
   extraLabels?: Record<string, string>;
   network?: string | null;
@@ -136,13 +136,19 @@ export class RuntimeManager {
   readonly store: RuntimeStore;
   readonly volumes: VolumeNames;
   readonly docker: Docker;
+  /** The accounts and their login volumes (Phase 8 spec section 5). */
+  private readonly accounts: AccountsStore;
   private readonly inFlight = new Map<number, Promise<RuntimeHandle>>();
+  /** Removals of a container that still holds an old account's login. A start waits for them. */
+  private readonly dropping = new Map<number, Promise<boolean>>();
   private readonly active = new Map<number, Set<string>>();
   private timer: NodeJS.Timeout | null = null;
   private sweeping = false;
+  private runnerBuild: Promise<void> | null = null;
 
   constructor(private readonly opts: RuntimeManagerOptions) {
     this.store = new RuntimeStore(opts.db);
+    this.accounts = new AccountsStore(opts.db);
     this.volumes = opts.volumes ?? DEFAULT_VOLUMES;
     this.docker = opts.docker;
   }
@@ -187,6 +193,11 @@ export class RuntimeManager {
     const p = this.ensureRunningNow(projectId).finally(() => this.inFlight.delete(projectId));
     this.inFlight.set(projectId, p);
     return p;
+  }
+
+  /** Whether a start of the project's container is under way. Every caller of that start shares its container. */
+  isStarting(projectId: number): boolean {
+    return this.inFlight.has(projectId);
   }
 
   /** Returns a handle when the container already runs, without starting anything. */
@@ -257,6 +268,34 @@ export class RuntimeManager {
     await this.docker.remove(info.id);
     this.setState(projectId, 'acc', 'missing', name);
     return { removed: true, name };
+  }
+
+  /**
+   * Removes the project's ACC container when it still mounts the login volume
+   * of an account that the project no longer uses (Phase 8 spec section 5.2,
+   * item 1). It leaves a container that VS Code may be attached to.
+   * ensureRunning() then refuses that container while it still holds the old
+   * login. A start that is under way reads the new account itself.
+   */
+  dropAccContainer(projectId: number, login: string): Promise<boolean> {
+    const p = this.dropNow(projectId, login).finally(() => {
+      if (this.dropping.get(projectId) === p) this.dropping.delete(projectId);
+    });
+    this.dropping.set(projectId, p);
+    return p;
+  }
+
+  private async dropNow(projectId: number, login: string): Promise<boolean> {
+    if (this.isStarting(projectId)) return false;
+    const info = await this.docker.inspect(accContainerName(this.opts.instance, this.project(projectId).slug));
+    if (!info || !info.mounts.some((m) => m.type === 'volume' && m.name === login)) return false;
+    const rec = this.store.get(projectId);
+    if (info.running && (rec === null || !this.startedByAcc(rec, info) || this.activeCount(projectId) > 0)) return false;
+    this.assertOwnAccContainer(info);
+    if (info.labels[LABELS.projectId] !== String(projectId)) return false;
+    await this.docker.remove(info.id);
+    this.setState(projectId, 'acc', 'missing', info.name);
+    return true;
   }
 
   /** The name of the project's ACC container. */
@@ -359,7 +398,7 @@ export class RuntimeManager {
     const project = this.project(projectId);
     const unique = [...new Set(addons)];
     try {
-      validateChoice(template, unique, project.account);
+      validateChoice(template, unique);
     } catch (err) {
       throw new RuntimeError((err as Error).message, null, 400);
     }
@@ -390,7 +429,8 @@ export class RuntimeManager {
       throw new RuntimeError((err as Error).message, 'Change the template or add-ons on the project page.', 409);
     }
     const def = this.definitionFor(project);
-    const ghVolume = plan.mounts.find((m) => m.target === TARGETS.gh);
+    const account = this.accountOf(project);
+    const login = loginMount(account);
     const nested = plan.mounts.filter((m) => m.type === 'volume' && m.source === null).length;
     const what = def.template ? `the ${def.template} template` : 'the base image';
     const extras = def.addons.length > 0 ? ` with the ${def.addons.join(' and ')} add-on${def.addons.length > 1 ? 's' : ''}` : '';
@@ -398,9 +438,11 @@ export class RuntimeManager {
       'ACC stores the choice in its own database. It changes no file in the repo.',
       `New conversations run in the container ${plan.name}. ACC builds it from ${what}${extras}.`,
       `The container mounts only the project folder at ${plan.workspaceFolder}, the shared Claude and gcloud volumes, and the host's global CLAUDE.md read-only.`,
-      ghVolume?.source
-        ? `It mounts only the GitHub login volume ${ghVolume.source}, which holds the ${project.account} account.`
-        : 'It mounts no GitHub login volume, because the project has the account "none".',
+      account && login
+        ? `It mounts only the login volume ${login.volume}, which belongs to the account ${displayNameOf(account)}. It mounts no other account's login.`
+        : account
+          ? `It mounts no login volume, because the account ${displayNameOf(account)} is a NAS account and its key stays in ACC.`
+          : (project.accountProblem ?? 'It mounts no login volume, because the project has no version control account.'),
       ...(nested > 0 ? [`It hides ${nested === 1 ? 'one nested project folder' : `${nested} nested project folders`} behind empty volumes.`] : []),
       "The repo's dev container keeps running. ACC does not stop it or change it.",
       'Conversations that already run stay in the container where they started.',
@@ -416,8 +458,8 @@ export class RuntimeManager {
       mounts: plan.mounts.map((m) => ({ type: m.type, source: m.source, target: m.target, readonly: m.readonly, purpose: m.purpose })),
       envNames: Object.keys(plan.env).sort(),
       sentences,
-      // A sentence above already says when the project has no GitHub account.
-      notes: plan.notes.filter((n) => !(project.account === 'none' && /GitHub/.test(n))),
+      // A sentence above already says why there is no login volume.
+      notes: login ? plan.notes : plan.notes.filter((n) => !/gets no login/.test(n)),
     };
   }
 
@@ -504,8 +546,13 @@ export class RuntimeManager {
     return { ...(this.opts.extraLabels ?? {}) };
   }
 
-  /** Builds the acc-runner base image (spec section 6.4, item 3). */
-  async buildRunner(): Promise<void> {
+  /** Builds the acc-runner base image (spec section 6.4, item 3). Calls that overlap share one build. */
+  buildRunner(): Promise<void> {
+    this.runnerBuild ??= this.buildRunnerNow().finally(() => (this.runnerBuild = null));
+    return this.runnerBuild;
+  }
+
+  private async buildRunnerNow(): Promise<void> {
     const dockerfile = path.join(this.opts.runnerContextDir, 'Dockerfile');
     if (!existsSync(dockerfile)) throw new RuntimeError(`The acc-runner Dockerfile is missing at ${dockerfile}.`);
     const args = ['build', '--tag', this.opts.baseImage, '--label', `${LABELS.kind}=acc-runner`];
@@ -531,6 +578,7 @@ export class RuntimeManager {
       throw err;
     }
     const before = this.store.get(projectId);
+    await this.dropping.get(projectId)?.catch(() => false);
     try {
       const handle = kind === 'devcontainer' ? await this.ensureDevcontainer(project) : await this.ensureAcc(project);
       this.store.update(projectId, { lastActivityAt: new Date(this.now()).toISOString() });
@@ -640,9 +688,9 @@ export class RuntimeManager {
       probe,
       mounts: info.mounts,
       env: info.env,
-      account: project.account,
+      account: this.accountOf(project),
       volumes: this.volumes,
-      githubLogins: Object.fromEntries(Object.entries(this.opts.identities()).map(([k, v]) => [k, v.login])) as Record<'personal' | 'work', string>,
+      loginVolumes: this.loginVolumes(),
       accDefinition,
       containerClaudeMd: await readContainerClaudeMd(this.docker, info.id, remoteUser),
       hostClaudeMd: readTextOrNull(path.join(this.opts.localClaudeDir, 'CLAUDE.md')),
@@ -660,10 +708,10 @@ export class RuntimeManager {
    * project in the creation form (spec section 6.11, item 3). It writes
    * nothing. Returns null when the choice needs no definition files.
    */
-  previewNewDefinition(slug: string, account: Project['account'], template: AccTemplate | null, addons: AccAddon[]): DefinitionPreview | null {
+  previewNewDefinition(slug: string, template: AccTemplate | null, addons: AccAddon[]): DefinitionPreview | null {
     const unique = [...new Set(addons)];
     try {
-      validateChoice(template, unique, account);
+      validateChoice(template, unique);
     } catch (err) {
       throw new RuntimeError((err as Error).message, null, 400);
     }
@@ -697,7 +745,8 @@ export class RuntimeManager {
     const image = usesBaseImageOnly(def) ? this.opts.baseImage : accImageTag(this.opts.instance, project.slug);
     return planAccContainer({
       instance: this.opts.instance,
-      project: { id: project.id, slug: project.slug, hostPath: project.hostPath, volumeName: project.volumeName, account: project.account },
+      project: { id: project.id, slug: project.slug, hostPath: project.hostPath, volumeName: project.volumeName },
+      account: this.accountOf(project),
       nestedRelPaths: this.nestedRelPaths(project),
       hostUserProfile: this.opts.hostUserProfile,
       hostFiles: {
@@ -705,7 +754,6 @@ export class RuntimeManager {
         styleExamples: existsSync(path.join(this.opts.localClaudeDir, 'style-examples.md')),
       },
       volumes: this.volumes,
-      identities: this.opts.identities(),
       definition: def,
       providerEnv: this.providerEnv(project.id),
       image,
@@ -781,12 +829,12 @@ export class RuntimeManager {
     return r.code === 0 ? r.stdout.trim() : '';
   }
 
-  private async ensureAcc(project: Project): Promise<RuntimeHandle> {
+  private async ensureAcc(project: Project, attempt = 1): Promise<RuntimeHandle> {
     const projectId = project.id;
     this.setState(projectId, 'acc', 'starting', null);
     const def = this.definitionFor(project);
     try {
-      validateChoice(def.template, def.addons, project.account);
+      validateChoice(def.template, def.addons);
     } catch (err) {
       throw new RuntimeError((err as Error).message, 'Change the template or add-ons on the project page.', 400);
     }
@@ -804,6 +852,15 @@ export class RuntimeManager {
           await this.docker.remove(info.id);
           info = null;
         } else {
+          // A container that still holds another account's login must not serve
+          // this project (Phase 8 spec section 5.2, item 1).
+          const foreign = this.foreignLogin(info, this.project(projectId));
+          if (foreign) {
+            throw new RuntimeError(
+              `The container ${info.name} still mounts ${foreign.name}, which is not the login of this project's account.`,
+              'Stop the conversations in the container, or close VS Code if it is attached. Then stop the container, and ACC makes a new one with the right login.',
+            );
+          }
           this.store.update(projectId, { hint: "The container's settings changed. ACC applies them after the container stops." });
         }
       }
@@ -841,6 +898,18 @@ export class RuntimeManager {
       lastError: null,
       ...(keepHint ? {} : { hint: null }),
     });
+    // The account or the remote may have changed while Docker worked. The
+    // container then holds the wrong login, so no caller may get it. Another
+    // round replaces it. Nothing after this check waits.
+    const current = this.project(projectId);
+    const own = loginMount(this.accountOf(current))?.volume;
+    const lacksOwn = startedNow && own !== undefined && !info.mounts.some((m) => m.name === own);
+    if (lacksOwn || this.foreignLogin(info, current)) {
+      this.log('the account changed while the container started, so ACC starts it again', { projectId, container: info.name });
+      if (attempt < 3) return this.ensureAcc(current, attempt + 1);
+      if (startedNow) await this.docker.remove(info.id);
+      throw new RuntimeError("The project's account kept changing while its container started.", 'Start the container again.');
+    }
     this.publishState(projectId, 'acc', 'running', info.name, null, null);
     return this.handleFrom(this.store.get(projectId)!, info);
   }
@@ -896,13 +965,35 @@ export class RuntimeManager {
   // Helpers
   // ---------------------------------------------------------------------
 
-  /** The GitHub login and commit identity of each account, from Settings (milestone M23). */
-  identities(): Record<'personal' | 'work', { login: string; name: string; email: string }> {
-    return this.opts.identities();
+  /** The version-control account that the project may use. An account that no longer fits the remote counts as none. */
+  accountOf(project: Pick<Project, 'vcAccountId' | 'accountProblem'>): VcAccount | null {
+    return project.accountProblem ? null : this.accounts.vc(project.vcAccountId);
+  }
+
+  /** The project's account as the database holds it now, and why the project can't use it. */
+  currentAccount(projectId: number): { account: VcAccount | null; problem: string | null } {
+    const project = this.project(projectId);
+    return { account: this.accountOf(project), problem: project.accountProblem };
+  }
+
+  /** A login in the container that is not the project's own, or null. */
+  private foreignLogin(info: ContainerInfo, project: Project): ContainerInfo['mounts'][number] | null {
+    const own = loginMount(this.accountOf(project))?.volume;
+    return info.mounts.find((m) => m.type === 'volume' && m.name !== null && m.name !== own && this.isLoginVolume(m)) ?? null;
+  }
+
+  /** The volumes that hold one account's login each, plus ACC's own shared one. */
+  private loginVolumes(): string[] {
+    return [...this.accounts.vcAccounts().flatMap((a) => loginMount(a)?.volume ?? []), this.volumes.ghShared];
+  }
+
+  /** Whether a mount carries a login. The target counts too, because the account behind the volume may be gone. */
+  private isLoginVolume(m: ContainerInfo['mounts'][number]): boolean {
+    return m.destination === TARGETS.gh || m.destination === TARGETS.bitbucket || (m.name !== null && this.loginVolumes().includes(m.name));
   }
 
   private githubLogins(): string[] {
-    return Object.values(this.opts.identities()).map((i) => i.login);
+    return this.accounts.vcAccounts().flatMap((a) => (a.kind === 'github' ? [a.identifier] : []));
   }
 
   private handleFrom(rec: RuntimeRecord, info: ContainerInfo, providerEnv?: Record<string, string>): RuntimeHandle {

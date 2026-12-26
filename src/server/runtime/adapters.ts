@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
 import '../../shared/tasks.js';
 import type { Project } from '../../shared/types.js';
-import { requireRealLogin } from '../accounts/identity-settings.js';
+import { displayNameOf, type VcAccount } from '../accounts/store.js';
 import type { AuthModule } from '../auth/index.js';
 import type { ExecOptions, ExecResult, MonitoredRuntime, RuntimeExec, RuntimeSource } from '../auth/runtime-exec.js';
 import { UnavailableError } from '../git/errors.js';
@@ -112,17 +112,13 @@ export class RuntimeMonitorAdapter implements RuntimeSource, RuntimeExec {
 export const GH_AS_ACCOUNT_SCRIPT =
   'tok=$(gh auth token --hostname github.com --user "$1" 2>/dev/null) || { echo "gh has no login for $1 in this container." >&2; exit 4; }; shift; GH_TOKEN="$tok" exec "$@"';
 
-export function ghAsAccount(
-  project: Project,
-  argv: string[],
-  identities: Record<'personal' | 'work', { login: string; name: string; email: string }>,
-): string[] {
-  if (project.account === 'none') {
-    throw new UnavailableError('This project uses no GitHub account, so ACC does not run gh for it. Set its account on the project page.');
+export function ghAsAccount(account: VcAccount | null, argv: string[], problem: string | null = null): string[] {
+  if (account?.kind !== 'github') {
+    if (problem) throw new UnavailableError(problem);
+    const why = account ? `The account "${displayNameOf(account)}" is not a GitHub account` : 'This project has no version control account';
+    throw new UnavailableError(`${why}, so ACC does not run gh for it. A project with a GitHub remote can get a GitHub account on its settings page.`);
   }
-  const login = identities[project.account].login;
-  requireRealLogin(login, project.account, 'Running gh for this project');
-  return ['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', login, ...argv];
+  return ['sh', '-c', GH_AS_ACCOUNT_SCRIPT, 'acc-gh', account.identifier, ...argv];
 }
 
 /**
@@ -160,14 +156,19 @@ export class RuntimeTaskAdapter implements RuntimeGitProbe, CommandExecutor {
   }
 
   async run(project: Project, argv: string[], opts: TaskCommandExecutorOptions = {}): Promise<TaskCommandResult> {
-    const command = argv[0] === 'gh' ? ghAsAccount(project, argv, this.runtime.identities()) : argv;
+    const command = () => {
+      const { account, problem } = this.runtime.currentAccount(project.id);
+      return argv[0] === 'gh' ? ghAsAccount(account, argv, problem) : argv;
+    };
+    // A project without a GitHub account needs no container to learn that.
+    command();
     let handle;
     try {
       handle = await this.runtime.ensureRunning(project.id);
     } catch (err) {
       throw new UnavailableError(`The project's container is not ready: ${(err as Error).message}`);
     }
-    const r = await this.runtime.exec(handle, command, {
+    const r = await this.runtime.exec(handle, command(), {
       cwd: opts.cwd,
       env: opts.env,
       input: opts.input,

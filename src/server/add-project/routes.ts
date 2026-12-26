@@ -21,7 +21,8 @@ function sendError(err: FastifyError | Error, reply: FastifyReply) {
   return reply.code(500).send({ error: err.message });
 }
 
-const ACCOUNT = { type: 'string', enum: ['personal', 'work', 'none'] } as const;
+// An account ID, or null for none (Phase 8 spec section 5.4).
+const ACCOUNT = { type: ['string', 'null'], maxLength: 40 } as const;
 // The same shape as the project settings page's provider PUT body (spec section 6.14, item 1).
 const MODEL_PROVIDER = {
   type: 'object',
@@ -34,8 +35,8 @@ const MODEL_PROVIDER = {
     model: { type: ['string', 'null'], maxLength: 100 },
   },
 } as const;
-const folderProps = { path: { type: 'string', maxLength: 1000 }, account: ACCOUNT, modelProvider: MODEL_PROVIDER } as const;
-const cloneProps = { url: { type: 'string', maxLength: 500 }, account: ACCOUNT, slug: { type: ['string', 'null'], maxLength: 63 }, modelProvider: MODEL_PROVIDER } as const;
+const folderProps = { path: { type: 'string', maxLength: 1000 }, vcAccountId: ACCOUNT, asanaAccountId: ACCOUNT, modelProvider: MODEL_PROVIDER } as const;
+const cloneProps = { url: { type: 'string', maxLength: 500 }, vcAccountId: ACCOUNT, asanaAccountId: ACCOUNT, slug: { type: ['string', 'null'], maxLength: 63 }, modelProvider: MODEL_PROVIDER } as const;
 const removeProps = { deleteVolume: { type: 'boolean' } } as const;
 
 function idOf(raw: string): number {
@@ -51,7 +52,7 @@ export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = asy
 
   app.post<{ Body: AddFolderInput }>(
     '/api/projects/add/folder/preview',
-    { schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'account'], properties: folderProps } } },
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'vcAccountId', 'asanaAccountId'], properties: folderProps } } },
     async (req) => ({ preview: add.previewFolder(req.body) }),
   );
 
@@ -62,7 +63,7 @@ export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = asy
         body: {
           type: 'object',
           additionalProperties: false,
-          required: ['path', 'account', 'planKey'],
+          required: ['path', 'vcAccountId', 'asanaAccountId', 'planKey'],
           properties: { ...folderProps, planKey: { type: 'string', maxLength: 64 } },
         },
       },
@@ -72,7 +73,7 @@ export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = asy
 
   app.post<{ Body: AddCloneInput }>(
     '/api/projects/add/clone/preview',
-    { schema: { body: { type: 'object', additionalProperties: false, required: ['url', 'account'], properties: cloneProps } } },
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['url', 'vcAccountId', 'asanaAccountId'], properties: cloneProps } } },
     async (req) => ({ preview: await add.previewClone(req.body) }),
   );
 
@@ -83,7 +84,7 @@ export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = asy
         body: {
           type: 'object',
           additionalProperties: false,
-          required: ['url', 'account', 'planKey'],
+          required: ['url', 'vcAccountId', 'asanaAccountId', 'planKey'],
           properties: { ...cloneProps, planKey: { type: 'string', maxLength: 64 } },
         },
       },

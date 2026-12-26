@@ -2,9 +2,11 @@
 // account rules, button labels that name the change, and plain-English
 // sentences for database-only changes (spec sections 6.11 and 6.12). Vitest
 // checks these functions without a browser.
+import type { AccountKind, AccountView } from '../../shared/account-model.js';
 import type { CatalogItem, CatalogKind, ReviewState } from '../../shared/catalog.js';
 import type { CreationForm, CreationPreview, CreationRemote, FieldChange, PlannedCommand, SettingsFileChange } from '../../shared/creation.js';
-import type { AccAddon, AccTemplate } from '../../shared/runtime.js';
+import type { AccAddon } from '../../shared/runtime.js';
+import { groupAccounts } from './accounts-logic.js';
 
 // ---- Text helpers ------------------------------------------------------------
 
@@ -109,51 +111,32 @@ export function creationChoices(items: CatalogItem[]): { plugins: CatalogItem[];
   };
 }
 
-// ---- The creation form's account rules (spec sections 6.4 item 5, 6.10, and 6.11) ----
+// ---- The creation form's account rules (Phase 8 spec section 5.4) ----
 
-/** A project uses only its own account's GitHub login (anti-goal 1). */
-export function remoteAllowed(account: CreationForm['account'], remote: CreationRemote): boolean {
-  if (remote === 'github-personal') return account === 'personal';
-  if (remote === 'github-work') return account === 'work';
-  // Bitbucket belongs to the work account only (Dave's decision of 2026-12-23).
-  if (remote === 'bitbucket') return account === 'work';
-  return true;
+/** The remote that a new form starts with: the first kind that already has an account. */
+export function defaultRemote(accounts: AccountView[]): CreationRemote {
+  return VC_ORDER.find((k) => accounts.some((a) => a.kind === k)) ?? 'github';
 }
+const VC_ORDER: readonly CreationRemote[] = ['nas', 'github', 'bitbucket'];
 
-/** Only work projects can use the Salesforce template (spec section 6.4, item 5). */
-export function templateAllowed(account: CreationForm['account'], template: AccTemplate | 'none'): boolean {
-  return template !== 'salesforce' || account === 'work';
-}
-
-/** Only work projects can use the Bitbucket login add-on (spec section 6.4, item 5). */
-export function addonAllowed(account: CreationForm['account'], addon: AccAddon): boolean {
-  return addon !== 'bitbucket' || account === 'work';
+/** The Bitbucket login add-on mounts the project's own Bitbucket account, so it needs one. */
+export function addonAllowed(accountKind: AccountKind | null, addon: AccAddon): boolean {
+  return addon !== 'bitbucket' || accountKind === 'bitbucket';
 }
 
 /**
- * Applies the account rules after the account changes. It returns the fixed
- * form and one sentence for each field that it had to change.
+ * Applies the account rules after the remote changes. A creation always makes
+ * a remote, so the first account of the remote's kind is picked when the
+ * current one doesn't fit. It returns one sentence for an add-on that it had to drop.
  */
-export function fitToAccount(form: CreationForm): { form: CreationForm; notes: string[] } {
+export function fitToRemote(form: CreationForm, accounts: AccountView[]): { form: CreationForm; notes: string[] } {
   const notes: string[] = [];
   const next: CreationForm = { ...form, addons: [...(form.addons ?? [])] };
-  if (!remoteAllowed(next.account, next.remote)) {
-    const own: CreationRemote = next.account === 'work' ? 'github-work' : 'github-personal';
-    notes.push(
-      next.remote === 'bitbucket'
-        ? `The remote changed to GitHub ${next.account}, because only work projects can use Bitbucket.`
-        : `The remote changed to GitHub ${next.account}, because a ${next.account} project can use only its own GitHub account.`,
-    );
-    next.remote = own;
-  }
-  const template = next.template ?? 'none';
-  if (!templateAllowed(next.account, template)) {
-    notes.push('The template changed to none, because only work projects can use the Salesforce template.');
-    next.template = 'none';
-  }
-  const kept = (next.addons ?? []).filter((a) => addonAllowed(next.account, a));
-  if (kept.length !== (next.addons ?? []).length) {
-    notes.push('The Bitbucket login add-on was removed, because only work projects can use it.');
+  const current = accounts.find((a) => a.id === form.vcAccountId);
+  if (current?.kind !== form.remote) next.vcAccountId = groupAccounts(accounts).find((g) => g.kind === form.remote)?.accounts[0]?.id ?? null;
+  const kept = (next.addons ?? []).filter((a) => addonAllowed(form.remote, a));
+  if (kept.length !== next.addons!.length) {
+    notes.push('The Bitbucket login add-on was removed, because it needs a Bitbucket account.');
     next.addons = kept;
   }
   return { form: next, notes };
@@ -254,8 +237,6 @@ export function describeFieldChange(c: FieldChange): string {
   const before = c.before as Record<string, unknown> | null;
   const after = c.after as Record<string, unknown> | null;
   switch (c.field) {
-    case 'account':
-      return `The account changed from ${String(c.before)} to ${String(c.after)}.`;
     case 'provider':
       return `The provider changed from ${providerText(c.before)} to ${providerText(c.after)}.`;
     case 'productionTargets':

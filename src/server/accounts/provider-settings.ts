@@ -63,6 +63,7 @@ export function updateProviderSettings(settings: Settings, input: ProviderSettin
   if (before.env.CLOUD_ML_REGION !== clean.region) {
     changes.push({ field: 'region', before: before.env.CLOUD_ML_REGION ?? null, after: clean.region });
   }
-  if (changes.length) settings.set('sessions.defaultProvider', after);
+  // Confirming a pre-filled value saves it too, although nothing changes (Phase 8 spec section 4.2, item 3).
+  if (changes.length || !settings.hasSaved('sessions.defaultProvider')) settings.set('sessions.defaultProvider', after);
   return { ...providerSettingsView(settings), changes };
 }

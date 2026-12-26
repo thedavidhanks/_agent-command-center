@@ -38,6 +38,8 @@ export interface ServerEventMap {
   'alert.updated': { alert: Alert };
   'alert.resolved': { alert: Alert; nextAlertId: number | null };
   'alerts.counts': AlertCounts;
+  // Phase 8. The browser reads GET /api/setup/status again when a check or the flag changes.
+  'setup.changed': { complete: boolean; ready: boolean };
   'signin.recorded': { at: string; source: 'auth_check' | 'terminal' | 'manual' };
 }
 

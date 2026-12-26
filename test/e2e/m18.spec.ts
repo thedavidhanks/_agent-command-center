@@ -1,12 +1,13 @@
 // Browser tests for the M18 settings sections: the model IDs, the helper
 // model, and the model guidance (spec section 6.20, items 7, 8, and 10), and
-// the split GitHub login volumes (spec section 6.10, item 1a). The launcher
+// the login volume of each GitHub account (spec section 6.10, item 1a, and
+// Phase 8 spec section 5). The launcher
 // gives the volume service a fake Docker CLI and a fake token reader (see
 // server.mjs, rule 9), so no test runs docker, reads a real token, or
 // reaches GitHub.
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { clearAlerts, expectAccessible } from './helpers.js';
+import { clearAlerts, expectAccessible, homeAccount, loginVolume, officeAccount } from './helpers.js';
 
 const SCREENS = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
 
@@ -114,113 +115,96 @@ test('Dave changes the model IDs, the helper model, and the guidance from the ke
   await expect(section.getByTestId('models-message')).toContainText("The lead agent now gets ACC's default model guidance.");
 });
 
-test('Dave fills the personal login volume after a preview, and a volume with two logins is refused', async ({ page, request }) => {
-  await setVolumes(request, { 'gh-config-personal': null, 'gh-config-work': ['octo-office', 'octo-home'] });
-  await page.goto('/settings');
-  const volumes = page.getByTestId('gh-volumes');
-  await volumes.getByTestId('gh-check').click();
-  const personal = volumes.getByTestId('gh-volume-personal');
-  const work = volumes.getByTestId('gh-volume-work');
-  await expect(personal.locator('.tag')).toHaveText('not created');
-  await expect(personal).toContainText('Docker has no volume named gh-config-personal.');
-  await expect(work.locator('.tag')).toHaveText('two logins');
-  await expect(work).toContainText('A volume must hold only one login');
-  await expect(work.getByRole('button', { name: 'Preview filling gh-config-work' })).toBeDisabled();
-  await expect(page.getByTestId('github-section')).not.toContainText('A later milestone adds');
-  await bothSchemes(page, 'The GitHub login volumes');
-  await shootSection(page, page.getByTestId('github-section'), 'settings-github-volumes');
+/** One account's card on the Settings page. */
+const card = (page: Page, name: string) => page.getByTestId('accounts-section').getByRole('listitem', { name, exact: true });
+
+test('Dave fills an account\u2019s login volume after a preview, and a volume with two logins is refused', async ({ page, request }) => {
+  const home = await homeAccount(request);
+  const office = await officeAccount(request);
+  const volume = await loginVolume(request, home.id);
+  await setVolumes(request, { [volume]: null, [await loginVolume(request, office.id)]: ['octo-office', 'octo-home'] });
+  await page.goto('/settings#accounts');
+
+  // A volume must hold only one login.
+  const refused = card(page, office.displayName);
+  await refused.getByRole('button', { name: 'Copy ACC\u2019s shared login' }).click();
+  await expect(refused.getByTestId('account-fill')).toContainText('octo-home');
+  await expect(refused.getByRole('button', { name: /^Confirm/ })).toBeDisabled();
+  await refused.getByRole('button', { name: 'Cancel' }).click();
 
   // The keyboard opens the preview, and focus moves into it.
+  const mine = card(page, home.displayName);
   const before = (await fakeCalls(request)).length;
-  await personal.getByRole('button', { name: 'Preview filling gh-config-personal' }).focus();
+  const open = mine.getByRole('button', { name: 'Copy ACC\u2019s shared login' });
+  await open.focus();
   await page.keyboard.press('Enter');
-  const preview = personal.getByTestId('gh-preview-personal');
+  const preview = mine.getByTestId('account-fill');
   await expect(preview).toBeFocused();
-  await expect(preview.getByRole('heading', { name: 'Fill gh-config-personal with octo-home' })).toBeVisible();
-  await expect(preview.locator('.tag')).toHaveText('contacts GitHub');
   await expect(preview).toContainText('ACC reads the token of octo-home from its own shared GitHub login with gh auth token --user octo-home.');
-  await expect(preview).toContainText('The container mounts only the volume gh-config-personal.');
+  await expect(preview).toContainText(`The container mounts only the volume ${volume}.`);
   await expect(preview).toContainText('never on a command line or in a log');
   await expect(preview).toContainText('Confirming therefore contacts GitHub');
-  await expect(preview).toContainText('The work login octo-office stays out of gh-config-personal.');
   // The preview read no token and filled nothing.
   const afterPreview = (await fakeCalls(request)).slice(before);
   expect(afterPreview.filter((c) => c.kind === 'gh-token')).toEqual([]);
   expect(afterPreview.filter((c) => c.containerKind === 'acc.kind=gh-volume-fill')).toEqual([]);
   await bothSchemes(page, 'The login volume fill preview');
-  await shootSection(page, personal, 'settings-github-fill-preview');
+  await shootSection(page, mine, 'settings-github-fill-preview');
 
   // Cancel returns focus to the preview button.
   await preview.getByRole('button', { name: 'Cancel' }).click();
-  await expect(personal.getByRole('button', { name: 'Preview filling gh-config-personal' })).toBeFocused();
-
+  await expect(open).toBeFocused();
   await page.keyboard.press('Enter');
-  const confirm = personal.getByTestId('gh-confirm-personal');
-  await expect(confirm).toHaveText('Confirm: copy octo-home into gh-config-personal');
-  await confirm.focus();
+  await preview.getByRole('button', { name: `Confirm: fill ${volume}` }).focus();
   await page.keyboard.press('Enter');
-  await expect(personal.getByTestId('gh-message-personal')).toHaveText(
-    'The volume gh-config-personal now holds only octo-home. ACC containers of personal projects can now use GitHub.',
-  );
-  await expect(personal.locator('.tag')).toHaveText('signed in');
-  await expect(personal.locator('.facts')).toContainText('octo-home');
+  await expect(mine).toContainText(`ACC filled the volume ${volume}.`);
+  await expect(mine.locator('.tag')).toHaveText('check passed');
 
   const calls = (await fakeCalls(request)).slice(before);
   expect(calls.filter((c) => c.kind === 'gh-token').map((c) => c.login)).toEqual(['octo-home']);
   const fills = calls.filter((c) => c.containerKind === 'acc.kind=gh-volume-fill');
   expect(fills).toHaveLength(1);
-  expect(fills[0]!.mounts).toEqual(['gh-config-personal']);
+  expect(fills[0]!.mounts).toEqual([volume]);
   expect(fills[0]!.stdin).toBe('gho_E2EfakeHOMEtoken0000');
   // The token never reaches the page.
   expect(await page.content()).not.toContain('gho_E2Efake');
 });
 
 test('A volume that changes after the preview shows the new preview and writes nothing', async ({ page, request }) => {
-  await setVolumes(request, { 'gh-config-work': [] });
-  await page.goto('/settings');
-  const work = page.getByTestId('gh-volumes').getByTestId('gh-volume-work');
-  await page.getByTestId('gh-check').click();
-  await expect(work.locator('.tag')).toHaveText('empty');
-  await work.getByRole('button', { name: 'Preview filling gh-config-work' }).click();
-  await expect(work.getByTestId('gh-preview-work')).toBeVisible();
+  const office = await officeAccount(request);
+  const volume = await loginVolume(request, office.id);
+  await setVolumes(request, { [volume]: null });
+  await page.goto('/settings#accounts');
+  const mine = card(page, office.displayName);
+  await mine.getByRole('button', { name: 'Copy ACC\u2019s shared login' }).click();
+  const preview = mine.getByTestId('account-fill');
+  await expect(preview).toBeVisible();
 
   // The volume gains its login elsewhere before Dave confirms.
-  await setVolumes(request, { 'gh-config-work': ['octo-office'] });
+  await setVolumes(request, { [volume]: ['octo-office'] });
   const before = (await fakeCalls(request)).length;
-  await work.getByTestId('gh-confirm-work').click();
-  await expect(work.getByTestId('gh-stale-work')).toBeVisible();
-  await expect(work.getByTestId('gh-preview-work')).toContainText('already holds octo-office');
+  await preview.getByRole('button', { name: /^Confirm/ }).click();
+  await expect(preview).toContainText('Something changed after you saw the preview, so ACC did nothing.');
+  await expect(preview).toContainText('already holds octo-office');
   const stale = (await fakeCalls(request)).slice(before);
   expect(stale.filter((c) => c.kind === 'gh-token')).toEqual([]);
   expect(stale.filter((c) => c.containerKind === 'acc.kind=gh-volume-fill')).toEqual([]);
   await bothSchemes(page, 'A stale login volume preview');
 
-  await work.getByTestId('gh-confirm-work').click();
-  await expect(work.getByTestId('gh-message-work')).toContainText('now holds only octo-office');
-  await expect(work.locator('.tag')).toHaveText('signed in');
+  await preview.getByRole('button', { name: /^Confirm/ }).click();
+  await expect(mine.locator('.tag')).toHaveText('check passed');
 });
 
-test('The image notice offers a build, and the sections fit a 390px screen', async ({ page, request }) => {
-  expect((await request.post('/__e2e/gh-volumes', { data: { imageReady: false } })).ok()).toBeTruthy();
-  await page.goto('/settings');
-  await page.getByTestId('gh-check').click();
-  const image = page.getByTestId('gh-image');
-  await expect(image).toContainText('that image is not built yet');
-  await expect(page.getByTestId('gh-volume-work').locator('.tag')).toHaveText('not checked');
-  await bothSchemes(page, 'The login volumes without an image');
-  await image.getByRole('button', { name: 'Build the acc-runner:e2e image' }).click();
-  await page.getByTestId('gh-check').click();
-  await expect(image).toHaveCount(0);
-  await expect(page.getByTestId('gh-volume-work').locator('.tag')).toHaveText('signed in');
-
+test('The accounts and the models fit a 390px screen', async ({ page, request }) => {
+  const home = await homeAccount(request);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/settings');
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('models-section')).toBeVisible();
-  await page.getByTestId('gh-volume-personal').getByRole('button', { name: /Preview/ }).click();
-  await expect(page.getByTestId('gh-preview-personal')).toBeVisible();
+  await card(page, home.displayName).getByRole('button', { name: 'Copy ACC\u2019s shared login' }).click();
+  await expect(page.getByTestId('account-fill')).toBeVisible();
   await expectNoSideScroll(page, 'Settings at 390px');
   await bothSchemes(page, 'Settings at 390px');
-  await shootSection(page, page.getByTestId('github-section'), 'settings-github-390');
+  await shootSection(page, page.getByTestId('accounts-section'), 'settings-accounts-390');
   await shootSection(page, page.getByTestId('models-section'), 'settings-models-390');
 });

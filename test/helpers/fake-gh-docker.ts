@@ -4,6 +4,7 @@
 // prove that ACC's own guard, not the fake, keeps two logins apart.
 //
 // Every login and token here is invented.
+import { STATUS_SCRIPT } from '../../src/server/accounts/gh-volumes.js';
 import type { CommandOptions, CommandResult, CommandRunner } from '../../src/server/runtime/command.js';
 
 export interface FakeRun {
@@ -30,6 +31,8 @@ export class FakeGhDocker implements CommandRunner {
   tokenLogins = new Map<string, string>();
   /** Makes the next fill fail the way gh does with a refused token. */
   failNextFill: string | null = null;
+  /** Whether GitHub accepts the stored logins, for the sign-in check. */
+  githubAccepts = true;
   calls: string[][] = [];
   runs: FakeRun[] = [];
   removed: string[] = [];
@@ -40,6 +43,10 @@ export class FakeGhDocker implements CommandRunner {
     if (args[0] === 'volume' && args[1] === 'inspect') {
       const name = args[args.length - 1]!;
       return this.volumes.has(name) ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
+    }
+    if (args[0] === 'volume' && args[1] === 'rm') {
+      const name = args[args.length - 1]!;
+      return this.volumes.delete(name) ? ok(`${name}\n`) : { code: 1, stdout: '', stderr: `Error response from daemon: get ${name}: no such volume` };
     }
     if (args[0] === 'image' && args[1] === 'inspect') return this.imageReady ? ok('sha256:abc\n') : { code: 1, stdout: '', stderr: 'Error: No such image' };
     if (args[0] === 'rm') {
@@ -54,6 +61,12 @@ export class FakeGhDocker implements CommandRunner {
       if (args.includes('acc.kind=gh-volume-check')) {
         if (!this.volumes.has(volume)) return { code: 1, stdout: '', stderr: 'a check must never mount a missing volume' };
         const logins = this.volumes.get(volume)!;
+        if (args.includes(STATUS_SCRIPT)) {
+          const login = logins[logins.length - 1];
+          return this.githubAccepts
+            ? ok(`github.com\n  ✓ Logged in to github.com account ${login} (/tmp/x/hosts.yml)\n`)
+            : { code: 1, stdout: `github.com\n  X Failed to log in to github.com account ${login} with gho_FAKEstoredTOKEN000000\n`, stderr: '' };
+        }
         if (logins.length === 0) return ok('@@ACC-NO-HOSTS@@\n');
         // The real container's sed replaces every token value.
         return ok(hostsYml(logins).replace(/(token:).*$/gm, '$1 "[present]"'));

@@ -1,7 +1,6 @@
 // SQLite access for conversations, messages, and helper usage (spec sections
 // 6.6, 6.18, and 6.20, item 12).
 import type { Db } from '../db/index.js';
-import type { Account } from '../../shared/types.js';
 import type {
   Conversation,
   ConversationMessage,
@@ -10,8 +9,12 @@ import type {
   HelperUsage,
   MessageOrigin,
   ModelUsageTotals,
+  PermissionMode,
 } from '../../shared/sessions.js';
+import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES } from '../../shared/sessions.js';
 import { salesforceProductionOrgs } from '../project-settings/targets.js';
+import { accountProblem } from '../accounts/remote.js';
+import { AccountsStore } from '../accounts/store.js';
 
 interface ConversationRow {
   id: number;
@@ -23,6 +26,9 @@ interface ConversationRow {
   cwd: string | null;
   state: ConversationState;
   model: string | null;
+  permission_mode: PermissionMode;
+  /** The mode that returns once Dave approves a plan. */
+  mode_after_plan: Exclude<PermissionMode, 'plan'>;
   title: string | null;
   first_prompt: string | null;
   input_tokens: number;
@@ -75,7 +81,10 @@ export interface ProjectFacts {
   id: number;
   name: string;
   containerPath: string;
-  account: Account;
+  /** The project's version-control account, or null for none. */
+  vcAccountId: string | null;
+  /** Why the account no longer fits the remote, or null. A session then gets nothing from it. */
+  accountProblem: string | null;
   providerJson: string | null;
   modelPin: string | null;
   productionTargets: string[];
@@ -138,14 +147,14 @@ export function emptyTotals(): ConversationTotals {
 export class ConversationsStore {
   constructor(private readonly db: Db) {}
 
-  create(input: { projectId: number; taskId: number | null; title: string | null; model: string | null }): number {
+  create(input: { projectId: number; taskId: number | null; title: string | null; model: string | null; permissionMode?: PermissionMode }): number {
     const t = now();
     const r = this.db
       .prepare(
-        `INSERT INTO conversations (project_id, task_id, origin, state, model, title, created_at, updated_at)
-         VALUES (?, ?, 'acc', 'idle', ?, ?, ?, ?)`,
+        `INSERT INTO conversations (project_id, task_id, origin, state, model, permission_mode, title, created_at, updated_at)
+         VALUES (?, ?, 'acc', 'idle', ?, ?, ?, ?, ?)`,
       )
-      .run(input.projectId, input.taskId, input.model, input.title, t, t);
+      .run(input.projectId, input.taskId, input.model, input.permissionMode ?? DEFAULT_PERMISSION_MODE, input.title, t, t);
     return Number(r.lastInsertRowid);
   }
 
@@ -216,6 +225,17 @@ export class ConversationsStore {
     sets.push('updated_at = ?');
     args.push(now(), id);
     this.db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...args);
+  }
+
+  /** Stores the permission mode. A change to plan mode remembers the mode that it replaces. */
+  setPermissionMode(id: number, mode: PermissionMode): void {
+    this.db
+      .prepare(
+        `UPDATE conversations SET
+           mode_after_plan = CASE WHEN ? = 'plan' AND permission_mode <> 'plan' THEN permission_mode ELSE mode_after_plan END,
+           permission_mode = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(mode, mode, now(), id);
   }
 
   setTotals(id: number, totals: ConversationTotals, modelUsage: Record<string, ModelUsageTotals>): void {
@@ -402,13 +422,14 @@ export class ConversationsStore {
 
   project(id: number): ProjectFacts | null {
     const r = this.db
-      .prepare('SELECT id, name, container_path, account, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
+      .prepare('SELECT id, name, container_path, git_remote, vc_account_id, provider_json, model_pin, production_targets_json, has_git, storage FROM projects WHERE id = ?')
       .get(id) as
       | {
           id: number;
           name: string;
           container_path: string;
-          account: Account;
+          git_remote: string | null;
+          vc_account_id: string | null;
           provider_json: string | null;
           model_pin: string | null;
           production_targets_json: string;
@@ -423,7 +444,8 @@ export class ConversationsStore {
       id: r.id,
       name: r.name,
       containerPath: r.container_path,
-      account: r.account,
+      vcAccountId: r.vc_account_id,
+      accountProblem: accountProblem({ vcAccountId: r.vc_account_id, gitRemote: r.git_remote }, new AccountsStore(this.db).list()),
       providerJson: r.provider_json,
       modelPin: r.model_pin,
       productionTargets: targets,
@@ -509,6 +531,9 @@ function toConversation(r: ConversationRow, live: boolean): Conversation {
     cwd: r.cwd,
     state: r.state,
     model: r.model,
+    permissionMode: r.permission_mode,
+    // The session manager narrows this to what the model offers.
+    permissionModes: [...PERMISSION_MODES],
     title: r.title,
     firstPrompt: r.first_prompt,
     totals: {

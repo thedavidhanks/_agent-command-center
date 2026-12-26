@@ -7,8 +7,8 @@
 // a unified diff, and a plan key. The apply call must carry that key. ACC
 // plans again from the files on disk and answers 409 when anything changed.
 //
-// ACC project rules, project permission rules, production targets, the
-// account, and the provider live only in ACC's database (spec section 6.19,
+// ACC project rules, project permission rules, production targets, and
+// the provider live only in ACC's database (spec section 6.19,
 // item 15). Changing them changes no project file, so they need no preview.
 // Each call returns what changed. ACC never writes .claude/settings.local.json.
 import { isVolumeProject, volumeWhere } from '../volume-project.js';
@@ -30,7 +30,7 @@ import type {
 } from '../../shared/creation.js';
 import type { EventBus } from '../../shared/events.js';
 import type { ProviderSetting } from '../../shared/providers.js';
-import type { Account, Project } from '../../shared/types.js';
+import type { Project } from '../../shared/types.js';
 import type { CatalogService } from '../catalog/service.js';
 import { mergeBundles, normalizeRules, validateRule, validateRules } from '../catalog/rules.js';
 import type { Db } from '../db/index.js';
@@ -184,8 +184,8 @@ export class ProjectSettingsService {
         projectId: this.deps.settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID ?? 'your-gcp-project',
         region: this.deps.settings.get('sessions.defaultProvider').env.CLOUD_ML_REGION ?? 'global',
       },
-      account: project.account,
-      githubLogin: project.account === 'none' ? null : this.deps.settings.get('accounts.identities')[project.account].login,
+      vcAccountId: project.vcAccountId,
+      asanaAccountId: project.asanaAccountId,
       remote: project.gitRemote,
       runtime: { choice: project.runtime, template: row.runtime_template, addons: safeList(row.runtime_addons_json) },
       rules: this.rules(projectId),
@@ -520,14 +520,6 @@ export class ProjectSettingsService {
       .run(JSON.stringify(clean), new Date().toISOString(), projectId);
     this.changed(projectId, ['productionTargets']);
     return { productionTargets: clean, changes: JSON.stringify(before) === JSON.stringify(clean) ? [] : [{ field: 'productionTargets', before, after: clean }] };
-  }
-
-  setAccount(projectId: number, account: Account): { account: Account; changes: FieldChange[] } {
-    const before = this.project(projectId).account;
-    if (!['personal', 'work', 'none'].includes(account)) throw new InvalidInputError('The account must be "personal", "work", or "none".');
-    this.deps.store.patch(projectId, { account });
-    this.changed(projectId, ['account']);
-    return { account, changes: before === account ? [] : [{ field: 'account', before, after: account }] };
   }
 
   /**

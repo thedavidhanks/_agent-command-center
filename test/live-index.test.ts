@@ -1,43 +1,36 @@
 // Opt-in live test of the Phase 2 search acceptance check (spec section 8):
 // the search "booking assistant" finds sample-notes/trip-assistant.
 //
-// It runs only when ACC_LIVE=1. It reads the real workspace and host records
-// read-only, writes only to a temp database, and calls Claude Haiku on Vertex
-// once per added project. ACC never scans the workspace (milestone M19), so
-// the test adds the folders in ACC_LIVE_PROJECTS, a comma-separated list of
-// workspace-relative paths, or a small default list.
+// It runs only when ACC_LIVE=1. It indexes three invented projects in a temp
+// workspace, writes only to a temp database, and calls Claude Haiku on Vertex
+// once per project. It never reads Dave's folders or host records.
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { loadConfig } from '../src/server/config.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { addProjects } from './helpers/add-projects.js';
+import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
+import { saveLiveProvider } from './helpers/live-provider.js';
 
 const live = process.env.ACC_LIVE === '1';
 
-describe.skipIf(!live)('live indexing of the real workspace', () => {
+describe.skipIf(!live)('live indexing of a fixture workspace', () => {
   // The temp folder is made inside the test, so a skipped run leaves nothing behind.
-  let dataDir: string | null = null;
+  let f: Fixture | null = null;
   let ctx: AppContext | null = null;
 
-  afterAll(() => {
-    ctx?.close();
-    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+  afterAll(async () => {
+    await ctx?.close();
+    f?.cleanup();
   });
 
   it('finds sample-notes/trip-assistant for "booking assistant"', async () => {
-    dataDir = mkdtempSync(path.join(os.tmpdir(), 'acc-live-'));
-    const config = loadConfig({ ...process.env, ACC_DATA_DIR: dataDir });
-    expect(config.vertexProjectId, 'ANTHROPIC_VERTEX_PROJECT_ID must be set').toBeTruthy();
-    expect(config.hostWorkspaceDir, 'HOST_WORKSPACE_DIR must be set').toBeTruthy();
-    ctx = createContext(config, { log: (msg, extra) => console.warn(msg, extra) });
+    f = makeFixture();
+    buildStandardWorkspace(f);
+    f.write('sample-notes/chore-planner/CLAUDE.md', '# Chore planner\nPlans the weekly house chores and who does them.');
+    ctx = createContext(f.config, { log: (msg, extra) => console.warn(msg, extra) });
+    // The saved provider takes effect without a restart (Phase 8 spec section 4.3, step 1).
+    saveLiveProvider(ctx);
 
-    const rels = (process.env.ACC_LIVE_PROJECTS ?? 'sample-notes/trip-assistant,sample-notes/chore-planner')
-      .split(',')
-      .map((r) => r.trim())
-      .filter(Boolean);
-    await addProjects(ctx, rels, { index: false });
+    await addProjects(ctx, ['alpha', 'sample-notes/chore-planner', 'sample-notes/trip-assistant'], { index: false });
     const stats = await ctx.indexer.run('live-test');
     const usage = ctx.db
       .prepare("SELECT COUNT(*) AS calls, SUM(input_tokens) AS input, SUM(output_tokens) AS output FROM usage_records WHERE kind = 'acc_call'")

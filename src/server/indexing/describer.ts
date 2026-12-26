@@ -2,8 +2,9 @@
 //
 // The indexer depends only on the ProjectDescriber interface, so tests use a
 // fake and never call Vertex.
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import type { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import type { ProjectKind } from '../../shared/types.js';
+import { VertexClients, type VertexTarget } from '../vertex-target.js';
 
 export interface DescribeInput {
   name: string;
@@ -56,8 +57,8 @@ Read the material about one folder. Then call record_project with:
 Use lowercase. Prefer single words, and use short phrases only when needed. Do not include filler words such as "project", "folder", "code", "files", "claude", or "assistant" unless they are central to the subject.`;
 
 export interface VertexDescriberOptions {
-  projectId: string;
-  region: string;
+  /** Names the current Vertex project and region. Null means that none is set, and the call then fails. */
+  target: () => VertexTarget | null;
   /** Returns the current Haiku model ID from settings. */
   model: () => string;
   client?: AnthropicVertex;
@@ -76,15 +77,15 @@ export function cleanKeywords(raw: unknown): string[] {
 }
 
 export class VertexDescriber implements ProjectDescriber {
-  private readonly client: AnthropicVertex;
+  private readonly clients: VertexClients;
 
   constructor(private readonly opts: VertexDescriberOptions) {
-    this.client = opts.client ?? new AnthropicVertex({ projectId: opts.projectId, region: opts.region });
+    this.clients = new VertexClients(opts.target);
   }
 
   async describe(input: DescribeInput): Promise<DescribeOutput> {
     const model = this.opts.model();
-    const response = await this.client.messages.create({
+    const response = await (this.opts.client ?? this.clients.get()).messages.create({
       model,
       max_tokens: 800,
       system: SYSTEM_PROMPT,
@@ -112,12 +113,5 @@ export class VertexDescriber implements ProjectDescriber {
         outputTokens: response.usage.output_tokens,
       },
     };
-  }
-}
-
-/** Used when no Vertex project is configured. Every call fails with a clear message. */
-export class UnconfiguredDescriber implements ProjectDescriber {
-  async describe(): Promise<DescribeOutput> {
-    throw new Error('ANTHROPIC_VERTEX_PROJECT_ID is not set, so the indexer cannot call Claude');
   }
 }

@@ -1,55 +1,24 @@
-// M18 sections of the settings page.
+// The model settings, the default model provider, and the accounts on the
+// Settings page.
 //
 // 1. ModelsSection holds the Vertex model IDs for Opus, Sonnet, and Haiku,
 //    the default helper model, and the model guidance (spec sections 6.16
 //    item 7 and 6.20 items 7, 8, and 10). These live in ACC's database and
 //    apply to new sessions.
-// 2. GitHubVolumes shows what the split login volumes hold and fills one
-//    volume from ACC's shared login (spec section 6.10, item 1a). The fill
-//    previews first in sentences, says that it contacts GitHub, and confirms
-//    with the preview's key. A 409 answer shows the new preview and writes
-//    nothing (anti-goal 2).
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import {
-  GH_ACCOUNTS,
-  type AccountIdentity,
-  type GhAccount,
-  type GhFillPreview,
-  type GhVolumeStatus,
-  type GhVolumesReport,
-  type IdentitySettingsView,
-  type ModelSettings,
-  type ModelSettingsView,
-  type ProviderSettingsView,
-} from '../../shared/accounts';
-import { accountsApi, ghVolumesApi, modelsApi, providerApi } from '../accounts-api';
-import { localTime } from '../lib/format';
-import {
-  canPreviewFill,
-  fillConfirmLabel,
-  helperModelName,
-  holdsText,
-  modelChanges,
-  modelDraftProblems,
-  modelSaveMessage,
-  previewFillLabel,
-  volumeTag,
-} from '../lib/accounts-logic';
-import { HttpError } from '../phase3-api';
-import { TerminalIcon } from '../components/icons';
-import { canSignInVolume } from '../lib/terminal-logic';
-import { useTerminal } from '../terminal-store';
-
-type Msg = { text: string; error: boolean } | null;
-
-function Message({ msg, testId }: { msg: Msg; testId?: string }) {
-  if (!msg) return null;
-  return (
-    <p role={msg.error ? 'alert' : 'status'} className={msg.error ? 'error' : 'saved-note'} data-testid={testId}>
-      {msg.text}
-    </p>
-  );
-}
+// 2. ProviderSection holds the default model provider (spec section 6.14).
+// 3. AccountsSection lists every account by kind, and it holds the owner map
+//    (Phase 8 spec sections 5 and 6).
+import { useCallback, useEffect, useId, useState } from 'react';
+import { ACCOUNT_KINDS, KIND_NAMES, type AccountKind } from '../../shared/account-model';
+import type { ModelSettings, ModelSettingsView, ProviderSettingsView } from '../../shared/accounts';
+import { modelsApi, providerApi } from '../accounts-api';
+import { useAccounts } from '../accounts-store';
+import { AccountList } from '../components/AccountList';
+import { Message, type Msg } from '../components/Message';
+import { OwnerMapEditor } from '../components/OwnerMapEditor';
+import { groupAccounts, helperModelName, modelChanges, modelDraftProblems, modelSaveMessage } from '../lib/accounts-logic';
+import { plural } from '../lib/format';
+import { useSetup } from '../setup-store';
 
 // ---- Models (spec section 6.20, items 7, 8, and 10) -------------------------------------
 
@@ -215,6 +184,7 @@ export function ProviderSection() {
   const [draft, setDraft] = useState({ projectId: '', region: '' });
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
+  const { check } = useSetup();
   const id = useId();
 
   const apply = useCallback((v: ProviderSettingsView) => {
@@ -235,6 +205,8 @@ export function ProviderSection() {
         (r) => {
           apply(r);
           setMsg({ text: r.changes.length > 0 ? 'ACC saved the default provider.' : 'Nothing changed.', error: false });
+          // A new provider makes the old readiness result stale (Phase 8 spec section 4.3, step 1).
+          if (r.changes.length > 0) void check(['provider']);
         },
         (e: Error) => setMsg({ text: e.message, error: true }),
       )
@@ -302,7 +274,7 @@ export function ProviderSection() {
             <p>A change applies to new sessions. A conversation that already runs keeps its provider until its Claude process restarts.</p>
             <p>A project with its own setup keeps it. A project that ACC created keeps its own Vertex project too. It already names that project in its own Claude settings.</p>
             <p>ACC rebuilds each idle ACC container with the new values.</p>
-            <p>ACC&rsquo;s own calls, such as the indexer and the judge, still use the Vertex project from ACC&rsquo;s own container.</p>
+            <p>ACC&rsquo;s own calls, such as the indexer and the judge, use the new values on their next call.</p>
           </div>
           <div className="actions form-grid-actions">
             <button type="submit" className="btn" disabled={busy} data-testid="provider-save">
@@ -316,475 +288,44 @@ export function ProviderSection() {
   );
 }
 
-// ---- Accounts and the owner map (milestone M23, spec section 12, items 70 and 2) ---------
+// ---- Accounts (Phase 8 spec sections 5 and 6) ---------------------------------------------
 
-const IDENTITY_ACCOUNTS = ['personal', 'work'] as const;
-type IdentityAccount = (typeof IDENTITY_ACCOUNTS)[number];
-const IDENTITY_TITLE: Record<IdentityAccount, string> = { personal: 'Personal account', work: 'Work account' };
-
-function IdentityForm({
-  account,
-  identity,
-  isPlaceholder,
-  onSaved,
-}: {
-  account: IdentityAccount;
-  identity: AccountIdentity;
-  isPlaceholder: boolean;
-  onSaved: (v: IdentitySettingsView) => void;
-}) {
-  const [draft, setDraft] = useState(identity);
-  const [msg, setMsg] = useState<Msg>(null);
-  const [busy, setBusy] = useState(false);
-  const id = useId();
-
-  useEffect(() => setDraft(identity), [identity]);
-
-  const save = () => {
-    setBusy(true);
-    setMsg(null);
-    accountsApi
-      .saveIdentity(account, draft)
-      .then(
-        (r) => {
-          onSaved(r);
-          setMsg({ text: r.changes.length > 0 ? `ACC saved the ${account} identity.` : 'Nothing changed.', error: false });
-        },
-        (e: Error) => setMsg({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="subsection" data-testid={`identity-${account}`} aria-labelledby={`${id}-t`}>
-      <div className="subsection-head">
-        <h3 id={`${id}-t`}>{IDENTITY_TITLE[account]}</h3>
-        {isPlaceholder && <span className="tag tag--warn">placeholder</span>}
-      </div>
-      <form
-        className="form-grid"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        <div className="field">
-          <label htmlFor={`${id}-login`}>GitHub login</label>
-          <input id={`${id}-login`} autoComplete="off" value={draft.login} onChange={(e) => setDraft({ ...draft, login: e.target.value })} />
-        </div>
-        <div className="field">
-          <label htmlFor={`${id}-name`}>Commit name</label>
-          <input id={`${id}-name`} autoComplete="off" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-        </div>
-        <div className="field">
-          <label htmlFor={`${id}-email`}>Commit email</label>
-          <input id={`${id}-email`} type="email" autoComplete="off" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
-        </div>
-        <div className="actions form-grid-actions">
-          <button type="submit" className="btn btn-sm" disabled={busy} data-testid={`identity-save-${account}`}>
-            Save the {account} identity
-          </button>
-        </div>
-      </form>
-      <Message msg={msg} testId={`identity-message-${account}`} />
-    </div>
-  );
-}
-
-function OwnerMapEditor({ ownerMap, onSaved }: { ownerMap: Record<string, IdentityAccount>; onSaved: (v: IdentitySettingsView) => void }) {
-  const toRows = (m: Record<string, IdentityAccount>) => Object.entries(m).map(([owner, account]) => ({ owner, account }));
-  const [rows, setRows] = useState(() => toRows(ownerMap));
-  const [msg, setMsg] = useState<Msg>(null);
-  const [busy, setBusy] = useState(false);
-  const id = useId();
-
-  useEffect(() => setRows(toRows(ownerMap)), [ownerMap]);
-
-  const set = (i: number, patch: Partial<{ owner: string; account: IdentityAccount }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-
-  const save = () => {
-    const map: Record<string, IdentityAccount> = {};
-    for (const r of rows) {
-      const owner = r.owner.trim();
-      if (owner) map[owner] = r.account;
-    }
-    setBusy(true);
-    setMsg(null);
-    accountsApi
-      .saveOwnerMap(map)
-      .then(
-        (r) => {
-          onSaved(r);
-          setMsg({ text: 'ACC saved the owner map.', error: false });
-        },
-        (e: Error) => setMsg({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="subsection" data-testid="owner-map" aria-labelledby={`${id}-t`}>
-      <div className="subsection-head">
-        <h3 id={`${id}-t`}>GitHub owner map</h3>
-      </div>
-      <p className="hint">ACC picks a project&rsquo;s account by the GitHub owner in its remote URL, for an owner listed here.</p>
-      {rows.length > 0 && (
-        <ul className="target-list">
-          {rows.map((r, i) => (
-            <li key={i} className="target-row">
-              <label className="visually-hidden" htmlFor={`${id}-o${i}`}>
-                GitHub owner {i + 1}
-              </label>
-              <input id={`${id}-o${i}`} className="mono" value={r.owner} onChange={(e) => set(i, { owner: e.target.value })} placeholder="my-org" maxLength={100} />
-              <label className="visually-hidden" htmlFor={`${id}-a${i}`}>
-                Account for owner {i + 1}
-              </label>
-              <select id={`${id}-a${i}`} value={r.account} onChange={(e) => set(i, { account: e.target.value as IdentityAccount })}>
-                <option value="personal">Personal</option>
-                <option value="work">Work</option>
-              </select>
-              <button type="button" className="btn btn-sm btn-quiet" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove owner ${r.owner || i + 1}`}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="actions">
-        <button type="button" className="btn btn-sm" onClick={() => setRows([...rows, { owner: '', account: 'personal' as IdentityAccount }])}>
-          Add an owner
-        </button>
-        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={save} data-testid="owner-map-save">
-          Save the owner map
-        </button>
-      </div>
-      <Message msg={msg} testId="owner-map-message" />
-    </div>
-  );
-}
+const KIND_HINT: Record<AccountKind, string> = {
+  github: 'An ACC container mounts only its own project\u2019s login volume, so no project can use another account\u2019s login.',
+  bitbucket: 'ACC creates repos through the Bitbucket API and clones and pushes over https with the account\u2019s token.',
+  nas: 'A project can use a bare repo on the NAS as its remote. ACC signs in over SSH with a key of its own for each account.',
+  asana: 'ACC only reads Asana, so the task start form can list your open tasks. Each account uses one workspace.',
+};
 
 export function AccountsSection() {
-  const [view, setView] = useState<IdentitySettingsView | null>(null);
-  const [msg, setMsg] = useState<Msg>(null);
+  const { accounts, reload } = useAccounts();
   const id = useId();
-
-  useEffect(() => {
-    accountsApi.get().then(setView, (e: Error) => setMsg({ text: e.message, error: true }));
-  }, []);
-
+  // The number of projects on each account may have changed since the page loaded.
+  useEffect(() => void reload(), [reload]);
+  const groups = groupAccounts(accounts ?? []);
   return (
     <section className="panel" aria-labelledby={`${id}-t`} data-testid="accounts-section" id="accounts">
       <div className="panel-head">
         <h2 id={`${id}-t`}>Accounts</h2>
       </div>
       <p className="hint">
-        ACC uses these GitHub logins and commit identities for the personal and work accounts, and uses the owner map to pick an account by a
-        project&rsquo;s GitHub owner. A value you save here always wins, over both the private defaults file and ACC&rsquo;s own placeholder.
+        Add as many accounts of each kind as you like. A label is only a name for you, such as Volunteer. Each project picks one version control
+        account and one Asana account.
       </p>
-      {!view ? (
-        msg ? <Message msg={msg} testId="accounts-message" /> : <p className="muted">Loading the accounts…</p>
-      ) : (
-        <>
-          {IDENTITY_ACCOUNTS.map((a) => (
-            <IdentityForm key={a} account={a} identity={view.identities[a]} isPlaceholder={view.placeholders[a]} onSaved={setView} />
-          ))}
-          <OwnerMapEditor ownerMap={view.ownerMap} onSaved={setView} />
-        </>
-      )}
-    </section>
-  );
-}
-
-// ---- GitHub login volumes (spec section 6.10, item 1a) -----------------------------------
-
-const ACCOUNT_LABEL: Record<GhAccount, string> = { personal: 'Personal', work: 'Work' };
-
-function VolumeRow({ status, onChanged }: { status: GhVolumeStatus; onChanged: (s: GhVolumeStatus) => void }) {
-  const [preview, setPreview] = useState<GhFillPreview | null>(null);
-  const [stale, setStale] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<Msg>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
-  const openRef = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  const tag = volumeTag(status.state);
-  const terminal = useTerminal();
-
-  // Sign in to this one volume in a throwaway container instead of a fill (spec section 6.10, item 1a, milestone M21).
-  const signInHere = (opener: HTMLElement) =>
-    terminal.open(
-      { purpose: 'github-volume', id: status.account },
-      {
-        opener,
-        onEnd: () => {
-          ghVolumesApi.report().then(
-            (r) => {
-              const fresh = r.volumes.find((v) => v.account === status.account);
-              if (fresh) onChanged(fresh);
-            },
-            () => {},
-          );
-        },
-      },
-    );
-
-  useEffect(() => {
-    if (preview) previewRef.current?.focus();
-  }, [preview]);
-
-  const close = () => {
-    setPreview(null);
-    setStale(false);
-    // Focus returns to the button that opened the preview.
-    requestAnimationFrame(() => openRef.current?.focus());
-  };
-
-  const open = () => {
-    setBusy(true);
-    setMsg(null);
-    ghVolumesApi
-      .preview(status.account)
-      .then(
-        (p) => {
-          setPreview(p);
-          setStale(false);
-          onChanged(p.current);
-        },
-        (e: Error) => setMsg({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  };
-
-  const confirm = () => {
-    if (!preview) return;
-    setBusy(true);
-    setMsg(null);
-    ghVolumesApi
-      .fill(preview.account, preview.planKey)
-      .then(
-        (r) => {
-          setMsg({ text: r.result.message, error: !r.result.ok });
-          onChanged(r.result.status);
-          close();
-        },
-        (e: Error) => {
-          if (e instanceof HttpError && e.status === 409) {
-            // The volume changed, or the preview has problems. ACC wrote nothing. Show the new plan.
-            const fresh = e.preview<GhFillPreview>();
-            if (fresh) {
-              setPreview(fresh);
-              setStale(true);
-              onChanged(fresh.current);
-              return;
-            }
-          }
-          const result = (e instanceof HttpError ? (e.body?.result as { status?: GhVolumeStatus } | undefined) : undefined)?.status;
-          if (result) onChanged(result);
-          setMsg({ text: e.message, error: true });
-          close();
-        },
-      )
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <li className="gh-volume" data-testid={`gh-volume-${status.account}`}>
-      <div className="subsection-head">
-        <h3 id={`${id}-t`}>
-          {ACCOUNT_LABEL[status.account]} <code className="code-inline">{status.volume}</code>
-        </h3>
-        <span className={`tag tag--${tag.tone}`}>{tag.text}</span>
-      </div>
-      <dl className="facts">
-        <div className="facts-row">
-          <dt>Should hold</dt>
-          <dd className="mono">{status.expectedLogin || 'No login in the settings'}</dd>
-        </div>
-        <div className="facts-row">
-          <dt>Holds</dt>
-          <dd className="mono">{holdsText(status)}</dd>
-        </div>
-      </dl>
-      <p className="hint">{status.message}</p>
-
-      {preview && (
-        <div className="change-preview gh-fill-preview" ref={previewRef} tabIndex={-1} aria-labelledby={`${id}-p`} data-testid={`gh-preview-${status.account}`}>
+      {ACCOUNT_KINDS.map((kind) => (
+        <div className="subsection" key={kind} role="group" aria-labelledby={`${id}-${kind}`}>
           <div className="subsection-head">
-            <h4 id={`${id}-p`}>
-              Fill {preview.volume} with {preview.login}
-            </h4>
-            {preview.contactsGitHub && <span className="tag tag--warn">contacts GitHub</span>}
+            <h3 id={`${id}-${kind}`}>{KIND_NAMES[kind]}</h3>
+            <span className="panel-sub">{accounts ? plural(groups.find((g) => g.kind === kind)!.accounts.length, 'account') : ''}</span>
           </div>
-          {stale && (
-            <p className="notice" role="status" data-testid={`gh-stale-${status.account}`}>
-              The volume changed after you saw the preview, so ACC wrote nothing. This is the new preview. Check it again before you confirm.
-            </p>
-          )}
-          <ol className="preview-actions">
-            {preview.actions.map((a) => (
-              <li key={a}>{a}</li>
-            ))}
-          </ol>
-          {preview.problems.length > 0 && (
-            <div className="problems" role="alert">
-              <h4>Fix this before ACC can fill the volume</h4>
-              <ul className="error-list">
-                {preview.problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {preview.warnings.length > 0 && (
-            <div className="notice">
-              {preview.warnings.map((w) => (
-                <p key={w}>{w}</p>
-              ))}
-            </div>
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-primary btn-start"
-              disabled={busy || preview.problems.length > 0}
-              onClick={confirm}
-              data-testid={`gh-confirm-${status.account}`}
-            >
-              {busy ? 'Filling…' : fillConfirmLabel(preview)}
-            </button>
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={close}>
-              Cancel
-            </button>
-          </div>
+          <p className="hint">{KIND_HINT[kind]}</p>
+          <AccountList kind={kind} level={4} />
         </div>
-      )}
-
-      {!preview && (
-        <div className="actions">
-          <button
-            type="button"
-            ref={openRef}
-            className="btn btn-sm"
-            disabled={busy || !canPreviewFill(status) || !status.expectedLogin}
-            onClick={open}
-            data-testid={`gh-preview-open-${status.account}`}
-          >
-            {previewFillLabel(status)}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || !canSignInVolume(status)}
-            onClick={(e) => signInHere(e.currentTarget)}
-            data-testid={`gh-terminal-${status.account}`}
-          >
-            <TerminalIcon /> Sign in in a terminal
-          </button>
-        </div>
-      )}
-      <Message msg={msg} testId={`gh-message-${status.account}`} />
-    </li>
-  );
-}
-
-export function GitHubVolumes() {
-  const [report, setReport] = useState<GhVolumesReport | null>(null);
-  const [msg, setMsg] = useState<Msg>(null);
-  const [busy, setBusy] = useState(false);
-  const id = useId();
-
-  const load = useCallback((p: Promise<GhVolumesReport>) => {
-    setBusy(true);
-    return p
-      .then(
-        (r) => {
-          setReport(r);
-          setMsg(null);
-        },
-        (e: Error) => setMsg({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  }, []);
-
-  useEffect(() => {
-    void load(ghVolumesApi.report());
-  }, [load]);
-
-  // While the image builds, check every five seconds.
-  const building = report?.image.building ?? false;
-  useEffect(() => {
-    if (!building) return;
-    const t = setInterval(() => {
-      ghVolumesApi.report().then(
-        (r) => {
-          setReport(r);
-          if (!r.image.building) void load(ghVolumesApi.check());
-        },
-        () => {},
-      );
-    }, 5000);
-    return () => clearInterval(t);
-  }, [building, load]);
-
-  const replace = (s: GhVolumeStatus) =>
-    setReport((r) => (r ? { ...r, volumes: r.volumes.map((v) => (v.account === s.account ? s : v)) } : r));
-
-  const build = () => {
-    setBusy(true);
-    ghVolumesApi
-      .buildImage()
-      .then(
-        (image) => setReport((r) => (r ? { ...r, image } : r)),
-        (e: Error) => setMsg({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="subsection" data-testid="gh-volumes" aria-labelledby={`${id}-t`} role="group">
-      <div className="subsection-head">
-        <h3 id={`${id}-t`}>Login volumes for ACC containers</h3>
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void load(ghVolumesApi.check())} data-testid="gh-check">
-          Check again
-        </button>
+      ))}
+      <div className="subsection" role="group" aria-labelledby={`${id}-map`}>
+        <h3 id={`${id}-map`}>Owner map</h3>
+        <OwnerMapEditor />
       </div>
-      <p className="hint">
-        An ACC container mounts only its project&rsquo;s login volume. ACC fills each volume from its own shared GitHub login, one account at a time. The
-        check reads each volume&rsquo;s hosts.yml in a throwaway container and never reads a token.
-        {report && <> Last checked {localTime(report.checkedAt)}.</>}
-      </p>
-      {report && !report.image.ready && (
-        <div className="decision" data-testid="gh-image">
-          {report.image.building ? (
-            <p role="status">ACC is building the {report.image.tag} image. This takes several minutes, and the page checks again when it is done.</p>
-          ) : (
-            <>
-              <p>
-                ACC reads and fills the volumes in throwaway containers from the <code className="code-inline">{report.image.tag}</code> image, and that
-                image is not built yet. ACC also builds it the first time it starts an ACC container.
-              </p>
-              {report.image.error && <p className="error">The last build failed: {report.image.error}</p>}
-              <div className="actions">
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={build} data-testid="gh-build">
-                  Build the {report.image.tag} image
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-      {!report ? (
-        msg ? null : <p className="muted">Checking the login volumes…</p>
-      ) : (
-        <ul className="gh-volumes">
-          {GH_ACCOUNTS.map((a) => {
-            const s = report.volumes.find((v) => v.account === a);
-            return s ? <VolumeRow key={a} status={s} onChanged={replace} /> : null;
-          })}
-        </ul>
-      )}
-      <Message msg={msg} />
-    </div>
+    </section>
   );
 }

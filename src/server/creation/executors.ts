@@ -45,6 +45,8 @@ export interface PushRequest {
   branch: string;
   /** The GitHub login for a GitHub remote. */
   githubLogin: string | null;
+  /** The Bitbucket account whose credentials the push uses, for a Bitbucket remote. */
+  bitbucketAccountId?: string | null;
   /** The key for a NAS remote. */
   sshKeyPath: string | null;
 }
@@ -162,9 +164,9 @@ export class GhCliExecutor implements GitHubExecutor {
   }
 }
 
-/** Pushes with ACC's own git. A Bitbucket push reads the token from ACC's Bitbucket settings file (milestone M19). */
+/** Pushes with ACC's own git. A Bitbucket push reads the token of the project's own account (milestone M19). */
 export class GitPushExecutor implements PushExecutor {
-  constructor(private readonly bitbucket: () => { username: string; token: string } | null = () => null) {}
+  constructor(private readonly bitbucket: (accountId: string) => { username: string; token: string } | null = () => null) {}
 
   async push(req: PushRequest): Promise<ExecResult & { argv: string[] }> {
     const argv = ['git', 'push', '-u', 'origin', req.branch];
@@ -173,9 +175,9 @@ export class GitPushExecutor implements PushExecutor {
       if (!req.sshKeyPath) throw new Error('A NAS push needs ACC\'s SSH key.');
       auth = { kind: 'nas', keyPath: req.sshKeyPath };
     } else if (req.remoteKind === 'bitbucket') {
-      const creds = this.bitbucket();
-      if (!creds) throw new Error('A Bitbucket push needs the Bitbucket token from the settings page.');
-      auth = { kind: 'bitbucket', ...creds };
+      const creds = req.bitbucketAccountId ? this.bitbucket(req.bitbucketAccountId) : null;
+      if (!creds) throw new Error('A Bitbucket push needs the token of the project\'s Bitbucket account.');
+      auth = { kind: 'bitbucket', username: creds.username, token: creds.token };
     } else {
       if (!req.githubLogin) throw new Error('A GitHub push needs the account login.');
       auth = { kind: 'github', token: await ghToken(req.githubLogin) };

@@ -4,9 +4,6 @@
 /** Spec section 5, item 1. */
 export type ProjectKind = 'repo' | 'topic' | 'created';
 
-/** Spec section 6.10, item 2. */
-export type Account = 'personal' | 'work' | 'none';
-
 /** Spec section 5, item 2, and section 6.4. */
 export type RuntimeChoice = 'devcontainer' | 'acc';
 
@@ -35,7 +32,12 @@ export interface Project {
   hasDevcontainer: boolean;
   hasGit: boolean;
   gitRemote: string | null;
-  account: Account;
+  /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */
+  vcAccountId: string | null;
+  /** One or two sentences on why the version-control account no longer fits the remote, or null. ACC then uses no login of that account. */
+  accountProblem: string | null;
+  /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
+  asanaAccountId: string | null;
   runtime: RuntimeChoice | null;
   containerChoicePending: boolean;
   description: string | null;

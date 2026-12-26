@@ -1,14 +1,14 @@
-// The bitbucket-config volume fill against real Docker (milestone M24).
+// The Bitbucket login volume fill against real Docker (milestone M24).
 //
 // Run it with ACC_DOCKER_TESTS=1. It creates one throwaway volume with the
 // labels acc.test=true and acc.test.owner=m24-bitbucket, fills it through
-// BitbucketVolumeService exactly as Settings would, and then checks:
+// the accounts service exactly as Settings would, and then checks:
 //   1. The credentials file is mode 600 and owned by uid 1000 (vscode).
 //   2. The fake token never appears in the fill's own result, nor in
 //      "docker inspect" of the container that wrote it.
-//   3. A container configured the way the "Bitbucket login" add-on
-//      configures one (definitions.ts's GIT_CONFIG_* variables) resolves
-//      the exact file this milestone writes, proving the add-on's git
+//   3. A container configured the way ACC configures one for a
+//      Bitbucket account (BITBUCKET_GIT_ENV in constants.ts) resolves
+//      the exact file this milestone writes, proving that git
 //      config actually uses this store.
 //   4. A symlink planted at the credentials path, pointing at another file in
 //      the same volume, does not redirect the write: the fill replaces the
@@ -21,7 +21,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BITBUCKET_GIT_USER } from '../src/server/bitbucket/client.js';
 import { credentialLine, fillScript } from '../src/server/bitbucket/volume.js';
 import { createContext, type AppContext } from '../src/server/context.js';
-import { DEFAULT_VOLUMES, TARGETS, VSCODE_USER } from '../src/server/runtime/constants.js';
+import { TARGETS, VSCODE_USER } from '../src/server/runtime/constants.js';
+import { BITBUCKET, seedAccounts } from './helpers/accounts.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 
@@ -42,7 +43,7 @@ const volumeExists = (name: string) => {
   }
 };
 
-describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
+describe.skipIf(!RUN)('the Bitbucket login volume on real Docker', () => {
   let f: Fixture;
   let ctx: AppContext;
 
@@ -62,14 +63,11 @@ describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
     ]);
     ctx = createContext(f.config, {
       describer: new FakeDescriber(),
-      runtime: { volumes: { ...DEFAULT_VOLUMES, bitbucket: VOLUME }, extraLabels: { 'acc.test': 'true', 'acc.test.owner': OWNER } },
-      bitbucketVolume: { image: IMAGE },
+      runtime: { extraLabels: { 'acc.test': 'true', 'acc.test.owner': OWNER } },
+      accounts: { image: IMAGE },
     });
-    ctx.settings.set('accounts.identities', {
-      personal: { login: 'octo-home', name: 'Test Person', email: 'home@example.invalid' },
-      work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.invalid' },
-    });
-    ctx.bitbucket.save({ token: FAKE_TOKEN, email: 'octo-work@example.invalid', workspace: 'team-ws' });
+    seedAccounts(ctx, { ...BITBUCKET, loginStore: VOLUME, loginFilled: false });
+    ctx.bitbucket.tokens.set('bb', FAKE_TOKEN);
   }, 120_000);
 
   afterAll(async () => {
@@ -83,12 +81,11 @@ describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
     }
   }, 120_000);
 
-  it('writes a 600 file owned by vscode, never leaks the token, and the add-on\u2019s git config resolves it', async () => {
-    const preview = await ctx.bitbucketVolume.preview();
+  it('writes a 600 file owned by vscode, never leaks the token, and ACC\u2019s git config resolves it', async () => {
+    const preview = await ctx.accounts.fillPreview('bb');
     expect(preview.problems).toEqual([]);
-    const { result } = await ctx.bitbucketVolume.fill(preview.planKey);
-    expect(result.ok).toBe(true);
-    expect(result.status).toMatchObject({ state: 'ready', username: BITBUCKET_GIT_USER, host: 'bitbucket.org' });
+    const result = await ctx.accounts.fill('bb', preview.planKey);
+    expect(result.account.secretConfigured).toBe(true);
     expect(JSON.stringify(result)).not.toContain(FAKE_TOKEN);
 
     // 1. The file's mode and owner, read through a read-only check container.
@@ -119,8 +116,8 @@ describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
       docker(['rm', '-f', name]);
     }
 
-    // 3. The "Bitbucket login" add-on sets these GIT_CONFIG_* variables
-    // (src/server/runtime/definitions.ts). A container with the same
+    // 3. A Bitbucket account's container gets these GIT_CONFIG_* variables
+    // (src/server/runtime/constants.ts). A container with the same
     // variables and this volume must resolve a credential fill to this file.
     const helperValue = `store --file=${TARGETS.bitbucket}/credentials`;
     const credOut = docker([
@@ -166,12 +163,10 @@ describe.skipIf(!RUN)('the bitbucket-config volume on real Docker', () => {
     expect(stat('/check/credentials')).toContain('symbolic link');
     expect(stat('/check/escaped-target')).toBe('no such file');
 
-    const preview = await ctx.bitbucketVolume.preview();
-    expect(preview.current.state).toBe('empty');
+    const preview = await ctx.accounts.fillPreview('bb');
     expect(preview.problems).toEqual([]);
-    const { result } = await ctx.bitbucketVolume.fill(preview.planKey);
-    expect(result.ok).toBe(true);
-    expect(result.status.state).toBe('ready');
+    const result = await ctx.accounts.fill('bb', preview.planKey);
+    expect(result.account.secretConfigured).toBe(true);
 
     // The symlink is gone. The credentials path is now a fresh regular file, mode 600, owned by vscode.
     expect(stat('/check/credentials')).toBe('regular file 600 1000');

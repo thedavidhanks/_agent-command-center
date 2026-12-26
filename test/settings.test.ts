@@ -49,7 +49,22 @@ describe('parsePrivateDefaults', () => {
   it('strips an unknown nested key under accounts instead of keeping it', () => {
     const file = parsePrivateDefaults({ accounts: { personal: { login: 'octo-personal', extra: 'should not survive' } } });
     expect(file).toEqual({ accounts: { personal: { login: 'octo-personal' } } });
-    expect(file.accounts!.personal).not.toHaveProperty('extra');
+    expect((file.accounts as { personal: object }).personal).not.toHaveProperty('extra');
+  });
+
+  it('accepts the accounts list, drops unknown fields, and refuses an unknown kind (Phase 8 spec section 5.7)', () => {
+    const file = parsePrivateDefaults({
+      accounts: [
+        { kind: 'github', label: 'Side', login: 'octo-side', commitName: 'Jane Example', commitEmail: 'jane@example.invalid', token: 'never-kept' },
+        { kind: 'nas', host: 'nas.example.invalid', user: 'jane', port: 22, basePath: '/volume1/git' },
+      ],
+    });
+    expect(file.accounts).toEqual([
+      { kind: 'github', label: 'Side', fields: { login: 'octo-side', commitName: 'Jane Example', commitEmail: 'jane@example.invalid' } },
+      { kind: 'nas', label: null, fields: { host: 'nas.example.invalid', user: 'jane', port: 22, basePath: '/volume1/git' } },
+    ]);
+    expect(JSON.stringify(file)).not.toContain('never-kept');
+    expect(() => parsePrivateDefaults({ accounts: [{ kind: 'svn' }] })).toThrow(/kind/);
   });
 
   it('strips an unknown nested key under nas', () => {
@@ -58,15 +73,16 @@ describe('parsePrivateDefaults', () => {
   });
 
   it('rejects wrong nested types under accounts', () => {
-    expect(() => parsePrivateDefaults({ accounts: 'not an object' })).toThrow(/"accounts" must be an object/);
+    expect(() => parsePrivateDefaults({ accounts: 'not an object' })).toThrow(/"accounts" must be a list or an object/);
     expect(() => parsePrivateDefaults({ accounts: { personal: 'not an object' } })).toThrow(/"accounts.personal"/);
     expect(() => parsePrivateDefaults({ accounts: { personal: { login: 42 } } })).toThrow(/"accounts.personal" "login" must be a string/);
   });
 
-  it('rejects wrong nested types under nas and ownerMap, and ignores a bad ownerMap value', () => {
+  it('rejects wrong nested types under nas and ownerMap', () => {
     expect(() => parsePrivateDefaults({ nas: 'not an object' })).toThrow(/"nas" must be an object/);
     expect(() => parsePrivateDefaults({ ownerMap: 'not an object' })).toThrow(/"ownerMap" must be an object/);
-    expect(parsePrivateDefaults({ ownerMap: { someOwner: 'not-personal-or-work' } })).toEqual({ ownerMap: {} });
+    // Any text can be a label. The accounts service ignores one that no account has.
+    expect(parsePrivateDefaults({ ownerMap: { someOwner: 'Side project', other: 3 } })).toEqual({ ownerMap: { someOwner: 'Side project' } });
   });
 
   it('rejects a non-string vertexProjectId', () => {
@@ -129,38 +145,20 @@ describe('Settings with a private defaults file', () => {
     return { db, settings: new Settings(db, file) };
   };
 
-  it('falls back to the placeholder defaults when no file is given', () => {
-    const { settings } = makeSettings(null);
-    expect(settings.get('accounts.identities')).toEqual(DEFAULT_SETTINGS['accounts.identities']);
-    expect(settings.get('nas.host')).toBe('your-nas-host');
-  });
-
-  it("uses the file's values as defaults for a setting Dave has not saved", () => {
-    const { settings } = makeSettings(
-      parsePrivateDefaults({
-        accounts: { personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' } },
-        nas: { host: 'nas.example.invalid', user: 'jane' },
-        vertexProjectId: 'example-gcp-project',
-      }),
-    );
-    expect(settings.get('accounts.identities').personal).toEqual({ login: 'octo-personal', name: 'Jane Example', email: 'jane@example.invalid' });
-    // The work identity keeps its placeholder, because the file did not mention it.
-    expect(settings.get('accounts.identities').work).toEqual(DEFAULT_SETTINGS['accounts.identities'].work);
-    expect(settings.get('nas.host')).toBe('nas.example.invalid');
-    expect(settings.get('nas.user')).toBe('jane');
-    // basePath was not in the file, so it keeps its placeholder.
-    expect(settings.get('nas.basePath')).toBe(DEFAULT_SETTINGS['nas.basePath']);
+  it("uses the file's Vertex project as the default for a setting Dave has not saved", () => {
+    expect(makeSettings(null).settings.get('sessions.defaultProvider')).toEqual(DEFAULT_SETTINGS['sessions.defaultProvider']);
+    const { db, settings } = makeSettings(parsePrivateDefaults({ vertexProjectId: 'example-gcp-project' }));
     expect(settings.get('sessions.defaultProvider').env.ANTHROPIC_VERTEX_PROJECT_ID).toBe('example-gcp-project');
+    settings.set('models.haiku', 'claude-other');
+    // A fresh Settings instance over the same saved row still sees Dave's value.
+    expect(new Settings(db, null).get('models.haiku')).toBe('claude-other');
   });
 
-  it('still lets a value Dave already saved win over both the file and the placeholder', () => {
-    const { db, settings } = makeSettings(parsePrivateDefaults({ nas: { host: 'nas.example.invalid' } }));
-    expect(settings.get('nas.host')).toBe('nas.example.invalid');
-    settings.set('nas.host', 'dave-picked-this-host.example.invalid');
-    expect(settings.get('nas.host')).toBe('dave-picked-this-host.example.invalid');
-    // A fresh Settings instance over the same saved row still sees Dave's value, not the file's.
-    const again = new Settings(db, parsePrivateDefaults({ nas: { host: 'nas.example.invalid' } }));
-    expect(again.get('nas.host')).toBe('dave-picked-this-host.example.invalid');
+  it('holds no account values, and setup starts as not complete', () => {
+    const { settings } = makeSettings(null);
+    expect(Object.keys(DEFAULT_SETTINGS).filter((k) => k.startsWith('nas.') || k === 'accounts.identities')).toEqual([]);
+    expect(settings.get('accounts.ownerMap')).toEqual({});
+    expect(settings.get('setup.complete')).toBe(false);
   });
 });
 

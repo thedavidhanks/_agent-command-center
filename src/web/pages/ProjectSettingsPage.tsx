@@ -14,9 +14,14 @@ import type {
   SettingsChangePreview,
   SettingsFileChange,
 } from '../../shared/creation';
-import type { Account, Project } from '../../shared/types';
+import type { Project } from '../../shared/types';
+import { accountsApi } from '../accounts-api';
+import { useAccounts } from '../accounts-store';
 import { subscribeEvents } from '../api';
+import { AccountPicker } from '../components/AccountPicker';
+import { AccountTag } from '../components/AccountTag';
 import { CopyButton } from '../components/CopyButton';
+import { accountNameById, remoteKindOf } from '../lib/accounts-logic';
 import { localTime, plural } from '../lib/format';
 import {
   applyLabel,
@@ -572,8 +577,69 @@ function ownSetupHint(view: ProjectSettingsView): string {
   return `${base} ACC found ${names.join(', ')} named in this project's own Claude settings.`;
 }
 
-function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved: () => void }) {
-  const [account, setAccount] = useState<Account>(view.account);
+/** The project's two accounts (Phase 8 spec section 5.4). They live in ACC's database, and a new conversation uses them. */
+function ProjectAccounts({ project, remoteUrl, onSaved }: { project: Project; remoteUrl: string | null; onSaved: (p: Project) => void }) {
+  const { accounts, reload } = useAccounts();
+  const [vc, setVc] = useState(project.vcAccountId);
+  const [asana, setAsana] = useState(project.asanaAccountId);
+  const [saved, setSaved] = useState<Saved>(null);
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // The warning on the project page links here, so the picker takes focus once the accounts are loaded.
+  useEffect(() => {
+    if (accounts === null || location.hash !== '#accounts') return;
+    const select = root.current?.querySelector('select');
+    select?.scrollIntoView({ block: 'center' });
+    select?.focus({ preventScroll: true });
+  }, [accounts === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = vc !== project.vcAccountId || asana !== project.asanaAccountId;
+
+  const save = () => {
+    setBusy(true);
+    setSaved(null);
+    accountsApi
+      .setForProject(project.id, {
+        ...(vc !== project.vcAccountId ? { vcAccountId: vc } : {}),
+        ...(asana !== project.asanaAccountId ? { asanaAccountId: asana } : {}),
+      })
+      .then(
+        (p) => {
+          onSaved(p);
+          void reload();
+          setSaved({
+            text: [
+              `This project now uses ${accountNameById(accounts, p.vcAccountId) ?? 'no version control account'} and ${accountNameById(accounts, p.asanaAccountId) ?? 'no Asana account'}.`,
+              'New conversations use the change.',
+            ],
+            error: false,
+          });
+        },
+        (e: Error) => setSaved({ text: [e.message], error: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="account-list" data-testid="project-accounts" ref={root}>
+      <AccountPicker
+        group="vc"
+        value={vc}
+        onChange={setVc}
+        remote={remoteKindOf(remoteUrl, accounts ?? [])}
+        problem={vc === project.vcAccountId ? project.accountProblem : null}
+      />
+      <AccountPicker group="asana" value={asana} onChange={setAsana} />
+      <div className="actions">
+        <button type="button" className="btn btn-sm" disabled={busy || !changed} onClick={save}>
+          Save the accounts
+        </button>
+      </div>
+      <SavedNote saved={saved} />
+    </div>
+  );
+}
+
+function AccountSection({ view, project, onProject, onSaved }: { view: ProjectSettingsView; project: Project | null; onProject: (p: Project) => void; onSaved: () => void }) {
   const [kind, setKind] = useState<'own' | 'default' | 'vertex'>(view.provider.kind);
   const [prov, setProv] = useState({
     projectId: view.provider.env.ANTHROPIC_VERTEX_PROJECT_ID ?? '',
@@ -584,7 +650,6 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
   const leadInitial = pinToChoice(view.leadModel, choices);
   const [leadSelect, setLeadSelect] = useState(leadInitial.select);
   const [leadOther, setLeadOther] = useState(leadInitial.other);
-  const acct = useSave(onSaved);
   const provider = useSave(onSaved);
   const leadModel = useSave(onSaved);
   const phoneAlerts = useSave(onSaved);
@@ -616,14 +681,10 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
   return (
     <section className="panel" aria-labelledby={`${id}-t`} data-testid="account-section">
       <div className="panel-head">
-        <h2 id={`${id}-t`}>Account, provider, and remote</h2>
+        <h2 id={`${id}-t`}>Accounts, provider, and remote</h2>
         <span className="tag">saves at once</span>
       </div>
       <dl className="facts">
-        <div className="facts-row">
-          <dt>GitHub login</dt>
-          <dd>{view.githubLogin ? <code className="code-inline">{view.githubLogin}</code> : 'None, because the account is none'}</dd>
-        </div>
         <div className="facts-row">
           <dt>Remote</dt>
           <dd>{view.remote ? <code className="code-inline">{view.remote}</code> : 'No remote'}</dd>
@@ -637,25 +698,7 @@ function AccountSection({ view, onSaved }: { view: ProjectSettingsView; onSaved:
           </div>
         )}
       </dl>
-      <form
-        className="inline-add"
-        onSubmit={(e) => {
-          e.preventDefault();
-          acct.run(settingsApi.setAccount(view.projectId, account));
-        }}
-      >
-        <label htmlFor={`${id}-acct`}>Account</label>
-        <select id={`${id}-acct`} value={account} onChange={(e) => setAccount(e.target.value as Account)} className="narrow">
-          <option value="personal">Personal</option>
-          <option value="work">Work</option>
-          <option value="none">None</option>
-        </select>
-        <button type="submit" className="btn btn-sm" disabled={acct.busy || account === view.account}>
-          Save the account
-        </button>
-      </form>
-      <p className="hint">The account picks the GitHub login and the Asana workspace. Each conversation gets only that account's GitHub token.</p>
-      <SavedNote saved={acct.saved} />
+      {project && <ProjectAccounts project={project} remoteUrl={view.remote} onSaved={onProject} />}
 
       <div className="subsection">
         <h3>Model provider</h3>
@@ -1182,7 +1225,7 @@ export function ProjectSettingsPage({ id }: { id: number }) {
       <header className="page-head">
         <div className="page-title">
           <h1>Settings for {name}</h1>
-          {project && project.account !== 'none' && <span className="tag">{project.account} account</span>}
+          {project && <AccountTag project={project} />}
         </div>
         <p className="page-path">
           {project?.storage === 'volume' ? <span>{projectPlace(project)}</span> : <code className="code-inline">{project?.relPath ?? view.folder}</code>}
@@ -1245,7 +1288,7 @@ export function ProjectSettingsPage({ id }: { id: number }) {
         </div>
         <aside className="settings-db" aria-label="Settings in ACC's database">
           {project && <DescriptionSection project={project} onSaved={setProject} />}
-          <AccountSection view={view} onSaved={load} />
+          <AccountSection view={view} project={project} onProject={setProject} onSaved={load} />
           <RulesSection view={view} onSaved={load} />
           <PermissionRulesSection view={view} onSaved={load} />
           <AgentsSection projectId={id} />

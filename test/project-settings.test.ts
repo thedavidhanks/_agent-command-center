@@ -16,6 +16,7 @@ import { buildClaudeConfig } from './helpers/catalog-fixture.js';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { makeFixture, type Fixture } from './helpers/fixture.js';
 import { addProjects } from './helpers/add-projects.js';
+import { PERSONAL, useAccount } from './helpers/accounts.js';
 
 interface Env {
   f: Fixture;
@@ -54,7 +55,7 @@ async function setup(): Promise<Env> {
   const app = await buildApp(ctx);
   await addProjects(ctx, ['alpha']);
   ctx.catalog.scan();
-  const project = ctx.store.patch(ctx.store.getByRelPath('alpha')!.id, { account: 'personal' })!;
+  const project = useAccount(ctx, ctx.store.getByRelPath('alpha')!.id, PERSONAL);
   const env = { f, ctx, app, project, dir: path.join(f.workspace, 'alpha') };
   envs.push(env);
   return env;
@@ -89,7 +90,7 @@ describe('project settings view', () => {
     expect(v.provider).toEqual({ kind: 'own', env: {}, model: null });
     expect(v.ownProvider).toEqual({ named: false, nonVertex: false, env: {}, model: 'claude-opus-5-5' });
     expect(v.defaultProvider).toEqual({ projectId: 'your-gcp-project', region: 'global' });
-    expect(v.githubLogin).toBe('your-personal-login');
+    expect(v).toMatchObject({ vcAccountId: 'personal', asanaAccountId: null });
     expect(v.rules.map((r) => r.text)).toEqual(['Use pnpm.']);
     expect(v.productionTargets).toEqual([]);
   });
@@ -219,7 +220,7 @@ describe('project file changes', () => {
 });
 
 describe('database-only settings', () => {
-  it('changes rules, permission rules, targets, account, and provider without touching files', async () => {
+  it('changes rules, permission rules, targets, and provider without touching files', async () => {
     const e = await setup();
     const files = ['CLAUDE.md', '.claude/settings.json', '.mcp.json'].map((f) => fileText(e, f));
     const base = `/api/projects/${e.project.id}/settings`;
@@ -245,9 +246,9 @@ describe('database-only settings', () => {
     res = await e.app.inject({ method: 'PUT', url: `${base}/production-targets`, payload: { targets: [{ kind: 'other', value: 'bad value; rm' }] } });
     expect(res.statusCode).toBe(400);
 
+    // The accounts have their own route, PUT /api/projects/:id/accounts.
     res = await e.app.inject({ method: 'PUT', url: `${base}/account`, payload: { account: 'work' } });
-    expect(res.json().changes).toEqual([{ field: 'account', before: 'personal', after: 'work' }]);
-    expect(e.ctx.store.get(e.project.id)!.account).toBe('work');
+    expect(res.statusCode).toBe(404);
 
     res = await e.app.inject({ method: 'PUT', url: `${base}/provider`, payload: { provider: { kind: 'vertex', model: 'claude-sonnet-5' } } });
     expect(res.json().provider).toEqual({ kind: 'vertex', env: { CLAUDE_CODE_USE_VERTEX: '1' }, model: 'claude-sonnet-5' });
@@ -270,7 +271,7 @@ describe('database-only settings', () => {
     const view = (await e.app.inject({ method: 'GET', url: base })).json().settings as ProjectSettingsView;
     expect(view.permissionRules.map((r) => r.rule)).toEqual(['Bash(npm run build:*)']);
     expect(view.productionTargets).toEqual([{ kind: 'salesforce-org', value: 'prod', note: null }]);
-    expect(view.githubLogin).toBe('your-work-login');
+    expect(view.vcAccountId).toBe('personal');
     expect(view.phoneAlertsEnabled).toBe(false);
 
     expect(['CLAUDE.md', '.claude/settings.json', '.mcp.json'].map((f) => fileText(e, f))).toEqual(files);

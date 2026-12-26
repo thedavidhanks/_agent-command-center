@@ -1,5 +1,5 @@
 // Names and paths that the runtime manager uses (spec sections 2, 6.4, 6.10, 6.14, 7.3).
-import type { Account } from '../../shared/types.js';
+import type { VcAccount } from '../accounts/store.js';
 
 /** The home folder that Dave's shared volumes expect (spec section 6.4, check item 2). */
 export const VSCODE_HOME = '/home/vscode';
@@ -14,26 +14,17 @@ export interface VolumeNames {
   claudeConfig: string;
   /** gcloud and Vertex credentials. */
   gcloud: string;
-  /** The shared GitHub volume that holds both accounts (spec section 6.10, item 1a). */
+  /** ACC's own GitHub volume, which holds every login (spec section 6.10, item 1a). No ACC container of a project mounts it. */
   ghShared: string;
-  /** Holds only the personal account's GitHub login (spec section 6.10, item 1). */
-  ghPersonal: string;
-  /** Holds only the work account's GitHub login (spec section 6.10, item 1). */
-  ghWork: string;
   /** Salesforce logins (spec section 6.4, item 5). */
   sf: string;
-  /** A git credential store for Bitbucket (spec section 6.10, item 6). */
-  bitbucket: string;
 }
 
 export const DEFAULT_VOLUMES: VolumeNames = {
   claudeConfig: 'claude-code-config',
   gcloud: 'gcloud-config',
   ghShared: 'gh-config',
-  ghPersonal: 'gh-config-personal',
-  ghWork: 'gh-config-work',
   sf: 'sf-config',
-  bitbucket: 'bitbucket-config',
 };
 
 /** Mount targets inside an ACC container. */
@@ -48,21 +39,23 @@ export const TARGETS = {
 } as const;
 
 /**
- * The GitHub login and commit identity of each account come from Settings
- * (`accounts.identities`), not from a constant here (milestone M23, spec
- * section 12, item 70). The repo is public, so it ships no real login, name,
- * or email. Dave's real values come from the private defaults file, or from
- * what he saves on a settings page. Callers that need them take an
- * identities map through their constructor or options, such as
- * `RuntimeManagerOptions.identities` and `AccContainerInput.identities`.
+ * The login volume that a project's container mounts, or null when it mounts
+ * none (Phase 8 spec section 5.2, item 1). Only GitHub and Bitbucket keep a
+ * login in a volume. A NAS key stays in ACC's own SSH folder, because only ACC
+ * itself pushes to the NAS.
  */
-
-/** The GitHub login volume for an account, or null for "none" (spec section 6.10, item 1). */
-export function ghVolumeFor(account: Account, volumes: VolumeNames): string | null {
-  if (account === 'personal') return volumes.ghPersonal;
-  if (account === 'work') return volumes.ghWork;
+export function loginMount(account: VcAccount | null): { volume: string; target: string } | null {
+  if (account?.kind === 'github') return { volume: account.loginStore, target: TARGETS.gh };
+  if (account?.kind === 'bitbucket') return { volume: account.loginStore, target: TARGETS.bitbucket };
   return null;
 }
+
+/** Points git at the credential store in a Bitbucket account's volume. */
+export const BITBUCKET_GIT_ENV: Record<string, string> = {
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'credential.https://bitbucket.org.helper',
+  GIT_CONFIG_VALUE_0: `store --file=${TARGETS.bitbucket}/credentials`,
+};
 
 /** Labels that ACC puts on its containers and images (spec section 6.17, item 4). */
 export const LABELS = {

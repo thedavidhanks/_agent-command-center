@@ -4,7 +4,7 @@
 // without a browser.
 import type { RuntimeSource, SetupItemKind, SetupRow } from '../../shared/effective-setup.js';
 import type { AccAddon, AccTemplate, CapabilityItem, DefinitionPlan, RuntimeStatus } from '../../shared/runtime.js';
-import type { Account } from '../../shared/types.js';
+import type { AccountKind } from '../../shared/account-model.js';
 import { joinAnd } from './phase3-logic.js';
 
 // ---- The ACC container offer (spec section 6.4, items 5 and 7) ----
@@ -44,22 +44,10 @@ export const ADDON_LABEL: Record<AccAddon, string> = {
   bitbucket: 'Bitbucket login',
 };
 
-/** Only work projects can use the Salesforce template (spec section 6.4, item 5). */
-export function templateAllowedFor(account: Account, template: AccTemplate | 'none'): boolean {
-  return template !== 'salesforce' || account === 'work';
-}
-
-/** Only work projects can use the Bitbucket login add-on (spec section 6.4, item 5). */
-export function addonAllowedFor(account: Account, addon: AccAddon): boolean {
-  return addon !== 'bitbucket' || account === 'work';
-}
-
-/** Why a choice is off for this account, as one full sentence, or null when it is allowed. */
-export function workOnlyReason(account: Account, choice: AccTemplate | AccAddon | 'none'): string | null {
-  if (account === 'work') return null;
-  if (choice === 'salesforce') return `Only work projects can use the Salesforce template. This project's account is ${account}.`;
-  if (choice === 'bitbucket') return `Only work projects can use the Bitbucket login. This project's account is ${account}.`;
-  return null;
+/** Why a choice is off for this project, as full sentences, or null when it is allowed. Any project can use the Salesforce template (Phase 8, Q2). */
+export function choiceBlockedReason(accountKind: AccountKind | null, choice: AccTemplate | AccAddon | 'none'): string | null {
+  if (choice !== 'bitbucket' || accountKind === 'bitbucket') return null;
+  return 'Only a project with a Bitbucket account can use the Bitbucket login. Set the account in the project settings.';
 }
 
 /** "Base image only", "Node", or "Node with the Playwright browser". */

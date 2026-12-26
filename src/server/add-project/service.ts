@@ -28,8 +28,12 @@ import type {
   RemoveProjectPreview,
 } from '../../shared/add-project.js';
 import type { EventBus } from '../../shared/events.js';
-import type { Account, Project } from '../../shared/types.js';
+import { KIND_NAMES } from '../../shared/account-model.js';
+import type { Project } from '../../shared/types.js';
 import type { TokenReader } from '../accounts/gh-volumes.js';
+import { remoteOwner } from '../accounts/remote.js';
+import type { AccountsService } from '../accounts/service.js';
+import { displayNameOf, type VcAccount } from '../accounts/store.js';
 import type { BitbucketService } from '../bitbucket/service.js';
 import { RecordFolderIndex } from '../claude-records.js';
 import type { Config } from '../config.js';
@@ -38,10 +42,10 @@ import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.j
 import type { Indexer } from '../indexing/indexer.js';
 import type { PathTranslator } from '../paths.js';
 import { inspectProjectFolder, resolveWorkspacePath, type ProjectFacts } from '../project-folder.js';
-import { remoteOwner, volumeWorkFolder, type ProjectsStore } from '../projects-store.js';
+import { volumeWorkFolder, type ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
-import { isPlaceholderLogin, type Settings } from '../settings.js';
-import { cloneFolderName, parseCloneUrl, providerOf, type ParsedCloneUrl } from './clone-url.js';
+import type { Settings } from '../settings.js';
+import { cloneFolderName, parseCloneUrl, type ParsedCloneUrl } from './clone-url.js';
 import { buildCloneProviderPreview, buildFolderProviderPreview, EMPTY_PROVIDER_PREVIEW, type DefaultProvider } from './provider-preview.js';
 import { PROJECT_MOUNT, projectVolumeName, volumeProjectFacts, type CloneSecret, type ProjectVolumes } from './volumes.js';
 
@@ -49,6 +53,7 @@ export interface AddProjectDeps {
   config: Pick<Config, 'workspaceDir' | 'accRepoDir' | 'hostClaudeProjectsDir' | 'instance'>;
   store: ProjectsStore;
   settings: Settings;
+  accounts: AccountsService;
   translator: PathTranslator;
   bus: EventBus;
   indexer: Indexer;
@@ -65,16 +70,10 @@ export interface AddProjectDeps {
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
-const ACCOUNTS: Account[] = ['personal', 'work', 'none'];
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 function planKeyOf(material: unknown): string {
   return createHash('sha256').update(JSON.stringify(material)).digest('hex').slice(0, 32);
-}
-
-function checkAccount(v: unknown): Account {
-  if (typeof v !== 'string' || !ACCOUNTS.includes(v as Account)) throw new InvalidInputError('The account must be "personal", "work", or "none".');
-  return v as Account;
 }
 
 function isDirectory(p: string): boolean {
@@ -107,39 +106,25 @@ export class AddProjectService {
 
   // ---- Accounts ----------------------------------------------------------------
 
-  /** The account that owns a GitHub or Bitbucket owner name, from the logins and the owner map. */
-  private accountOfOwner(owner: string | null): Exclude<Account, 'none'> | null {
-    if (!owner) return null;
-    const o = owner.toLowerCase();
-    const ids = this.d.settings.get('accounts.identities');
-    for (const a of ['personal', 'work'] as const) if (ids[a]?.login && ids[a].login.toLowerCase() === o) return a;
-    for (const [key, account] of Object.entries(this.d.settings.get('accounts.ownerMap'))) if (key.toLowerCase() === o) return account;
-    return null;
-  }
-
-  /**
-   * The account rules of spec section 6.10. A project uses only its own
-   * account's GitHub login, and Bitbucket is a work host only.
-   */
-  private accountRules(provider: CloneProvider | null, owner: string | null, account: Account, problems: string[], warnings: string[]): void {
-    if (provider === 'github') {
-      const ownerAccount = this.accountOfOwner(owner);
-      if (ownerAccount && account !== 'none' && ownerAccount !== account) {
-        problems.push(
-          `The GitHub owner ${owner} belongs to the ${ownerAccount} account, so a ${account} project can't use it. Pick the ${ownerAccount} account.`,
-        );
-      }
-      if (account === 'none') warnings.push('The project has the account "none", so its agents get no GitHub token.');
+  /** The account rules of Phase 8 spec section 5.4, item 2, and warnings about an unusual choice. */
+  private accountRules(remote: string | null, account: VcAccount | null, problems: string[], warnings: string[]): void {
+    const problem = this.d.accounts.mismatch(account, remote);
+    if (problem) problems.push(problem);
+    if (!account) {
+      warnings.push('The project has no version control account, so its agents get no login and no commit identity.');
+      return;
     }
-    if (provider === 'bitbucket' && account !== 'work') {
-      problems.push('Bitbucket is a work host only (spec section 6.10, item 5). Pick the work account.');
+    const suggested = this.d.accounts.suggest(remote);
+    if (!problem && suggested && suggested.id !== account.id) {
+      warnings.push(`The owner ${remoteOwner(remote) ?? 'of the remote'} usually goes with the account "${displayNameOf(suggested)}", and you picked "${displayNameOf(account)}".`);
     }
   }
 
-  private suggestedAccount(provider: CloneProvider | null, owner: string | null): Account | null {
-    if (provider === 'bitbucket') return 'work';
-    if (provider === 'github') return this.accountOfOwner(owner);
-    return null;
+  private accountSentence(account: VcAccount | null, asana: string | null): string {
+    const vc = account
+      ? `The project uses the ${KIND_NAMES[account.kind]} account "${displayNameOf(account)}" for its login and commit identity.`
+      : 'The project uses no version control account, so its agents get no login.';
+    return asana ? `${vc} Its Asana tasks come from the account "${asana}".` : vc;
   }
 
   // ---- Adding by folder ----------------------------------------------------------
@@ -153,10 +138,11 @@ export class AddProjectService {
     const problems: string[] = [];
     const warnings: string[] = [];
     const actions: string[] = [];
-    const account = checkAccount(input.account);
+    const account = this.d.accounts.vcFrom(input.vcAccountId);
+    const asana = this.d.accounts.asanaFrom(input.asanaAccountId);
+    const ids = { vcAccountId: account?.id ?? null, asanaAccountId: asana?.id ?? null };
     let facts: ProjectFacts | null = null;
     let folder: FolderFactsView | null = null;
-    let suggested: Account | null = null;
     let providerPreview: ProviderPreview = EMPTY_PROVIDER_PREVIEW;
     let providerJson: string | null = null;
     let detection: unknown = null;
@@ -197,11 +183,7 @@ export class AddProjectService {
           runtime,
           parentRelPath: parent?.relPath ?? null,
         };
-        const host = remoteHost(facts.gitRemote);
-        const cloneProvider = host ? providerOf(host, this.d.nas.settings().host) : null;
-        const owner = remoteOwner(facts.gitRemote);
-        suggested = this.suggestedAccount(cloneProvider, owner);
-        this.accountRules(cloneProvider, owner, account, problems, warnings);
+        this.accountRules(facts.gitRemote, account, problems, warnings);
 
         const pr = buildFolderProviderPreview(input.modelProvider, facts.containerPath, this.d.translator.containerRoot, facts.hasDevcontainer, this.defaultProvider());
         providerPreview = pr.preview;
@@ -223,11 +205,7 @@ export class AddProjectService {
             ? "The project's agents run in the folder's own dev container."
             : `The project's agents run in the ACC container ${this.d.config.instance === 'daily' ? 'acc-' : 'acc-dev-'}${folder.slug}, which mounts only this folder.`,
         );
-        actions.push(
-          account === 'none'
-            ? 'The project uses no account, so its agents get no GitHub token.'
-            : `The project uses the ${account} account for its GitHub login and commit identity.`,
-        );
+        actions.push(this.accountSentence(account, asana && displayNameOf(asana)));
         actions.push("ACC's indexer reads the folder's CLAUDE.md, README, and package manifest and asks Claude for a description.");
         if (existing && !listed) actions.push('ACC had this folder before. It brings back the project with its tasks and history.');
         if (parent) warnings.push(`The folder sits inside the project ${parent.relPath}. ACC hides it from that project's ACC container.`);
@@ -239,9 +217,19 @@ export class AddProjectService {
     // field, because the client sometimes omits that field and sometimes echoes back the
     // same effective choice explicitly; folding in the raw field made two preview calls
     // that resolve to the same provider look like a changed plan.
-    const material = { relPath: facts?.relPath ?? null, account, folder, problems, providerJson, detection };
+    const material = { relPath: facts?.relPath ?? null, ...ids, folder, problems, providerJson, detection };
     return {
-      preview: { folder, account, suggestedAccount: suggested, actions, warnings, problems, modelProvider: providerPreview, planKey: planKeyOf(material) },
+      preview: {
+        folder,
+        ...ids,
+        suggestedVcAccountId: this.d.accounts.suggest(facts?.gitRemote ?? null)?.id ?? null,
+        remoteKind: this.d.accounts.remoteKind(facts?.gitRemote ?? null),
+        actions,
+        warnings,
+        problems,
+        modelProvider: providerPreview,
+        planKey: planKeyOf(material),
+      },
       facts,
       providerJson,
     };
@@ -258,7 +246,7 @@ export class AddProjectService {
       if (input.planKey !== preview.planKey) {
         throw new ConflictError('The folder changed since the preview. Check the new preview and confirm again.', { preview });
       }
-      const project = this.d.store.addProject(facts, preview.account, { providerJson });
+      const project = this.d.store.addProject(facts, preview, { providerJson });
       this.d.bus.publish('project.updated', { projectId: project.id });
       this.describeSoon(project.id);
       return {
@@ -276,23 +264,15 @@ export class AddProjectService {
 
   // ---- Adding by git origin --------------------------------------------------------
 
-  private credentials(p: ParsedCloneUrl, account: Account, problems: string[]): { sentence: string; secret: () => Promise<CloneSecret> } {
+  private credentials(p: ParsedCloneUrl, account: VcAccount | null, problems: string[]): { sentence: string; secret: () => Promise<CloneSecret> } {
     const none = { sentence: 'ACC sends no credentials, so the clone works only for a public repo.', secret: async (): Promise<CloneSecret> => ({ kind: 'none' }) };
     if (p.provider === 'github') {
       if (p.scheme !== 'https') {
         problems.push('ACC signs in to GitHub with a token over https. Use the https URL, such as https://github.com/<owner>/<repo>.git.');
         return none;
       }
-      if (account === 'none') return none;
-      const login = this.d.settings.get('accounts.identities')[account]?.login;
-      if (!login) {
-        problems.push(`The ${account} account has no GitHub login on the settings page.`);
-        return none;
-      }
-      if (isPlaceholderLogin(login)) {
-        problems.push(`Cloning with GitHub needs the real ${account} GitHub login, not the placeholder "${login}". Set it on the Settings page, under Accounts, or in the private defaults file.`);
-        return none;
-      }
+      if (account?.kind !== 'github') return none;
+      const login = account.identifier;
       return {
         sentence: `ACC reads the GitHub token of ${login} for this clone only and passes it to the clone container on stdin. The token never appears on a command line, in the volume, or in a log.`,
         secret: async () => ({ kind: 'token', username: 'x-access-token', token: await this.d.ghToken(login) }),
@@ -303,12 +283,14 @@ export class AddProjectService {
         problems.push('ACC signs in to Bitbucket with its API token over https. Use the https URL, such as https://bitbucket.org/<workspace>/<repo>.git.');
         return none;
       }
-      if (!this.d.bitbucket.gitCredentials()) problems.push('ACC has no Bitbucket token yet. Save one in the Bitbucket section of the settings page first.');
+      if (account?.kind !== 'bitbucket') return none;
+      const { id } = account;
+      if (!this.d.bitbucket.gitCredentials(id)) problems.push(`ACC has no token for the Bitbucket account "${displayNameOf(account)}". Paste one on the Settings page, under Accounts, first.`);
       return {
-        sentence: "ACC passes the Bitbucket API token from its settings file to the clone container on stdin. The token never appears on a command line, in the volume, or in a log.",
+        sentence: "ACC passes the API token of the project's own Bitbucket account to the clone container on stdin. The token never appears on a command line, in the volume, or in a log.",
         secret: async () => {
-          const creds = this.d.bitbucket.gitCredentials();
-          if (!creds) throw new ConflictError('ACC has no Bitbucket token yet.');
+          const creds = this.d.bitbucket.gitCredentials(id);
+          if (!creds) throw new ConflictError('ACC has no token for this Bitbucket account.');
           return { kind: 'token', username: creds.username, token: creds.token };
         },
       };
@@ -318,20 +300,23 @@ export class AddProjectService {
         problems.push('ACC reaches the NAS over SSH. Use the ssh:// URL of the bare repo.');
         return none;
       }
-      if (!this.d.nas.keyStatus().exists) problems.push('ACC has no NAS key yet. Generate it on the settings page and add it to the NAS first.');
-      if (!this.d.nas.pinnedHostKey()) problems.push('ACC has not trusted the NAS host key yet. Check it and trust it on the settings page first.');
+      if (!account) problems.push(`Cloning from ${p.host} needs the key of its NAS account. Pick that account.`);
+      if (account?.kind !== 'nas' || this.d.accounts.mismatch(account, p.url)) return none;
+      const nas = this.d.nas.for(account);
+      if (!nas.keyStatus().exists) problems.push('The NAS account has no key yet. Make one on the Settings page, under Accounts, and add it to the NAS first.');
+      if (!nas.pinnedHostKey()) problems.push('ACC has not trusted the host key of this NAS yet. Check it and trust it on the Settings page, under Accounts, first.');
       return {
         sentence:
-          "ACC passes its own NAS SSH key, and the host key Dave trusted in Settings, to the clone container on stdin. Both live only in that container's temp files, which disappear with the container. The clone refuses a NAS host key that does not match the trusted one.",
+          "ACC passes the SSH key of the project's NAS account, and the host key Dave trusted for it, to the clone container on stdin. Both live only in that container's temp files, which disappear with the container. The clone refuses a NAS host key that does not match the trusted one.",
         secret: async () => {
-          const check = await this.d.nas.checkHostKey();
+          const check = await nas.checkHostKey();
           if (!check.ok) throw new ConflictError(check.message);
-          return { kind: 'ssh-key', privateKey: readFileSync(this.d.nas.keyPath(), 'utf8'), knownHostsLine: check.pinned!.line };
+          return { kind: 'ssh-key', privateKey: readFileSync(nas.keyPath(), 'utf8'), knownHostsLine: check.pinned!.line };
         },
       };
     }
     if (p.scheme === 'ssh') {
-      problems.push(`ACC has an SSH key only for the NAS (${this.d.nas.settings().host}). Use an https URL for ${p.host}.`);
+      problems.push(`ACC has SSH keys only for NAS accounts, and none of them is for ${p.host}. Add a NAS account for that host, or use an https URL for ${p.host}.`);
     }
     return none;
   }
@@ -342,9 +327,11 @@ export class AddProjectService {
     const problems: string[] = [];
     const warnings: string[] = [];
     const actions: string[] = [];
-    const account = checkAccount(input.account);
+    const account = this.d.accounts.vcFrom(input.vcAccountId);
+    const asana = this.d.accounts.asanaFrom(input.asanaAccountId);
+    const ids = { vcAccountId: account?.id ?? null, asanaAccountId: asana?.id ?? null };
     const image = this.d.image();
-    const parsedResult = parseCloneUrl(String(input.url ?? ''), { nasHost: this.d.nas.settings().host || null });
+    const parsedResult = parseCloneUrl(String(input.url ?? ''), { nasHosts: this.d.accounts.nasHosts() });
     const parsed = parsedResult.ok ? parsedResult.parsed : null;
     if (!parsedResult.ok) problems.push(parsedResult.problem);
 
@@ -380,7 +367,7 @@ export class AddProjectService {
       credentials = c.sentence;
       secret = c.secret;
       contacts = `The clone contacts ${parsed.host} over ${parsed.scheme === 'https' ? 'https' : 'SSH'}. Nothing else leaves ACC.`;
-      this.accountRules(parsed.provider, parsed.owner, account, problems, warnings);
+      this.accountRules(parsed.url, account, problems, warnings);
       if (parsed.provider === 'other' && parsed.scheme === 'https') warnings.push(`ACC sends no credentials to ${parsed.host}, so the clone works only for a public repo.`);
     }
     const command = parsed ? ['git', '-c', 'core.hooksPath=/dev/null', 'clone', '--no-recurse-submodules', '--', parsed.url, PROJECT_MOUNT] : [];
@@ -393,6 +380,7 @@ export class AddProjectService {
       actions.push(`ACC adds the project "${parsed.repoName}" to its database with the slug ${place.container.replace(/^acc-(dev-)?/, '')}.`);
       actions.push(`The project's agents run in the ACC container ${place.container}. It mounts only the volume ${place.volume} at ${place.workFolder}, and never ~/workspace or another project's volume.`);
       actions.push('ACC writes nothing in ~/workspace.');
+      actions.push(this.accountSentence(account, asana && displayNameOf(asana)));
       warnings.push(
         'A repo with its own .devcontainer folder still runs in an ACC container here, because the devcontainer CLI needs a folder on the host. ACC records the dev container as present but not used.',
       );
@@ -402,17 +390,17 @@ export class AddProjectService {
     problems.push(...providerResult.problems);
     warnings.push(...providerResult.warnings);
 
-    const suggested = parsed ? this.suggestedAccount(parsed.provider, parsed.owner) : null;
     // See the folder plan's own comment above: the plan key uses the resolved
     // `providerJson`, not the raw `input.modelProvider` field, for the same reason.
-    const material = { url: parsed?.url ?? null, account, place, command, credentials, problems, providerJson: providerResult.json };
+    const material = { url: parsed?.url ?? null, ...ids, place, command, credentials, problems, providerJson: providerResult.json };
     return {
       preview: {
         url: parsed?.url ?? null,
         provider: parsed?.provider ?? null,
         host: parsed?.host ?? null,
-        account,
-        suggestedAccount: suggested,
+        ...ids,
+        suggestedVcAccountId: this.d.accounts.suggest(parsed?.url ?? null)?.id ?? null,
+        remoteKind: this.d.accounts.remoteKind(parsed?.url ?? null),
         slug,
         place,
         command,
@@ -447,7 +435,7 @@ export class AddProjectService {
       const messages: string[] = [];
       const project = this.d.store.addVolumeProject(
         { slug: preview.slug, name: parsed.repoName, volumeName: volume, facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: parsed.url } },
-        preview.account,
+        preview,
         { providerJson },
       );
       let created = false;
@@ -541,11 +529,4 @@ export class AddProjectService {
       return { preview, messages };
     });
   }
-}
-
-/** The host of a git remote, or null. */
-function remoteHost(remote: string | null): string | null {
-  if (!remote) return null;
-  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)/i.exec(remote) ?? /^[^@/]+@([^:/]+):/.exec(remote);
-  return m ? m[1]!.toLowerCase() : null;
 }

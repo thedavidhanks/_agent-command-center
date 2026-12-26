@@ -18,6 +18,7 @@ import { FakeDescriber } from './helpers/fake-describer.js';
 import { FakeDocker } from './helpers/fake-docker.js';
 import { buildStandardWorkspace, makeFixture, type Fixture } from './helpers/fixture.js';
 import { addProjects, STANDARD_PROJECTS } from './helpers/add-projects.js';
+import { GH_VOLUMES, PERSONAL, useAccount, WORK } from './helpers/accounts.js';
 
 describe('milestone M17 runtime and project gaps', () => {
   let f: Fixture;
@@ -101,14 +102,14 @@ describe('milestone M17 runtime and project gaps', () => {
   describe('the ACC container preview', () => {
     it('describes the container that a switch would use and starts nothing', async () => {
       const pid = id('sample-notes');
-      ctx.store.patch(pid, { account: 'personal' });
+      useAccount(ctx, pid, PERSONAL);
       const res = await app.inject({ method: 'GET', url: `/api/projects/${pid}/runtime/acc-preview` });
       expect(res.statusCode).toBe(200);
       const p = res.json().preview as AccSwitchPreview;
       expect(p.containerName).toBe('acc-dev-sample-notes');
       expect(p.workspaceFolder).toBe('/workspaces/sample-notes');
       expect(p.sentences[0]).toMatch(/changes no file in the repo/);
-      expect(p.sentences.join(' ')).toMatch(/gh-config-personal/);
+      expect(p.sentences.join(' ')).toMatch(new RegExp(GH_VOLUMES.personal));
       expect(p.sentences.join(' ')).toMatch(/hides 2 nested project folders/);
       expect(p.mounts.some((m) => m.target === '/workspaces/sample-notes' && m.type === 'bind')).toBe(true);
       expect(p.envNames).toContain('CLAUDE_CONFIG_DIR');
@@ -119,9 +120,9 @@ describe('milestone M17 runtime and project gaps', () => {
 
     it('says when the project has no GitHub account', async () => {
       const pid = id('sample-notes');
-      ctx.store.patch(pid, { account: 'none' });
+      useAccount(ctx, pid, null);
       const p = (await app.inject({ method: 'GET', url: `/api/projects/${pid}/runtime/acc-preview` })).json().preview as AccSwitchPreview;
-      expect(p.sentences.join(' ')).toMatch(/no GitHub login volume/);
+      expect(p.sentences.join(' ')).toMatch(/no version control account/);
     });
   });
 
@@ -172,12 +173,12 @@ describe('milestone M17 runtime and project gaps', () => {
       expect(ok.json().written).toBe(true);
     });
 
-    it('keeps the work-account rule', async () => {
+    it('allows Salesforce for any account (Phase 8 spec section 5.4)', async () => {
       const pid = id('sample-notes');
-      ctx.store.patch(pid, { account: 'personal' });
-      expect((await put(pid, { template: null, addons: ['bitbucket'] })).statusCode).toBe(400);
-      ctx.store.patch(pid, { account: 'work' });
-      expect((await put(pid, { template: 'salesforce', addons: ['bitbucket'] })).statusCode).toBe(200);
+      useAccount(ctx, pid, PERSONAL);
+      expect((await put(pid, { template: 'salesforce', addons: [] })).statusCode).toBe(200);
+      useAccount(ctx, pid, null);
+      expect((await put(pid, { template: 'salesforce', addons: [] })).statusCode).toBe(200);
     });
   });
 

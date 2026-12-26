@@ -48,7 +48,7 @@ describe('Indexer', () => {
     expect(ctx.store.search('flights')[0]!.project.relPath).toBe('sample-notes/trip-assistant');
 
     const alpha = ctx.store.getByRelPath('alpha')!;
-    expect(alpha.account).toBe('personal');
+    expect(alpha.vcAccountId).toBe('personal');
     expect(alpha.runtime).toBe('devcontainer');
     expect(alpha.gitRemote).not.toContain('secret');
 

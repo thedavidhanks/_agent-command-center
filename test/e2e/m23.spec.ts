@@ -1,9 +1,8 @@
-// Browser tests for the M23 Accounts section (spec section 12, items 70 and
-// 2) and the placeholder warning banner (upgrade safety). The launcher seeds
-// real-looking identities and a real-looking Vertex project ID (see
-// server.mjs), so no test here sees a placeholder unless it asks for one.
+// Browser tests for editing accounts and the owner map on the Settings page
+// (Phase 8 spec sections 5.2 and 5.5). phase8.spec.ts covers the banner that
+// replaced the placeholder warning.
 import { expect, test, type Page } from '@playwright/test';
-import { clearAlerts, expectAccessible } from './helpers.js';
+import { accounts, clearAlerts, ensureAccount, expectAccessible, officeAccount, removeAccount } from './helpers.js';
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
@@ -19,95 +18,50 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
-test.afterEach(async ({ request }) => {
-  // Other specs expect the seeded identities, owner map, and Vertex project ID.
-  await request.put('/api/settings/accounts/personal', { data: { login: 'octo-home', name: 'Test Person', email: 'home@example.invalid' } });
-  await request.put('/api/settings/accounts/work', { data: { login: 'octo-office', name: 'Test Person', email: 'office@example.invalid' } });
-  await request.put('/api/settings/accounts/owner-map', { data: {} });
-  await request.post('/__e2e/vertex-project', { data: { projectId: 'example-gcp-project' } });
-});
-
-test('Dave reviews and edits the account identities from the keyboard, and a bad value is refused', async ({ page, request }) => {
-  await page.goto('/settings');
+test('Dave edits an account from the keyboard, and a bad value is refused', async ({ page, request }) => {
+  await removeAccount(request, 'Lab');
+  await removeAccount(request, 'Volunteer lab');
+  const lab = await ensureAccount(request, { kind: 'github', label: 'Lab', login: 'octo-lab', commitName: 'Test Person', commitEmail: 'lab@example.invalid' });
+  await page.goto('/settings#accounts');
   const section = page.getByTestId('accounts-section');
-  await expect(section.getByRole('heading', { name: 'Accounts' })).toBeVisible();
-  await expect(section).toContainText('A value you save here always wins');
-
-  const personal = section.getByTestId('identity-personal');
-  await expect(personal.getByLabel('GitHub login')).toHaveValue('octo-home');
-  await expect(personal.getByLabel('Commit name')).toHaveValue('Test Person');
-  await expect(personal.getByLabel('Commit email')).toHaveValue('home@example.invalid');
-  await expect(personal.locator('.tag')).toHaveCount(0);
-  await bothSchemes(page, 'The accounts section');
+  await expect(section.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
+  await section.getByRole('button', { name: 'Edit the label and details of Lab' }).focus();
+  await page.keyboard.press('Enter');
+  const form = section.getByTestId('account-form-github');
+  await expect(form.getByLabel('GitHub login')).toHaveValue('octo-lab');
+  await bothSchemes(page, 'The accounts section with an open form');
 
   // A bad login is refused with a clear sentence, and nothing saves.
-  const login = personal.getByLabel('GitHub login');
-  await login.fill('not a login');
-  await personal.getByTestId('identity-save-personal').click();
-  await expect(personal.getByTestId('identity-message-personal')).toContainText('must be a valid GitHub login');
-  expect(((await (await request.get('/api/settings/accounts')).json()) as { identities: { personal: { login: string } } }).identities.personal.login).toBe(
-    'octo-home',
-  );
-
-  // A good change saves and the new value reads back from the API.
-  await login.fill('octo-new-home');
-  await personal.getByTestId('identity-save-personal').focus();
+  await form.getByLabel('GitHub login').fill('not a login');
   await page.keyboard.press('Enter');
-  await expect(personal.getByTestId('identity-message-personal')).toHaveText('ACC saved the personal identity.');
-  const saved = (await (await request.get('/api/settings/accounts')).json()) as { identities: { personal: { login: string } } };
-  expect(saved.identities.personal.login).toBe('octo-new-home');
+  await expect(form.getByLabel('GitHub login')).toHaveAttribute('aria-invalid', 'true');
+  expect((await accounts(request)).find((a) => a.id === lab.id)!.identifier).toBe('octo-lab');
+
+  // A new label saves, and the account keeps its ID.
+  await form.getByLabel('GitHub login').fill('octo-lab');
+  await form.getByLabel('Label').fill('Volunteer lab');
+  await page.keyboard.press('Enter');
+  await expect(section.getByRole('listitem', { name: 'Volunteer lab', exact: true })).toContainText('ACC saved the account.');
+  expect((await accounts(request)).find((a) => a.id === lab.id)!.label).toBe('Volunteer lab');
+  await removeAccount(request, 'Volunteer lab');
 });
 
 test('Dave adds and removes an owner-map row from the keyboard', async ({ page, request }) => {
-  await page.goto('/settings');
+  const office = await officeAccount(request);
+  await request.put('/api/accounts/owner-map', { data: { ownerMap: {} } });
+  const saved = async () => ((await (await request.get('/api/accounts/owner-map')).json()) as { ownerMap: Record<string, string> }).ownerMap;
+  await page.goto('/settings#accounts');
   const owners = page.getByTestId('owner-map');
-  await expect(owners.getByRole('heading', { name: 'GitHub owner map' })).toBeVisible();
-  await expect(owners.locator('.target-row')).toHaveCount(0);
-
+  await expect(owners.locator('.owner-row')).toHaveCount(0);
   await owners.getByRole('button', { name: 'Add an owner' }).click();
-  const row = owners.locator('.target-row').first();
-  await row.getByLabel('GitHub owner 1').fill('acme-corp');
-  await row.getByLabel('Account for owner 1').selectOption('work');
-  await owners.getByTestId('owner-map-save').click();
-  await expect(owners.getByTestId('owner-map-message')).toHaveText('ACC saved the owner map.');
-  const saved = (await (await request.get('/api/settings/accounts')).json()) as { ownerMap: Record<string, string> };
-  expect(saved.ownerMap).toEqual({ 'acme-corp': 'work' });
+  await owners.getByLabel('Owner 1', { exact: true }).fill('acme-corp');
+  await owners.getByLabel('Account for owner 1').selectOption(office.id);
+  await owners.getByRole('button', { name: 'Save the owner map' }).click();
+  await expect(owners).toContainText('ACC saved the owner map.');
+  expect(await saved()).toEqual({ 'acme-corp': office.id });
   await bothSchemes(page, 'The owner map with a row');
 
-  await row.getByRole('button', { name: /Remove owner/ }).click();
-  await owners.getByTestId('owner-map-save').click();
-  await expect(owners.getByTestId('owner-map-message')).toHaveText('ACC saved the owner map.');
-  expect(((await (await request.get('/api/settings/accounts')).json()) as { ownerMap: Record<string, string> }).ownerMap).toEqual({});
-});
-
-test('The placeholder warning shows on Settings and Home only while a value that matters is still a placeholder', async ({ page, request }) => {
-  await page.goto('/settings');
-  await expect(page.getByTestId('placeholder-warning')).toHaveCount(0);
-  await page.goto('/');
-  await expect(page.getByTestId('placeholder-warning')).toHaveCount(0);
-
-  await request.post('/__e2e/vertex-project', { data: { projectId: 'your-gcp-project' } });
-
-  await page.goto('/settings');
-  const settingsWarning = page.getByTestId('placeholder-warning');
-  await expect(settingsWarning).toBeVisible();
-  await expect(settingsWarning).toContainText('The Vertex project ID is still the placeholder your-gcp-project.');
-  await expect(settingsWarning).toContainText('Fix a placeholder on the Settings page');
-  await bothSchemes(page, 'The Settings page with the placeholder warning');
-
-  await page.goto('/');
-  const homeWarning = page.getByTestId('placeholder-warning');
-  await expect(homeWarning).toBeVisible();
-  await expect(homeWarning).toContainText('The Vertex project ID is still the placeholder your-gcp-project.');
-  await bothSchemes(page, 'The Home page with the placeholder warning');
-
-  await request.post('/__e2e/vertex-project', { data: { projectId: 'example-gcp-project' } });
-  await page.reload();
-  await expect(page.getByTestId('placeholder-warning')).toHaveCount(0);
-});
-
-test('Filling a login volume refuses while the account still has the placeholder login (milestone M23, upgrade safety)', async ({ request }) => {
-  await request.put('/api/settings/accounts/personal', { data: { login: 'your-personal-login', name: 'Your Name', email: 'you@example.com' } });
-  const preview = await (await request.post('/api/settings/github/volumes/personal/preview')).json();
-  expect(preview.preview.problems.join(' ')).toMatch(/needs the real personal GitHub login/);
+  await owners.getByRole('button', { name: /Remove owner/ }).click();
+  await owners.getByRole('button', { name: 'Save the owner map' }).click();
+  await expect.poll(saved).toEqual({});
 });

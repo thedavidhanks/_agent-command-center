@@ -3,25 +3,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { accContainerName, mountArg, planAccContainer, type AccContainerInput } from '../src/server/runtime/acc-container.js';
-import { DEFAULT_VOLUMES } from '../src/server/runtime/constants.js';
+import { BITBUCKET_GIT_ENV, DEFAULT_VOLUMES } from '../src/server/runtime/constants.js';
 import { readDefinition, renderDefinition, validateChoice, writeDefinition, DefinitionError } from '../src/server/runtime/definitions.js';
 import { hostFlavorOf } from '../src/server/paths.js';
-import type { Account } from '../src/shared/types.js';
+import type { VcAccount } from '../src/server/accounts/store.js';
+import { BITBUCKET, BITBUCKET_VOLUME, GH_VOLUMES, NAS, PERSONAL, WORK } from './helpers/accounts.js';
 
 const HOST = 'c:\\Users\\example\\workspace';
 
-function input(account: Account, extra: Partial<AccContainerInput> = {}): AccContainerInput {
+function input(account: VcAccount | null, extra: Partial<AccContainerInput> = {}): AccContainerInput {
   return {
     instance: 'daily',
-    project: { id: 7, slug: 'sample-notes', hostPath: `${HOST}\\sample-notes`, account },
+    project: { id: 7, slug: 'sample-notes', hostPath: `${HOST}\\sample-notes` },
+    account,
     nestedRelPaths: [],
     hostUserProfile: 'C:\\Users\\example',
     hostFiles: { claudeMd: true, styleExamples: true },
     volumes: DEFAULT_VOLUMES,
-    identities: {
-      personal: { login: 'octo-personal', name: 'Jane Example', email: 'jane@example.com' },
-      work: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
-    },
     definition: renderDefinition({ slug: 'sample-notes', template: null, addons: [], baseImage: 'acc-runner:latest', volumes: DEFAULT_VOLUMES }),
     providerEnv: { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global', ANTHROPIC_MODEL: 'claude-opus-5-5' },
     image: 'acc-runner:latest',
@@ -32,48 +30,48 @@ function input(account: Account, extra: Partial<AccContainerInput> = {}): AccCon
 const volumeNames = (plan: ReturnType<typeof planAccContainer>) => plan.mounts.filter((m) => m.type === 'volume' && m.source).map((m) => m.source);
 
 describe('ACC container mounts (spec 6.4 and 6.10)', () => {
-  it('gives a work project only gh-config-work', () => {
-    const plan = planAccContainer(input('work'));
+  it('gives a project only the volume of its own GitHub account', () => {
+    const plan = planAccContainer(input(WORK));
     const names = volumeNames(plan);
-    expect(names).toContain('gh-config-work');
-    expect(names).not.toContain('gh-config-personal');
+    expect(names).toContain(GH_VOLUMES.work);
+    expect(names).not.toContain(GH_VOLUMES.personal);
     expect(names).not.toContain('gh-config');
     const gh = plan.mounts.filter((m) => m.target === '/home/vscode/.config/gh');
     expect(gh).toHaveLength(1);
-    expect(gh[0]!.source).toBe('gh-config-work');
+    expect(gh[0]!.source).toBe(GH_VOLUMES.work);
   });
 
-  it('gives a personal project only gh-config-personal and a none project no GitHub volume', () => {
-    expect(volumeNames(planAccContainer(input('personal')))).toEqual(expect.arrayContaining(['gh-config-personal']));
-    expect(volumeNames(planAccContainer(input('personal')))).not.toContain('gh-config-work');
-    const none = planAccContainer(input('none'));
+  it('gives a project without an account no login volume and no commit identity', () => {
+    const none = planAccContainer(input(null));
     expect(none.mounts.some((m) => m.target === '/home/vscode/.config/gh')).toBe(false);
-    expect(none.notes.join(' ')).toMatch(/no GitHub/);
+    expect(volumeNames(none)).toEqual([DEFAULT_VOLUMES.claudeConfig, DEFAULT_VOLUMES.gcloud]);
+    expect(none.env.GIT_AUTHOR_EMAIL).toBeUndefined();
+    expect(none.notes.join(' ')).toMatch(/no version control account/);
   });
 
   it('mounts the shared volumes at the usual paths', () => {
-    const plan = planAccContainer(input('work'));
+    const plan = planAccContainer(input(WORK));
     const byTarget = Object.fromEntries(plan.mounts.map((m) => [m.target, m]));
     expect(byTarget['/home/vscode/.claude']!.source).toBe('claude-code-config');
     expect(byTarget['/home/vscode/.config/gcloud']!.source).toBe('gcloud-config');
   });
 
   it('mounts only the project folder at /workspaces/<slug>', () => {
-    const plan = planAccContainer(input('work'));
+    const plan = planAccContainer(input(WORK));
     const binds = plan.mounts.filter((m) => m.type === 'bind' && !m.readonly);
     expect(binds).toEqual([expect.objectContaining({ source: `${HOST}\\sample-notes`, target: '/workspaces/sample-notes' })]);
     expect(plan.workspaceFolder).toBe('/workspaces/sample-notes');
   });
 
   it('puts an empty volume over each nested project', () => {
-    const plan = planAccContainer(input('none', { nestedRelPaths: ['chore-planner', 'trip-assistant', 'chore-planner', '../escape'] }));
+    const plan = planAccContainer(input(null, { nestedRelPaths: ['chore-planner', 'trip-assistant', 'chore-planner', '../escape'] }));
     const empties = plan.mounts.filter((m) => m.type === 'volume' && m.source === null);
     expect(empties.map((m) => m.target)).toEqual(['/workspaces/sample-notes/chore-planner', '/workspaces/sample-notes/trip-assistant']);
     expect(mountArg(empties[0]!)).toBe('type=volume,target=/workspaces/sample-notes/chore-planner');
   });
 
   it('uses a host path for every bind source', () => {
-    const plan = planAccContainer(input('work', { nestedRelPaths: ['inner'] }));
+    const plan = planAccContainer(input(WORK, { nestedRelPaths: ['inner'] }));
     const binds = plan.mounts.filter((m) => m.type === 'bind');
     expect(binds.length).toBeGreaterThanOrEqual(3);
     for (const b of binds) {
@@ -88,18 +86,18 @@ describe('ACC container mounts (spec 6.4 and 6.10)', () => {
   });
 
   it('binds the global CLAUDE.md and style-examples.md read-only, and skips missing ones', () => {
-    const plan = planAccContainer(input('work'));
+    const plan = planAccContainer(input(WORK));
     const md = plan.mounts.find((m) => m.target === '/home/vscode/.claude/CLAUDE.md')!;
     expect(md).toMatchObject({ type: 'bind', source: 'C:\\Users\\example\\.claude\\CLAUDE.md', readonly: true });
     expect(mountArg(md)).toMatch(/,readonly$/);
-    const skipped = planAccContainer(input('work', { hostFiles: { claudeMd: false, styleExamples: true } }));
+    const skipped = planAccContainer(input(WORK, { hostFiles: { claudeMd: false, styleExamples: true } }));
     expect(skipped.mounts.some((m) => m.target === '/home/vscode/.claude/CLAUDE.md')).toBe(false);
-    expect(planAccContainer(input('work', { hostUserProfile: null })).mounts.filter((m) => m.type === 'bind')).toHaveLength(1);
+    expect(planAccContainer(input(WORK, { hostUserProfile: null })).mounts.filter((m) => m.type === 'bind')).toHaveLength(1);
   });
 
   it('works with a macOS host', () => {
     const plan = planAccContainer(
-      input('personal', { project: { id: 1, slug: 'a', hostPath: '/Users/dave/workspace/a', account: 'personal' }, hostUserProfile: '/Users/dave' }),
+      input(PERSONAL, { project: { id: 1, slug: 'a', hostPath: '/Users/dave/workspace/a' }, hostUserProfile: '/Users/dave' }),
     );
     expect(plan.mounts.filter((m) => m.type === 'bind').map((m) => m.source)).toEqual([
       '/Users/dave/workspace/a',
@@ -108,44 +106,76 @@ describe('ACC container mounts (spec 6.4 and 6.10)', () => {
     ]);
   });
 
-  it('allows Salesforce and Bitbucket only for work projects', () => {
-    const sf = renderDefinition({ slug: 'x', template: 'salesforce', addons: ['bitbucket'], baseImage: 'b', volumes: DEFAULT_VOLUMES });
-    expect(() => planAccContainer(input('personal', { definition: sf }))).toThrow(/work projects/);
-    const plan = planAccContainer(input('work', { definition: sf }));
-    expect(volumeNames(plan)).toEqual(expect.arrayContaining(['sf-config', 'bitbucket-config']));
-    expect(plan.mounts.find((m) => m.source === 'sf-config')!.target).toBe('/home/vscode/.sf');
-    expect(plan.env.GIT_CONFIG_KEY_0).toBe('credential.https://bitbucket.org.helper');
-    expect(() => validateChoice('salesforce', [], 'none')).toThrow(DefinitionError);
-    expect(() => validateChoice(null, ['playwright'], 'personal')).not.toThrow();
+  it('mounts a Bitbucket login only for a Bitbucket account, and never beside a GitHub login (Phase 8 spec section 5.2, item 1)', () => {
+    const logins = (plan: ReturnType<typeof planAccContainer>) => plan.mounts.filter((m) => m.target === '/home/vscode/.config/gh' || m.target === '/home/vscode/.config/acc-bitbucket');
+    const bb = planAccContainer(input(BITBUCKET));
+    expect(logins(bb).map((m) => m.source)).toEqual([BITBUCKET_VOLUME]);
+    expect(bb.env.GIT_CONFIG_KEY_0).toBe('credential.https://bitbucket.org.helper');
+    // The add-on of older definitions no longer brings a login to another account's container.
+    const old = renderDefinition({ slug: 'x', template: null, addons: ['bitbucket'], baseImage: 'b', volumes: DEFAULT_VOLUMES });
+    const gh = planAccContainer(input(PERSONAL, { definition: old }));
+    expect(logins(gh).map((m) => m.source)).toEqual([GH_VOLUMES.personal]);
+    expect(Object.keys(gh.env).filter((k) => k.startsWith('GIT_CONFIG'))).toEqual([]);
+    const nas = planAccContainer(input(NAS));
+    expect(logins(nas)).toEqual([]);
+    expect(nas.env.GIT_AUTHOR_EMAIL).toBe('jane@example.invalid');
+    expect(nas.notes.join(' ')).toMatch(/NAS key stays in ACC/);
+  });
+
+  it('keeps git on the Bitbucket account even when an edited definition sets the same variables', () => {
+    const def = { template: null, addons: [], mounts: [], env: { GIT_CONFIG_VALUE_0: 'store --file=/tmp/other' } };
+    expect(planAccContainer(input(BITBUCKET, { definition: def })).env.GIT_CONFIG_VALUE_0).toBe('store --file=/home/vscode/.config/acc-bitbucket/credentials');
+  });
+
+  it('allows Salesforce for any project (Phase 8 spec section 5.4)', () => {
+    const sf = renderDefinition({ slug: 'x', template: 'salesforce', addons: [], baseImage: 'b', volumes: DEFAULT_VOLUMES });
+    for (const account of [PERSONAL, NAS, null]) {
+      expect(planAccContainer(input(account, { definition: sf })).mounts.find((m) => m.source === 'sf-config')!.target).toBe('/home/vscode/.sf');
+    }
+    expect(() => validateChoice('salesforce', [])).not.toThrow();
+    expect(() => validateChoice('cobol' as never, [])).toThrow(DefinitionError);
+  });
+
+  it('reads an older definition and drops its Bitbucket login mount', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'acc-defs-'));
+    try {
+      mkdirSync(path.join(root, 'old'));
+      writeFileSync(path.join(root, 'old', 'Dockerfile'), 'FROM x');
+      writeFileSync(path.join(root, 'old', 'definition.json'), JSON.stringify({ template: null, addons: ['bitbucket'], mounts: [{ type: 'volume', source: 'bitbucket-config', target: '/home/vscode/.config/acc-bitbucket' }], env: { ...BITBUCKET_GIT_ENV, KEEP: '1' } }));
+      expect(readDefinition(root, 'old', DEFAULT_VOLUMES)).toMatchObject({ mounts: [], env: { KEEP: '1' }, addons: ['bitbucket'] });
+      expect(Object.keys(readDefinition(root, 'old', DEFAULT_VOLUMES)!.env)).toEqual(['KEEP']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('labels the container with the instance and names it by instance (spec 6.17, item 4)', () => {
-    const daily = planAccContainer(input('work'));
+    const daily = planAccContainer(input(WORK));
     expect(daily.name).toBe('acc-sample-notes');
     expect(daily.labels['acc.instance']).toBe('daily');
     expect(daily.labels['acc.kind']).toBe('acc');
-    const dev = planAccContainer(input('work', { instance: 'dev' }));
+    const dev = planAccContainer(input(WORK, { instance: 'dev' }));
     expect(dev.name).toBe('acc-dev-sample-notes');
     expect(dev.labels['acc.instance']).toBe('dev');
     expect(accContainerName('dev', 'x')).toBe('acc-dev-x');
   });
 
   it('sets the Vertex variables, the git identity, and a keep-alive command', () => {
-    const plan = planAccContainer(input('work'));
+    const plan = planAccContainer(input(WORK));
     expect(plan.env).toMatchObject({
       CLAUDE_CONFIG_DIR: '/home/vscode/.claude',
       CLAUDE_CODE_USE_VERTEX: '1',
       ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
       CLOUD_ML_REGION: 'global',
-      GIT_AUTHOR_EMAIL: 'jane@work.example',
+      GIT_AUTHOR_EMAIL: 'jane@work.invalid',
     });
     expect(plan.runArgs.slice(-3)).toEqual(['acc-runner:latest', 'sleep', 'infinity']);
     expect(plan.runArgs).toContain('--init');
   });
 
   it('changes the config hash when the account changes', () => {
-    expect(planAccContainer(input('work')).configHash).toBe(planAccContainer(input('work')).configHash);
-    expect(planAccContainer(input('work')).configHash).not.toBe(planAccContainer(input('personal')).configHash);
+    expect(planAccContainer(input(WORK)).configHash).toBe(planAccContainer(input(WORK)).configHash);
+    expect(planAccContainer(input(WORK)).configHash).not.toBe(planAccContainer(input(PERSONAL)).configHash);
   });
 
   it('quotes mount fields that hold a comma', () => {

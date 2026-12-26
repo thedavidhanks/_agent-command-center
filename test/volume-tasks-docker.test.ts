@@ -36,11 +36,11 @@ const VOLUMES: VolumeNames = {
   claudeConfig: `acc-test-${RUN}-claude`,
   gcloud: `acc-test-${RUN}-gcloud`,
   ghShared: `acc-test-${RUN}-gh-shared`,
-  ghPersonal: `acc-test-${RUN}-gh-personal`,
-  ghWork: `acc-test-${RUN}-gh-work`,
   sf: `acc-test-${RUN}-sf`,
-  bitbucket: `acc-test-${RUN}-bitbucket`,
 };
+/** The login volumes of the two test accounts. */
+const GH = { personal: `acc-test-${RUN}-gh-personal`, work: `acc-test-${RUN}-gh-work` };
+const ALL_VOLUMES = [...Object.values(VOLUMES), ...Object.values(GH)];
 const IMAGE = `acc-runner:test-${RUN}`;
 const PROJECT_VOLUME = `acc-test-${RUN}-project`;
 
@@ -113,7 +113,7 @@ describe.skipIf(!ENABLED)('volume project task worktrees on real Docker (milesto
     // the runtime auto-creates these on first use with no labels, so the
     // cleanup below would skip them and leak acc-test-m22-<pid>-claude and
     // -gcloud on every run.
-    for (const v of Object.values(VOLUMES)) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
+    for (const v of ALL_VOLUMES) docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, v);
     docker('volume', 'create', '--label', 'acc.test=true', '--label', OWNER, PROJECT_VOLUME);
     const project = ctx.store.addVolumeProject(
       {
@@ -122,7 +122,7 @@ describe.skipIf(!ENABLED)('volume project task worktrees on real Docker (milesto
         volumeName: PROJECT_VOLUME,
         facts: { kind: 'repo', hasDevcontainer: false, hasGit: true, gitRemote: null },
       },
-      'none',
+      { vcAccountId: null, asanaAccountId: null },
     );
     projectId = project.id;
 
@@ -167,7 +167,7 @@ describe.skipIf(!ENABLED)('volume project task worktrees on real Docker (milesto
         const owner = list('inspect', '--format', `{{index .Config.Labels "${OWNER_LABEL}"}}`, cid)[0];
         if (owner === RUN) dockerQuiet('rm', '-f', '-v', cid);
       }
-      for (const v of [...Object.values(VOLUMES), PROJECT_VOLUME]) {
+      for (const v of [...ALL_VOLUMES, PROJECT_VOLUME]) {
         const owner = list('volume', 'inspect', '--format', `{{index .Labels "${OWNER_LABEL}"}}`, v)[0];
         if (owner === RUN) dockerQuiet('volume', 'rm', '-f', v);
       }

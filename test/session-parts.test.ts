@@ -15,6 +15,7 @@ import { adaptRuntimeHandle, adaptRuntimeManager, type RuntimeHandle } from '../
 import { createDockerSpawner, SDK_ADDED_ENV } from '../src/server/sessions/spawn.js';
 import { runtimeCwd } from '../src/server/sessions/manager.js';
 import { buildSystemPromptAppend } from '../src/server/sessions/system-prompt.js';
+import { BITBUCKET, WORK } from './helpers/accounts.js';
 
 const HANDLE: RuntimeHandle = { container: 'c1', remoteUser: 'node', workdir: '/workspaces/demo', arch: 'x64', libc: 'glibc' };
 
@@ -55,8 +56,7 @@ describe('buildSessionEnv', () => {
     ownFiles: null,
     models: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5' },
     subagentModel: 'sonnet',
-    account: 'work',
-    identity: { login: 'octo-work', name: 'Jane Example', email: 'jane@work.example' },
+    account: WORK,
     ghToken: 'tok',
   };
 
@@ -71,7 +71,7 @@ describe('buildSessionEnv', () => {
       CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet-5-6',
       ACC_MANAGED: '1',
       GH_TOKEN: 'tok',
-      GIT_COMMITTER_EMAIL: 'jane@work.example',
+      GIT_COMMITTER_EMAIL: 'jane@work.invalid',
     });
   });
 
@@ -131,9 +131,15 @@ describe('buildSessionEnv', () => {
   });
 
   it('gives a project with no account no token and no identity', () => {
-    const r = buildSessionEnv({ ...base, account: 'none' });
+    const r = buildSessionEnv({ ...base, account: null });
     expect(r.env.GH_TOKEN).toBeUndefined();
     expect(r.env.GIT_AUTHOR_NAME).toBeUndefined();
+  });
+
+  it('gives a Bitbucket project its commit identity and never a GitHub token', () => {
+    const r = buildSessionEnv({ ...base, account: BITBUCKET });
+    expect(r.env.GH_TOKEN).toBeUndefined();
+    expect(r.env.GIT_AUTHOR_EMAIL).toBe('jane@work.invalid');
   });
 
   it('resolves model aliases and redacts secrets', () => {

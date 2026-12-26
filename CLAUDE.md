@@ -9,7 +9,7 @@ across Dave's projects. Dave is its only user. Dave decided on 2026-12-23 that
 ACC does not scan `~/workspace` for projects. Instead, Dave adds each project
 by pointing ACC at its folder or its git origin.
 
-The app is built through Phase 7. Phase 8 is approved and not built yet. The server lives in `src/server/`. The
+The app is built through Phase 8. The server lives in `src/server/`. The
 front end lives in `src/web/`. The tests live in `test/`. The design spec
 in
 [docs/superpowers/specs/2026-12-22-agent-command-center-design.md](docs/superpowers/specs/2026-12-22-agent-command-center-design.md)
@@ -33,7 +33,7 @@ Work proceeds in phases (spec section 8):
    Dave approved it on 2026-12-25. That spec is the source of truth for
    Phase 8, and the main spec stays the source of truth for everything else.
    Section 8 of that spec sets how the build agent reports on ntfy. Section
-   11 lists its acceptance checks. Phase 8 is not built yet.
+   11 lists its acceptance checks. Phase 8 is built.
 
 ## Commands
 
@@ -69,7 +69,7 @@ dev container's Python lacks the `shlex` module, so the rebuild and `npm ci`
 would fail. `better-sqlite3` does not need the rebuild, because it ships
 prebuilt binaries for x64 and arm64.
 
-The browser tests always use ports 4398 and 4399. Two e2e runs from different
+The browser tests always use ports 4397, 4398, and 4399. Two e2e runs from different
 worktrees therefore collide. Run them one at a time, and pass
 `--output=<folder>` to `playwright test` to keep each run's results apart.
 
@@ -146,7 +146,7 @@ one counts as failure even when the feature works.
 
 1. One project's agents must not read another project's files or use another
    project's GitHub account. ACC containers mount only their own project folder
-   and only one GitHub login volume.
+   and only one version-control login volume, the project's own.
 2. ACC must not edit a file outside `projects/` until Dave confirms a preview
    that describes the change.
 3. ACC must never run `gh pr merge` or push to a base branch. The baseline deny

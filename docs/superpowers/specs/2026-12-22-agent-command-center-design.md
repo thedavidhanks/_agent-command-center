@@ -49,7 +49,8 @@ and personal projects must not share files, tools, or GitHub accounts.
    is `dh55@rice.edu`. Dave wrote `rice-tti-poc` in one message. His gcloud
    config and his Windows environment variable both say `rice-tti-pocs`, so
    this design uses `rice-tti-pocs`.
-5. Dave has two GitHub accounts.
+5. Dave has two GitHub accounts. Since Phase 8 they are examples of labeled
+   accounts, "Personal" and "Work", and Dave can add more ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 5).
    - The personal account is `thedavidhanks`, with commit email
      `dphanks@gmail.com`.
    - The work account is `rice-dh55`, with commit email `dh55@rice.edu`.
@@ -416,9 +417,10 @@ project folder. Milestone M19 built this change (section 6.2).
    unchanged.
 5. The Salesforce template installs the `sf` CLI and mounts a shared
    `sf-config` volume at `/home/vscode/.sf`. A Salesforce login therefore
-   survives a rebuild, as the gcloud and GitHub logins do. Only work projects
-   can use the Salesforce template or the Bitbucket login add-on, because
-   both logins belong to Dave's work account.
+   survives a rebuild, as the gcloud and GitHub logins do. Any project
+   can use the Salesforce template. Dave decided this on 2026-12-25
+   ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 2, item 12). A Bitbucket login comes only from the
+   project's own Bitbucket account.
 6. Each such project gets a container named `acc-<slug>` from the daily
    instance, or `acc-dev-<slug>` from the development instance. The
    container mounts only that project's folder at `/workspaces/<slug>`.
@@ -609,9 +611,30 @@ to. A running container that the app did not start counts as attached.
 
 #### Default permission mode
 
-16. ACC sessions run in Claude Code's `acceptEdits` permission mode. Dave
-    decided this on 2026-12-22. File edits inside the container go ahead
-    without a prompt. Commands still prompt unless a rule allows them.
+16. Each conversation has its own permission mode. Dave decided this on
+    2026-12-26. It replaces his decision of 2026-12-22 that every session
+    runs in `acceptEdits`.
+    1. The modes are Claude Code's own:
+       - **Accept edits** (`acceptEdits`) is the default. File edits inside
+         the container go ahead without a prompt. Commands still prompt
+         unless a rule allows them.
+       - **Plan** (`plan`) lets the agent read and plan only.
+       - **Manual** (`default`) also prompts before each file edit.
+       - **Auto** (`auto`) lets Claude Code's own safety check decide instead
+         of Dave.
+    2. ACC does not offer `bypassPermissions` or `dontAsk`.
+    3. Dave picks the mode before the first message and can change it at any
+       time, also while the agent works. Shift+Tab goes to the next mode
+       while the message box or the message list has focus. ACC sends only
+       the mode where Dave stops.
+    4. ACC stores the mode, so a resumed conversation keeps it.
+    5. Claude 4.5 and older models have no auto mode. ACC does not show Auto
+       for them, and Shift+Tab skips it. Dave decided this on 2026-12-26.
+       If Claude Code still refuses auto mode, ACC uses Accept edits, tells
+       Dave, and stops showing Auto for that model until ACC restarts.
+    6. Once Dave approves a plan, the mode from before the plan returns. A
+       plan has no "allow always".
+    7. The baseline of items 17 and 18 applies in every mode.
 17. Every ACC session also gets a baseline deny list. The list blocks these
     actions even when a broader allow rule exists:
     1. A push to the task's base branch or to the repo's default branch.
@@ -773,30 +796,29 @@ self-hosted server instead.
 
 ### 6.10 GitHub accounts
 
-1. ACC containers keep Dave's two GitHub accounts apart. Dave decided this
-   on 2026-12-22. The volume `gh-config-personal` holds only
-   `thedavidhanks`, and the volume `gh-config-work` holds only `rice-dh55`.
-   An ACC container mounts only the volume for its project's account. An
-   agent in a work project therefore can't fetch the personal token, and
-   the reverse also holds.
-1a. ACC's own container mounts the shared `gh-config` volume, which holds
-   both accounts (section 7.3). The settings page fills each split volume
-   from it. ACC reads the account's token with `gh auth token --user
-   <account>` and passes it to `gh auth login --with-token` in a short-lived
-   container that mounts the split volume. Dave confirms first. He can
-   instead sign in to a split volume through the browser terminal.
+Phase 8 replaced items 1, 1a, 2, 5, and 8 of this section with section 5 of
+the [Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md). In the items that remain, "account" means an entry in ACC's
+accounts table.
+
+1. Replaced. Dave can add any number of GitHub, Bitbucket, NAS, and Asana
+   accounts, each with an optional label. Each GitHub or Bitbucket account has
+   its own login volume, and an ACC container mounts only its own project's
+   volume ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), sections 5.1 and 5.2).
+1a. Replaced. ACC still fills a GitHub account's volume from the shared
+   `gh-config` volume after Dave confirms, or Dave signs in through the
+   browser terminal ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 5.3).
 1b. Repo dev containers that VS Code built usually mount the shared
    `gh-config` volume. ACC can't change those containers, so the capability
    check in section 6.4 warns about them.
-2. Each project records its account as personal, work, or none.
+2. Replaced. Each project names one version-control account or none, and one
+   Asana account or none ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 5.4).
 3. When a conversation starts, the app runs `gh auth token --user <account>`
    in the runtime and passes the token as `GH_TOKEN`. The app also sets
    `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and
    `GIT_COMMITTER_EMAIL` for that account.
 4. A project with the account "none" gets no token.
-5. A Bitbucket repo uses the work identity, `dh55@rice.edu`, for its commit
-   name and email. Dave has 14 Bitbucket repos, which makes Bitbucket his
-   largest git host.
+5. Replaced. A Bitbucket repo uses its own account's commit name and email
+   ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 5.4, item 5).
 6. A repo dev container keeps whatever Bitbucket credentials it already has.
    An ACC container gets Bitbucket access through a "Bitbucket login"
    add-on. The add-on mounts a shared `bitbucket-config` volume. That volume
@@ -809,9 +831,9 @@ self-hosted server instead.
 
 #### Asana
 
-8. ACC reads Asana through its REST API with a personal access token. Dave
-   has two Asana workspaces, one for work and one personal. Each project
-   uses the Asana workspace that matches its account.
+8. Replaced. ACC reads Asana through its REST API with a personal access
+   token. Each Asana account holds one token and one workspace, and a project
+   names the Asana account it uses ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), sections 5.3 and 5.4).
 9. ACC stores the tokens in a file in the `acc-data` volume, not in SQLite.
 10. ACC only reads Asana. It never creates, changes, or comments on an Asana
     task.
@@ -868,7 +890,7 @@ self-hosted server instead.
      app shows what it will create and waits for Dave to confirm.
    - For Bitbucket, the app creates a private repository under the workspace
      that Dave set on the Bitbucket settings page, and adds it as `origin`.
-     Bitbucket is a work host only. The form offers it only to work projects.
+     The form offers it when Dave picks a Bitbucket account.
      Dave types the exact `workspace/repo` to confirm it before ACC creates
      the repository.
 6. The app pushes the first commit to the remote and indexes the project.
@@ -1124,14 +1146,19 @@ builder runs that skill when building the front end.
 4. **Project settings.** Described in section 6.12.
 5. **New project.** The form described in section 6.11.
 6. **Catalog.** Described in section 6.12.
-7. **Settings.** Holds the NAS details, the GitHub account status, the login
-   status of each runtime, the sign-in reminder hours, and the daily limit on
-   judge runs. Its **Model provider** section holds the default provider's
-   Vertex project ID and region (section 6.14, item 2). A project's own
-   provider choice lives on that project's settings page instead (section
-   6.12, item 4), not here.
+7. **Settings.** Its **Accounts** section groups the accounts by kind and
+   shows each one's display name, identifier, check status, and number of
+   projects ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 6). The page also holds the login status of each
+   runtime, the sign-in reminder hours, the daily limit on judge runs, and a
+   "Run setup again" link. Its **Model provider** section holds the default
+   provider's Vertex project ID and region (section 6.14, item 2). A
+   project's own provider choice lives on that project's settings page
+   instead (section 6.12, item 4), not here.
 8. **Review.** Shows warning signs, findings, and proposed changes. Section
    6.19 describes it.
+9. **Setup.** Takes over every page on a new instance until a project can be
+   added ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 4). After setup, a check that fails shows a "Setup
+   needs attention" banner on every page instead.
 
 ### 6.17 Running the app every day
 
@@ -1743,6 +1770,9 @@ An agent built and tested the dev container on the Windows desktop.
      a push" to drop the project's name.
    - Every project's phone-alerts switch starts off. Dave turns it on,
      project by project, before that project's alerts reach his phone.
+
+9. **Phase 8: first-run setup and accounts.** Dave approved the
+   [Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md) on 2026-12-25. Its section 11 lists the acceptance checks.
 
 ## 9. Stack
 
