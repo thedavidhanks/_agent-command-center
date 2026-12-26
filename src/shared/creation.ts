@@ -6,7 +6,7 @@ import type { DetectedProvider, ProviderSetting } from './providers.js';
 
 export type { ProviderSetting } from './providers.js';
 
-/** The remote choices in spec section 6.11, item 1. The project's version-control account must be of the same kind (Phase 8 spec section 5.4, item 2). */
+/** The kinds of remote that creation makes. The version-control account's kind decides it (Phase 8 spec section 2, item 15). */
 export type CreationRemote = 'nas' | 'github' | 'bitbucket';
 
 /** The creation form (spec section 6.11, item 1). */
@@ -22,7 +22,6 @@ export interface CreationForm {
   vcAccountId: string | null;
   /** The project's Asana account, or null for none (Phase 8 spec section 5.4). */
   asanaAccountId: string | null;
-  remote: CreationRemote;
   template?: AccTemplate | 'none' | null;
   addons?: AccAddon[];
   /** Catalog item keys. Only approved items may be chosen (spec section 6.12, item 2). */

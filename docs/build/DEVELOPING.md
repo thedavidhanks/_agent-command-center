@@ -1632,7 +1632,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    5. The bundles panel lists, creates, edits, and deletes permission bundles. The editor checks the rules with `POST /api/bundles/validate` after each pause in typing.
    6. A built-in bundle, such as "trial-safe", is read-only on this page. The page shows its rules but offers no Edit and no Delete.
 2. `pages/NewProjectPage.tsx` is the new project page at `/projects/new` (spec sections 6.11 and 6.16, item 5).
-   1. The remote choice decides which accounts the picker offers, because a GitHub, Bitbucket, or NAS remote needs an account of its own kind. Any project can pick the Salesforce template.
+   1. The form has no remote choice. The version control account's kind decides the remote, so the picker lists every version control account, grouped by kind, and has no "None" (Phase 8 spec section 2, item 15). The server reads the remote from the account. Any project can pick the Salesforce template.
    2. The form offers approved plugins and approved user-level MCP servers. It does not offer single skills or agents, because Claude Code turns on whole plugins.
    3. The preview step shows every file with its contents, every git command, the remote and its commands, the first push, and the container definition.
    4. The create button names the folder, the remote, and the single push.

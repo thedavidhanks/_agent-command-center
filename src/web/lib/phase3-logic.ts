@@ -4,9 +4,8 @@
 // checks these functions without a browser.
 import type { AccountKind, AccountView } from '../../shared/account-model.js';
 import type { CatalogItem, CatalogKind, ReviewState } from '../../shared/catalog.js';
-import type { CreationForm, CreationPreview, CreationRemote, FieldChange, PlannedCommand, SettingsFileChange } from '../../shared/creation.js';
+import type { CreationForm, CreationPreview, FieldChange, PlannedCommand, SettingsFileChange } from '../../shared/creation.js';
 import type { AccAddon } from '../../shared/runtime.js';
-import { groupAccounts } from './accounts-logic.js';
 
 // ---- Text helpers ------------------------------------------------------------
 
@@ -113,11 +112,11 @@ export function creationChoices(items: CatalogItem[]): { plugins: CatalogItem[];
 
 // ---- The creation form's account rules (Phase 8 spec section 5.4) ----
 
-/** The remote that a new form starts with: the first kind that already has an account. */
-export function defaultRemote(accounts: AccountView[]): CreationRemote {
-  return VC_ORDER.find((k) => accounts.some((a) => a.kind === k)) ?? 'github';
+/** The account that a new form starts with: the only version-control account, or none so that Dave picks one. */
+export function initialVcAccount(accounts: AccountView[]): string | null {
+  const vc = accounts.filter((a) => a.kind !== 'asana');
+  return vc.length === 1 ? vc[0]!.id : null;
 }
-const VC_ORDER: readonly CreationRemote[] = ['nas', 'github', 'bitbucket'];
 
 /** The Bitbucket login add-on mounts the project's own Bitbucket account, so it needs one. */
 export function addonAllowed(accountKind: AccountKind | null, addon: AccAddon): boolean {
@@ -125,21 +124,29 @@ export function addonAllowed(accountKind: AccountKind | null, addon: AccAddon): 
 }
 
 /**
- * Applies the account rules after the remote changes. A creation always makes
- * a remote, so the first account of the remote's kind is picked when the
- * current one doesn't fit. It returns one sentence for an add-on that it had to drop.
+ * Applies the account rules after the version-control account changes. The
+ * account's kind decides the remote (Phase 8 spec section 2, item 15). It
+ * returns one sentence for an add-on that it had to drop.
  */
-export function fitToRemote(form: CreationForm, accounts: AccountView[]): { form: CreationForm; notes: string[] } {
+export function fitToAccount(form: CreationForm, accounts: AccountView[]): { form: CreationForm; notes: string[] } {
   const notes: string[] = [];
   const next: CreationForm = { ...form, addons: [...(form.addons ?? [])] };
-  const current = accounts.find((a) => a.id === form.vcAccountId);
-  if (current?.kind !== form.remote) next.vcAccountId = groupAccounts(accounts).find((g) => g.kind === form.remote)?.accounts[0]?.id ?? null;
-  const kept = (next.addons ?? []).filter((a) => addonAllowed(form.remote, a));
+  const kind = accounts.find((a) => a.id === form.vcAccountId)?.kind ?? null;
+  const kept = next.addons!.filter((a) => addonAllowed(kind, a));
   if (kept.length !== next.addons!.length) {
     notes.push('The Bitbucket login add-on was removed, because it needs a Bitbucket account.');
     next.addons = kept;
   }
   return { form: next, notes };
+}
+
+/** The sentence under the New project picker. It says where the picked account puts the remote. */
+export function creationTarget(account: AccountView | null): string {
+  if (!account) return 'ACC creates the remote with this account and commits as it. The account\u2019s kind decides where: GitHub, Bitbucket, or the NAS.';
+  const s = account.settings as { workspace?: string; host?: string; basePath?: string } | null;
+  if (account.kind === 'github') return `ACC creates a private GitHub repo under ${account.identifier} and commits as this account.`;
+  if (account.kind === 'bitbucket') return `ACC creates a private Bitbucket repo in the workspace ${s?.workspace ?? account.identifier} and commits as this account.`;
+  return `ACC creates a bare repo on the NAS ${s?.host ?? account.identifier}${s?.basePath ? ` in ${s.basePath}` : ''} and commits as this account.`;
 }
 
 /** The create button's label. It names the folder, the remote, and the single push (DESIGN.md, "name the change"). */

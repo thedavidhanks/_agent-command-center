@@ -327,15 +327,18 @@ test('During setup, Settings shows only the sections that a step links to', asyn
   await expect(page.getByRole('heading', { name: 'Set up Agent Command Center' })).toBeVisible();
 });
 
-test('New project picks an account of the remote\u2019s kind and adds one in place', async ({ page }) => {
+test('New project has no remote choice: the account decides it, and Dave can add one in place', async ({ page }) => {
   await mockPhase8(page, readyState());
   await page.goto('/projects/new');
+  // The only account starts picked, and the list has no "None" (Phase 8 spec section 2, item 15).
   const picker = page.getByRole('combobox', { name: 'Version control account' });
   await expect(picker).toHaveValue('gh1');
-  await page.getByRole('radio', { name: /^Bitbucket/ }).check();
-  await expect(picker.locator('option')).toHaveText(['None']);
+  await expect(picker.locator('option')).toHaveText(['Personal (GitHub)']);
+  await expect(page.getByRole('group', { name: 'Remote' })).toHaveCount(0);
+  await expect(page.getByTestId('vc-picker')).toContainText('ACC creates a private GitHub repo under octo-home');
   await press(page, 'Add an account for version control');
   const add = page.getByTestId('vc-picker-add');
+  await add.getByRole('radio', { name: 'Bitbucket' }).check();
   await add.getByLabel('Atlassian account email').fill('builder@example.invalid');
   await add.getByLabel('API token').fill('bb-e2e-token');
   await add.getByLabel('Workspace').fill('example-team');
@@ -345,6 +348,7 @@ test('New project picks an account of the remote\u2019s kind and adds one in pla
   // Enter in the inner form saves the account. It must not submit the project form around it.
   await add.getByLabel('Commit email').press('Enter');
   await expect(picker.locator('option:checked')).toHaveText('octo-bb (Bitbucket)');
+  await expect(picker.locator('optgroup')).toHaveCount(2);
   await expect(page.getByTestId('vc-picker-created')).toContainText('check passed');
   await expect(page.getByTestId('creation-preview')).toHaveCount(0);
 });

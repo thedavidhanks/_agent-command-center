@@ -27,14 +27,13 @@ const formProps = {
   kind: { type: 'string', enum: ['code', 'topic'] },
   vcAccountId: nullableText(40),
   asanaAccountId: nullableText(40),
-  remote: { type: 'string', enum: ['nas', 'github', 'bitbucket'] },
   template: { anyOf: [{ type: 'string', enum: [...ACC_TEMPLATES, 'none'] }, { type: 'null' }] },
   addons: { type: 'array', maxItems: 10, items: { type: 'string', enum: [...ACC_ADDONS] } },
   catalogItems: { type: 'array', maxItems: 200, items: { type: 'string', maxLength: 300 } },
   bundles: { type: 'array', maxItems: 50, items: { anyOf: [{ type: 'string', maxLength: 80 }, { type: 'integer', minimum: 1 }] } },
 } as const;
 
-const formRequired = ['name', 'description', 'kind', 'vcAccountId', 'asanaAccountId', 'remote'];
+const formRequired = ['name', 'description', 'kind', 'vcAccountId', 'asanaAccountId'];
 
 export const creationRoutes: FastifyPluginAsync<CreationRoutesOptions> = async (app, { creation }) => {
   app.setErrorHandler((err, _req, reply) => sendError(err as FastifyError, reply));

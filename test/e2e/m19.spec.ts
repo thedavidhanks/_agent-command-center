@@ -324,10 +324,11 @@ test('New project creates a Bitbucket repo with the picked account after the typ
   await page.goto('/projects/new');
   await page.getByLabel('Name', { exact: true }).fill('Shift roster');
   await page.getByLabel('Description').fill('Who covers the help desk each week.');
-  const bitbucket = page.getByRole('radio', { name: /^Bitbucket/ });
-  await bitbucket.check();
+  // The Bitbucket account decides the remote (Phase 8 spec section 2, item 15).
   await page.getByRole('combobox', { name: 'Version control account' }).selectOption(team.id);
-  await shoot(page, page.locator('fieldset').filter({ has: bitbucket }), 'm19-bitbucket-option');
+  await expect(page.getByTestId('vc-picker')).toContainText('ACC creates a private Bitbucket repo in the workspace example-team');
+  await expect(page.getByRole('checkbox', { name: /Bitbucket login/ })).toBeEnabled();
+  await shoot(page, page.getByTestId('vc-picker'), 'm19-bitbucket-option');
   await page.getByTestId('show-preview').click();
 
   const preview = page.getByTestId('creation-preview');
