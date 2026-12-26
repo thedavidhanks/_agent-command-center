@@ -7,6 +7,7 @@ import { subscribeEvents } from '../api';
 import { mergeMessages } from '../lib/chat-logic';
 import type { Conversation, ConversationMessage, HelperUsage, Prompt } from '../../shared/sessions';
 import { sessionsApi } from './api';
+import { useMode, type ModeControl } from './useMode';
 
 export type SessionsState = 'loading' | 'ready' | 'error';
 
@@ -27,6 +28,8 @@ export interface TaskSessions {
   /** Sends a message. Without a selected conversation it creates one. */
   send: (text: string) => Promise<void>;
   startNew: () => void;
+  /** The permission mode of the selected conversation, or of the one that the next message starts. */
+  mode: ModeControl;
   stop: () => Promise<void>;
   resume: () => Promise<void>;
 }
@@ -154,6 +157,11 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
         case 'conversation.helpers':
           if (convIds.current.has(e.data.conversationId)) void loadConversations();
           break;
+        case 'conversation.mode': {
+          const { conversationId, permissionMode } = e.data;
+          setConversations((list) => list.map((c) => (c.id === conversationId ? { ...c, permissionMode } : c)));
+          break;
+        }
         case 'conversation.usage':
           if (convIds.current.has(e.data.conversationId)) {
             setConversations((list) =>
@@ -179,19 +187,25 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
 
   const selected = draftNew ? null : (conversations.find((c) => c.id === selectedId) ?? null);
 
+  const applyMode = useCallback((changed: Conversation) => {
+    setConversations((list) => list.map((c) => (c.id === changed.id ? { ...c, permissionMode: changed.permissionMode } : c)));
+  }, []);
+  const mode = useMode(selected, applyMode);
+
   const send = useCallback(
     async (text: string) => {
       if (selected) {
+        await mode.flush();
         const m = await sessionsApi.send(selected.id, text);
         setMessages((list) => mergeMessages(list, [m]));
         return;
       }
-      const r = await sessionsApi.create(projectId, taskId === null ? { message: text } : { taskId, message: text });
+      const r = await sessionsApi.create(projectId, { ...(taskId === null ? {} : { taskId }), permissionMode: mode.mode, message: text });
       setDraftNew(false);
       await loadConversations();
       setSelectedId(r.conversation.id);
     },
-    [selected, projectId, taskId, loadConversations],
+    [selected, projectId, taskId, loadConversations, mode.flush, mode.mode],
   );
 
   return {
@@ -211,11 +225,13 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
     reload: () => void loadConversations().catch(() => {}),
     send,
     startNew: () => setDraftNew(true),
+    mode,
     stop: async () => {
       if (selected) await sessionsApi.stop(selected.id);
       await loadConversations();
     },
     resume: async () => {
+      await mode.flush();
       if (selected) await sessionsApi.resume(selected.id);
       await loadConversations();
     },

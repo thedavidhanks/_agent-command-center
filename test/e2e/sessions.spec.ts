@@ -156,3 +156,77 @@ test('A new task can start its first conversation from the chat panel', async ({
   await chat.getByRole('button', { name: 'Start the conversation' }).click();
   await expect(chat).toContainText('Fake agent received: Write the README.');
 });
+
+test('Each conversation has its own permission mode, and Shift+Tab changes it', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Permission modes');
+  await page.goto(`/tasks/${task.id}`);
+  const chat = page.getByTestId('chat-panel');
+  const box = chat.getByLabel('Message to the lead agent');
+  const mode = chat.getByLabel('Mode', { exact: true });
+  const stored = async () => {
+    const r = await request.get(`/api/conversations?taskId=${task.id}`);
+    return ((await r.json()) as { conversations: { permissionMode: string }[] }).conversations.map((c) => c.permissionMode);
+  };
+
+  // The choice before the first message starts the conversation in that mode.
+  await expect(mode).toHaveValue('acceptEdits');
+  await box.fill('Plan the filter.');
+  await box.press('Shift+Tab');
+  await expect(mode).toHaveValue('plan');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('Plan the filter.');
+  await box.press('Enter');
+  await expect(chat).toContainText('Fake agent received: Plan the filter.');
+  expect(await stored()).toEqual(['plan']);
+  await expect(mode).toHaveValue('plan');
+
+  // Two presses go through Manual to Auto. The mode survives a reload.
+  await box.press('Shift+Tab');
+  await box.press('Shift+Tab');
+  await expect(mode).toHaveValue('auto');
+  await expect(chat.getByTestId('permission-mode').getByRole('status')).toContainText('without asking');
+  await expect.poll(stored).toEqual(['auto']);
+  await page.reload();
+  await expect(mode).toHaveValue('auto');
+
+  // A message right after the shortcut leaves in the new mode.
+  await box.fill('Go on.');
+  await box.press('Shift+Tab');
+  await box.press('Enter');
+  await expect(chat).toContainText('Fake agent received: Go on.');
+  expect(await stored()).toEqual(['acceptEdits']);
+
+  // The message list takes the shortcut too, and the select works with a mouse.
+  await chat.getByRole('list', { name: 'Conversation' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(mode).toHaveValue('plan');
+  await mode.selectOption({ label: 'Manual' });
+  await expect.poll(stored).toEqual(['default']);
+
+  // Tab leaves the box, and other controls keep Shift+Tab.
+  await box.focus();
+  await page.keyboard.press('Tab');
+  await expect(mode).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(box).toBeFocused();
+  await expect(mode).toHaveValue('default');
+
+  // A new conversation starts in the default mode, and the old one keeps its own.
+  await chat.getByRole('button', { name: 'New conversation' }).click();
+  await expect(mode).toHaveValue('acceptEdits');
+  expect(await stored()).toEqual(['default']);
+  await expectAccessible(page, 'Task page with a permission mode');
+});
+
+test('A plan prompt shows the plan, and offers approval or more planning', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'ExitPlanMode', input: { plan: '1. Add the filter.' } });
+  await page.goto('/');
+  const list = page.getByTestId('needs-you-list');
+  await expect(list.locator('pre.code-block')).toHaveText('1. Add the filter.');
+  await expect(list.getByRole('button', { name: /Keep planning/ })).toBeVisible();
+  await expect(list.getByRole('button', { name: /Allow always/ })).toHaveCount(0);
+  await list.getByRole('button', { name: /Approve the plan/ }).click();
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
+});

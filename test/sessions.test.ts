@@ -125,6 +125,131 @@ describe('session manager', () => {
     expect(o.env!.HOME).toBeUndefined();
   });
 
+  describe('permission mode (spec section 6.7, item 16)', () => {
+    const mode = (id: number) => ctx.sessions.get(id)!.permissionMode;
+    const notes = (id: number) => ctx.sessions.messages(id).filter((m) => m.type === 'acc_note').map((m) => (m.content as { text: string }).text);
+    const status = (permissionMode: string) => msg.system('status', { status: null, permissionMode });
+    const put = (id: number, permissionMode: string) =>
+      app.inject({ method: 'PUT', url: `/api/conversations/${id}/permission-mode`, payload: { permissionMode } });
+
+    it('starts a conversation in the mode of the request, and refuses a mode that ACC does not offer', async () => {
+      const url = `/api/projects/${alphaId}/conversations`;
+      const res = await app.inject({ method: 'POST', url, payload: { message: 'hi', permissionMode: 'plan' } });
+      expect(res.statusCode).toBe(201);
+      expect((res.json() as { conversation: { permissionMode: string } }).conversation.permissionMode).toBe('plan');
+      expect((await sdk.next()).options.permissionMode).toBe('plan');
+      for (const bad of ['bypassPermissions', 'dontAsk', 'manual']) {
+        expect((await app.inject({ method: 'POST', url, payload: { permissionMode: bad } })).statusCode).toBe(400);
+      }
+    });
+
+    it('changes a running conversation at once, and keeps the mode when it resumes', async () => {
+      const { id, q } = await start();
+      expect((await put(id, 'auto')).json()).toMatchObject({ conversation: { permissionMode: 'auto' }, notice: null });
+      expect(q.modes).toEqual(['auto']);
+      expect(ofType('conversation.mode').at(-1)!.data).toEqual({ conversationId: id, permissionMode: 'auto' });
+      expect((await put(id, 'bypassPermissions')).statusCode).toBe(400);
+      expect((await put(9999, 'plan')).statusCode).toBe(404);
+
+      q.emit(msg.init('sess-1'));
+      q.emit(msg.result());
+      await until(() => state(id) === 'idle');
+      q.finish();
+      await until(() => !ctx.sessions.isLive(id));
+      ctx.sessions.send(id, 'again');
+      expect((await sdk.next()).options.permissionMode).toBe('auto');
+    });
+
+    it('stores the mode of a conversation without a process', async () => {
+      const c = ctx.sessions.create({ projectId: alphaId });
+      await put(c.id, 'default');
+      ctx.sessions.send(c.id, 'go');
+      expect((await sdk.next()).options.permissionMode).toBe('default');
+    });
+
+    it('uses Accept edits and says why when the model has no auto mode', async () => {
+      const { id, q } = await start();
+      await put(id, 'default');
+      q.refusedModes.add('auto');
+      const r = (await put(id, 'auto')).json() as { conversation: { permissionMode: string }; notice: string };
+      expect(r.conversation.permissionMode).toBe('acceptEdits');
+      expect(r.notice).toContain('Auto mode is not available');
+      expect(q.modes).toEqual(['default', 'auto', 'acceptEdits']);
+    });
+
+    it('keeps the old mode when Claude Code refuses another mode', async () => {
+      const { id, q } = await start();
+      q.refusedModes.add('plan');
+      expect((await put(id, 'plan')).statusCode).toBe(409);
+      expect(mode(id)).toBe('acceptEdits');
+    });
+
+    it('falls back with a note when a process starts without the auto mode that ACC asked for', async () => {
+      const c = ctx.sessions.create({ projectId: alphaId, permissionMode: 'auto' });
+      ctx.sessions.send(c.id, 'go');
+      const q = await sdk.next();
+      q.emit({ ...msg.init('sess-1', 'claude-haiku-4-5'), permissionMode: 'default' });
+      await until(() => mode(c.id) === 'acceptEdits');
+      expect(q.modes).toEqual(['acceptEdits']);
+      expect(notes(c.id).join()).toContain('Auto mode is not available for claude-haiku-4-5');
+    });
+
+    it('returns to the mode from before the plan once Dave approves it', async () => {
+      const { id, q } = await start();
+      await put(id, 'auto');
+      await put(id, 'plan');
+      const asked = q.canUseTool('ExitPlanMode', { plan: '1. Do it.' });
+      await until(() => ctx.broker.openCount(id) === 1);
+      const prompt = ctx.broker.list({ conversationId: id })[0]!;
+      // A stored rule would approve every later plan.
+      expect((await app.inject({ method: 'POST', url: `/api/prompts/${prompt.id}/answer`, payload: { decision: 'allow_always' } })).statusCode).toBe(400);
+      await app.inject({ method: 'POST', url: `/api/prompts/${prompt.id}/answer`, payload: { decision: 'allow_once' } });
+      expect(await asked).toMatchObject({ behavior: 'allow', updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }] });
+      q.emit(status('default'));
+      await until(() => mode(id) === 'auto');
+      expect(q.modes).toEqual(['auto', 'plan', 'auto']);
+    });
+
+    it('stays in plan mode when Dave denies the plan', async () => {
+      const { id, q } = await start();
+      await put(id, 'plan');
+      const asked = q.canUseTool('ExitPlanMode', { plan: '1. Do it.' });
+      await until(() => ctx.broker.openCount(id) === 1);
+      const prompt = ctx.broker.list({ conversationId: id })[0]!;
+      await app.inject({ method: 'POST', url: `/api/prompts/${prompt.id}/answer`, payload: { decision: 'deny', message: 'Smaller steps.' } });
+      expect(await asked).toEqual({ behavior: 'deny', message: 'Smaller steps.' });
+      expect(mode(id)).toBe('plan');
+    });
+
+    it('never leaves plan mode on its own when a process starts in another mode', async () => {
+      const c = ctx.sessions.create({ projectId: alphaId, permissionMode: 'plan' });
+      ctx.sessions.send(c.id, 'go');
+      const q = await sdk.next();
+      q.emit({ ...msg.init('sess-1'), permissionMode: 'default' });
+      await until(() => q.modes.length > 0);
+      expect(q.modes).toEqual(['plan']);
+      expect(mode(c.id)).toBe('plan');
+    });
+
+    it('follows the agent into plan mode, and refuses a mode that ACC does not offer', async () => {
+      const { id, q } = await start();
+      q.emit(status('plan'));
+      await until(() => mode(id) === 'plan');
+      q.emit(status('bypassPermissions'));
+      await until(() => q.modes.length > 0);
+      expect(q.modes).toEqual(['plan']);
+      expect(mode(id)).toBe('plan');
+    });
+
+    it('blocks a merge in every mode', async () => {
+      const { id, q } = await start();
+      for (const m of ['auto', 'default', 'plan', 'acceptEdits']) {
+        await put(id, m);
+        expect(await q.preToolUse('gh pr merge 1')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+      }
+    });
+  });
+
   it('forces a provider choice through Options.settings.env too, so the project\u2019s own settings.json can\u2019t silently override it (spec section 6.14, item 3)', async () => {
     ctx.projectSettings.setProvider(alphaId, { kind: 'default' });
     const { q } = await start();

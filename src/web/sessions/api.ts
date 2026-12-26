@@ -2,7 +2,7 @@
 // sections 6.6 and 6.7). Every chat, prompt, and usage panel goes through this
 // module. The routes and their bodies are described in docs/build/DEVELOPING.md,
 // section "Conversation and prompt API".
-import type { Conversation, ConversationMessage, HelperUsage, Prompt, PromptAnswer } from '../../shared/sessions';
+import type { Conversation, ConversationMessage, HelperUsage, PermissionMode, Prompt, PromptAnswer } from '../../shared/sessions';
 
 /** A failed call. `status` is the HTTP status, and the message is the server's own error text. */
 export class SessionsApiError extends Error {
@@ -37,12 +37,15 @@ export const sessionsApi = {
   conversations: (filter: { projectId?: number; taskId?: number | 'none'; limit?: number }) =>
     call<{ conversations: Conversation[] }>('GET', `/api/conversations${qs(filter)}`).then((r) => r.conversations),
   conversation: (id: number) => call<{ conversation: Conversation; helpers: HelperUsage[] }>('GET', `/api/conversations/${id}`),
-  create: (projectId: number, input: { taskId?: number; title?: string; model?: string; message?: string }) =>
+  create: (projectId: number, input: { taskId?: number; title?: string; model?: string; permissionMode?: PermissionMode; message?: string }) =>
     call<{ conversation: Conversation; message: ConversationMessage | null }>('POST', `/api/projects/${projectId}/conversations`, input),
   messages: (id: number, after = 0) =>
     call<{ messages: ConversationMessage[] }>('GET', `/api/conversations/${id}/messages${qs({ after })}`).then((r) => r.messages),
   send: (id: number, text: string) =>
     call<{ message: ConversationMessage }>('POST', `/api/conversations/${id}/messages`, { text }).then((r) => r.message),
+  /** `notice` says why ACC chose another mode, such as when the model has no auto mode. */
+  setPermissionMode: (id: number, permissionMode: PermissionMode) =>
+    call<{ conversation: Conversation; notice: string | null }>('PUT', `/api/conversations/${id}/permission-mode`, { permissionMode }),
   stop: (id: number) => call<{ conversation: Conversation }>('POST', `/api/conversations/${id}/stop`).then((r) => r.conversation),
   resume: (id: number, text?: string) =>
     call<{ message: ConversationMessage }>('POST', `/api/conversations/${id}/resume`, text ? { text } : {}).then((r) => r.message),

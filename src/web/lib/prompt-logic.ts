@@ -127,6 +127,7 @@ export interface PermissionView {
 
 const PRIMARY_FIELDS: [string, string][] = [
   ['command', 'Command'],
+  ['plan', 'Plan'],
   ['file_path', 'File'],
   ['notebook_path', 'Notebook'],
   ['url', 'URL'],
@@ -173,6 +174,11 @@ export function suggestedRule(prompt: Pick<Prompt, 'suggestions'>): string | nul
     }
   }
   return null;
+}
+
+/** True for the prompt that asks Dave to approve a plan (spec section 6.7, item 16). */
+export function isPlan(prompt: Pick<Prompt, 'toolName'>): boolean {
+  return prompt.toolName === 'ExitPlanMode';
 }
 
 /** True for a prompt from Claude Code's AskUserQuestion tool. */

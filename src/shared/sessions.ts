@@ -25,6 +25,28 @@ export interface ModelUsageTotals {
   costUsd: number;
 }
 
+/**
+ * A conversation's permission mode (spec section 6.7, item 16). The values are
+ * the Agent SDK's own names. The app shows `default` as Manual.
+ */
+export type PermissionMode = 'acceptEdits' | 'plan' | 'default' | 'auto';
+
+/** The order in which Shift+Tab goes through the modes. */
+export const PERMISSION_MODES: readonly PermissionMode[] = ['acceptEdits', 'plan', 'default', 'auto'];
+
+export const DEFAULT_PERMISSION_MODE: PermissionMode = 'acceptEdits';
+
+export const PERMISSION_MODE_LABEL: Record<PermissionMode, string> = {
+  acceptEdits: 'Accept edits',
+  plan: 'Plan',
+  default: 'Manual',
+  auto: 'Auto',
+};
+
+export function isPermissionMode(v: unknown): v is PermissionMode {
+  return typeof v === 'string' && (PERMISSION_MODES as readonly string[]).includes(v);
+}
+
 export interface Conversation {
   id: number;
   projectId: number;
@@ -36,6 +58,7 @@ export interface Conversation {
   cwd: string | null;
   state: ConversationState;
   model: string | null;
+  permissionMode: PermissionMode;
   title: string | null;
   firstPrompt: string | null;
   totals: ConversationTotals;
@@ -146,6 +169,8 @@ declare module './events.js' {
   interface ServerEventMap {
     'conversation.created': { conversation: Conversation };
     'conversation.message': { conversationId: number; message: ConversationMessage };
+    /** The permission mode changed, by Dave or by Claude Code (spec section 6.7, item 16). */
+    'conversation.mode': { conversationId: number; permissionMode: PermissionMode };
     'conversation.usage': {
       conversationId: number;
       totals: ConversationTotals;

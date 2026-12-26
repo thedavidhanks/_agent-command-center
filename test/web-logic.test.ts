@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergeMessages, splitFences, toEntries, toolSummary } from '../src/web/lib/chat-logic.js';
 import { formatCost, formatDuration, formatTokens, waited } from '../src/web/lib/format.js';
+import { isModeKey, nextMode } from '../src/web/lib/permission-mode.js';
 import { isTextEntry, optionKey, queueKey, step } from '../src/web/lib/keyboard.js';
 import {
   buildAnswer,
@@ -102,6 +103,25 @@ describe('permission prompts', () => {
     expect(suggestedRule({ suggestions: [{ type: 'addRules', rules: [{ toolName: 'WebFetch' }] }] })).toBe('WebFetch');
     expect(suggestedRule({ suggestions: [{ type: 'setMode', mode: 'acceptEdits' }] })).toBeNull();
     expect(suggestedRule({ suggestions: [] })).toBeNull();
+  });
+});
+
+describe('permission mode', () => {
+  it('goes through the four modes and back to the first', () => {
+    const seen = [nextMode('acceptEdits')];
+    while (seen.length < 4) seen.push(nextMode(seen.at(-1)!));
+    expect(seen).toEqual(['plan', 'default', 'auto', 'acceptEdits']);
+  });
+
+  it('takes Shift+Tab only, so Tab still leaves the message box', () => {
+    expect(isModeKey({ key: 'Tab', shiftKey: true })).toBe(true);
+    expect(isModeKey({ key: 'Tab', shiftKey: false })).toBe(false);
+    expect(isModeKey({ key: 'Tab', shiftKey: true, ctrlKey: true })).toBe(false);
+    expect(isModeKey({ key: 'Enter', shiftKey: true })).toBe(false);
+  });
+
+  it('shows the text of a plan', () => {
+    expect(permissionView({ toolName: 'ExitPlanMode', input: { plan: '1. Do it.' } })).toMatchObject({ primary: '1. Do it.', primaryLabel: 'Plan', details: [] });
   });
 });
 

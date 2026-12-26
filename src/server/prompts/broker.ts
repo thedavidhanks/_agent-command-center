@@ -361,6 +361,8 @@ export class PromptBroker {
       return { result: { behavior: 'allow', updatedInput: input }, status: 'allowed' };
     }
     if (answer.decision === 'allow_always') {
+      // A stored rule would approve every later plan unread.
+      if (row.tool_name === 'ExitPlanMode') throw new BrokerError(400, 'A plan takes allow_once or deny');
       const rules = this.alwaysRules(row, input, answer.rule);
       // An outside session is not an ACC session, so its "allow always"
       // reaches only that session and stores no ACC project rule.

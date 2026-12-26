@@ -456,6 +456,29 @@
 .chat-entry--note.is-warn .chat-meta {
   color: var(--warn);
 }
+.composer-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.composer-mode .inline-select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
+}
+.composer-keys {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+.composer-mode-text {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.composer-mode-text.is-warn {
+  color: var(--warn);
+}
 .composer {
   display: flex;
   flex-direction: column;

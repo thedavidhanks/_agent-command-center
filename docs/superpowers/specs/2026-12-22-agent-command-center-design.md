@@ -611,9 +611,28 @@ to. A running container that the app did not start counts as attached.
 
 #### Default permission mode
 
-16. ACC sessions run in Claude Code's `acceptEdits` permission mode. Dave
-    decided this on 2026-12-22. File edits inside the container go ahead
-    without a prompt. Commands still prompt unless a rule allows them.
+16. Each conversation has its own permission mode. Dave decided this on
+    2026-12-26. It replaces his decision of 2026-12-22 that every session
+    runs in `acceptEdits`.
+    1. The modes are Claude Code's own:
+       - **Accept edits** (`acceptEdits`) is the default. File edits inside
+         the container go ahead without a prompt. Commands still prompt
+         unless a rule allows them.
+       - **Plan** (`plan`) lets the agent read and plan only.
+       - **Manual** (`default`) also prompts before each file edit.
+       - **Auto** (`auto`) lets Claude Code's own safety check decide instead
+         of Dave.
+    2. ACC does not offer `bypassPermissions` or `dontAsk`.
+    3. Dave picks the mode before the first message and can change it at any
+       time, also while the agent works. Shift+Tab goes to the next mode
+       while the message box or the message list has focus. ACC sends only
+       the mode where Dave stops.
+    4. ACC stores the mode, so a resumed conversation keeps it.
+    5. Some models have no auto mode. Haiku 4.5 is one. ACC then uses Accept
+       edits and tells Dave.
+    6. Once Dave approves a plan, the mode from before the plan returns. A
+       plan has no "allow always".
+    7. The baseline of items 17 and 18 applies in every mode.
 17. Every ACC session also gets a baseline deny list. The list blocks these
     actions even when a broader allow rule exists:
     1. A push to the task's base branch or to the repo's default branch.

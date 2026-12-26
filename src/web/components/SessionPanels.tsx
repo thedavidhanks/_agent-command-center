@@ -4,10 +4,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatCost, formatDuration, formatTokens, localTime } from '../lib/format';
 import { entryKeyForMessage, splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
+import { isModeKey, MODE_HELP } from '../lib/permission-mode';
 import { reviewApi } from '../review-api';
 import type { TaskSessions } from '../sessions/useTaskSessions';
 import type { VscodeHandoff } from '../../shared/history';
-import type { Conversation } from '../../shared/sessions';
+import { PERMISSION_MODE_LABEL, PERMISSION_MODES, type Conversation, type PermissionMode } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
 import { PromptAnswer } from './PromptAnswer';
 import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
@@ -203,6 +204,37 @@ function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean;
   }
 }
 
+/** The permission mode under the message box (spec section 6.7, item 16). */
+function ModePicker({ mode }: { mode: TaskSessions['mode'] }) {
+  const id = useId();
+  return (
+    <div className="composer-mode" data-testid="permission-mode">
+      <span className="inline-select">
+        <label htmlFor={id}>Mode</label>
+        <select id={id} value={mode.mode} aria-keyshortcuts="Shift+Tab" onChange={(e) => mode.choose(e.target.value as PermissionMode)}>
+          {PERMISSION_MODES.map((m) => (
+            <option key={m} value={m}>
+              {PERMISSION_MODE_LABEL[m]}
+            </option>
+          ))}
+        </select>
+      </span>
+      <span className="composer-keys">
+        <kbd>Shift</kbd>
+        <kbd>Tab</kbd>
+      </span>
+      <p className={`hint composer-mode-text${mode.notice ? ' is-warn' : ''}`} role="status">
+        {mode.notice ?? (
+          <>
+            <span className="visually-hidden">{PERMISSION_MODE_LABEL[mode.mode]}. </span>
+            {MODE_HELP[mode.mode]}
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 export function ChatPanel({
   s,
   firstMessage = null,
@@ -286,6 +318,14 @@ export function ChatPanel({
     );
   };
 
+  // Shift+Tab changes the mode while the message box or the message list has
+  // focus. Other controls keep Shift+Tab. Tab and Escape still leave the box.
+  const onModeKey = (e: React.KeyboardEvent) => {
+    if (c?.state === 'in_vscode' || !isModeKey(e)) return;
+    e.preventDefault();
+    if (!e.repeat) s.mode.cycle();
+  };
+
   return (
     <section className="panel chat" aria-labelledby="chat-title" data-testid="chat-panel">
       <div className="panel-head">
@@ -325,7 +365,12 @@ export function ChatPanel({
               {s.messagesError}
             </p>
           )}
-          <ol className="chat-log" ref={log} aria-label="Conversation" aria-live="polite" aria-relevant="additions">
+          <ol
+            className="chat-log"
+            ref={log}
+            tabIndex={0}
+            onKeyDown={(e) => e.target === e.currentTarget && onModeKey(e)}
+            aria-label="Conversation" aria-live="polite" aria-relevant="additions">
             {entries.length === 0 && (
               <li className="chat-empty">
                 {c
@@ -373,8 +418,11 @@ export function ChatPanel({
                     e.preventDefault();
                     send();
                   }
+                  if (e.key === 'Escape') e.currentTarget.blur();
+                  onModeKey(e);
                 }}
               />
+              <ModePicker mode={s.mode} />
               <div className="actions">
                 <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
                   {c ? 'Send' : 'Start the conversation'}

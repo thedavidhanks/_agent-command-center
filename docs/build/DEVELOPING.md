@@ -318,7 +318,7 @@ The command keeps running in the container.
 
 1. `GET /api/conversations` lists conversations. It accepts `projectId`, `taskId`, `state`, and `limit`.
 2. `POST /api/projects/:id/conversations` creates a conversation.
-   The body may hold `taskId`, `title`, `model`, and a first `message`.
+   The body may hold `taskId`, `title`, `model`, `permissionMode`, and a first `message`.
 3. `GET /api/conversations/:id` returns one conversation and its helper usage records.
 4. `GET /api/conversations/:id/messages?after=<seq>` returns stored messages in order.
 5. `POST /api/conversations/:id/messages` sends Dave's message. The body is `{ "text": "..." }`.
@@ -326,6 +326,10 @@ The command keeps running in the container.
 7. `POST /api/conversations/:id/resume` resumes an interrupted or ended conversation.
    The body may hold `text`. Without it, ACC asks the agent to continue.
 8. `POST /api/conversations/:id/close` ends the conversation's Claude process.
+   `PUT /api/conversations/:id/permission-mode` with `{ "permissionMode": "plan" }` changes the permission mode (spec section 6.7, item 16).
+   The modes are `acceptEdits`, `plan`, `default` (Manual in the app), and `auto`.
+   The answer holds the conversation and a `notice`. The notice is null unless ACC had to use Accept edits instead of auto.
+   The `conversation.mode` event reports every change, including one that Claude Code makes itself.
 9. `GET /api/prompts` lists open prompts. Add `status=all` or another status to see others.
 10. `POST /api/prompts/:id/answer` answers a prompt. The body takes one of these forms:
     1. `{ "decision": "allow_once" }`.
@@ -685,6 +689,7 @@ That folder is what the VS Code extension lists, and an older Claude Code may ne
    Its last step changes the built-in "trial-safe" bundle's `Glob` and `Grep` rules to `Glob(./**)` and `Grep(./**)`. It keeps the bundle's description and Dave's other rules.
 10. `013_accounts.sql` adds the `accounts` table and the two account columns of `projects`.
     `accounts/migrate.ts` then converts the older data. See "The account conversion" below.
+11. `014_permission_mode.sql` adds each conversation's permission mode and the mode that returns after a plan.
 
 ## Model IDs on Vertex
 

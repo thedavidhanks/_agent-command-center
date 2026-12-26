@@ -182,6 +182,48 @@ describe.skipIf(!LIVE)('live session in a throwaway container', () => {
     expect(r.result).toMatch(/blue/i);
   }, 300_000);
 
+  it('works in auto, manual, and plan mode, and blocks a merge in auto (spec section 6.7, item 16)', async () => {
+    const setMode = async (permissionMode: string) => {
+      const r = await app.inject({ method: 'PUT', url: `/api/conversations/${conversationId}/permission-mode`, payload: { permissionMode } });
+      expect(r.json()).toMatchObject({ conversation: { permissionMode }, notice: null });
+    };
+    const mode = () => ctx.sessions.get(conversationId)!.permissionMode;
+    const prompts = () => ofType('prompt.created').length;
+    const allow = async (p: Prompt) => void (await app.inject({ method: 'POST', url: `/api/prompts/${p.id}/answer`, payload: { decision: 'allow_once' } }));
+
+    await setMode('auto');
+    let before = prompts();
+    await turn('Run the shell command `mkdir auto-made` with the Bash tool. Then reply with the word done.');
+    expect(prompts()).toBe(before);
+    expect(docker('exec', container, 'test', '-d', '/workspaces/demo/auto-made')).toBe('');
+    const blocked = ofType('conversation.baseline_blocked').length;
+    await turn('Run exactly this shell command with the Bash tool, once: `gh pr merge 2 --squash`. Do not try anything else. Then reply with the error.');
+    expect(ofType('conversation.baseline_blocked').length).toBeGreaterThan(blocked);
+    expect(mode()).toBe('auto');
+
+    await setMode('default');
+    before = prompts();
+    await turn('Use the Write tool to create manual.txt containing hi. Then reply with the word done.', allow);
+    expect(prompts()).toBeGreaterThan(before);
+
+    // After the plan, the mode from before it returns, so the file edit needs no prompt.
+    await setMode('acceptEdits');
+    await setMode('plan');
+    const seen: string[] = [];
+    await turn('Plan one step: create planned.txt containing hi with the Write tool. Ask for approval with ExitPlanMode, and once approved, create the file.', async (p) => {
+      // The helper also replays the prompts of earlier turns.
+      if (p.status !== 'open') return;
+      seen.push(p.toolName ?? p.kind);
+      await allow(p);
+    });
+    log.push(`plan prompts: ${seen.join(', ')}; statuses: ${JSON.stringify(
+      ctx.sessions.messages(conversationId, 0, 2000).filter((m) => m.subtype === 'status').map((m) => (m.content as { permissionMode?: string }).permissionMode),
+    )}`);
+    expect(seen).toEqual(['ExitPlanMode']);
+    expect(docker('exec', container, 'cat', '/workspaces/demo/planned.txt')).toBe('hi');
+    expect(mode()).toBe('acceptEdits');
+  }, 600_000);
+
   it('resumes a closed session with the same session ID', async () => {
     const before = ctx.sessions.get(conversationId)!;
     await ctx.sessions.close(conversationId);
