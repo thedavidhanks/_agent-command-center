@@ -628,8 +628,10 @@ to. A running container that the app did not start counts as attached.
        while the message box or the message list has focus. ACC sends only
        the mode where Dave stops.
     4. ACC stores the mode, so a resumed conversation keeps it.
-    5. Some models have no auto mode. Haiku 4.5 is one. ACC then uses Accept
-       edits and tells Dave.
+    5. Claude 4.5 and older models have no auto mode. ACC does not show Auto
+       for them, and Shift+Tab skips it. Dave decided this on 2026-12-26.
+       If Claude Code still refuses auto mode, ACC uses Accept edits, tells
+       Dave, and stops showing Auto for that model until ACC restarts.
     6. Once Dave approves a plan, the mode from before the plan returns. A
        plan has no "allow always".
     7. The baseline of items 17 and 18 applies in every mode.

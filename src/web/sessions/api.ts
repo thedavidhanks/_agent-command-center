@@ -43,6 +43,9 @@ export const sessionsApi = {
     call<{ messages: ConversationMessage[] }>('GET', `/api/conversations/${id}/messages${qs({ after })}`).then((r) => r.messages),
   send: (id: number, text: string) =>
     call<{ message: ConversationMessage }>('POST', `/api/conversations/${id}/messages`, { text }).then((r) => r.message),
+  /** The permission modes that a new conversation can start in. */
+  permissionModes: (projectId: number, taskId: number | null) =>
+    call<{ permissionModes: PermissionMode[] }>('GET', `/api/projects/${projectId}/permission-modes${qs({ taskId: taskId ?? undefined })}`).then((r) => r.permissionModes),
   /** `notice` says why ACC chose another mode, such as when the model has no auto mode. */
   setPermissionMode: (id: number, permissionMode: PermissionMode) =>
     call<{ conversation: Conversation; notice: string | null }>('PUT', `/api/conversations/${id}/permission-mode`, { permissionMode }),

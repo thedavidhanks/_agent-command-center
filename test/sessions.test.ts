@@ -147,7 +147,7 @@ describe('session manager', () => {
       const { id, q } = await start();
       expect((await put(id, 'auto')).json()).toMatchObject({ conversation: { permissionMode: 'auto' }, notice: null });
       expect(q.modes).toEqual(['auto']);
-      expect(ofType('conversation.mode').at(-1)!.data).toEqual({ conversationId: id, permissionMode: 'auto' });
+      expect(ofType('conversation.mode').at(-1)!.data).toEqual({ conversationId: id, permissionMode: 'auto', permissionModes: ['acceptEdits', 'plan', 'default', 'auto'] });
       expect((await put(id, 'bypassPermissions')).statusCode).toBe(400);
       expect((await put(9999, 'plan')).statusCode).toBe(404);
 
@@ -185,13 +185,36 @@ describe('session manager', () => {
     });
 
     it('falls back with a note when a process starts without the auto mode that ACC asked for', async () => {
-      const c = ctx.sessions.create({ projectId: alphaId, permissionMode: 'auto' });
+      // ACC does not know this model, so it asks for auto and learns from the answer.
+      const c = ctx.sessions.create({ projectId: alphaId, model: 'new-model', permissionMode: 'auto' });
       ctx.sessions.send(c.id, 'go');
       const q = await sdk.next();
-      q.emit({ ...msg.init('sess-1', 'claude-haiku-4-5'), permissionMode: 'default' });
+      expect(q.options.permissionMode).toBe('auto');
+      q.emit({ ...msg.init('sess-1', 'new-model'), permissionMode: 'default' });
       await until(() => mode(c.id) === 'acceptEdits');
       expect(q.modes).toEqual(['acceptEdits']);
-      expect(notes(c.id).join()).toContain('Auto mode is not available for claude-haiku-4-5');
+      expect(notes(c.id).join()).toContain('Auto mode is not available for new-model');
+      expect(ctx.sessions.get(c.id)!.permissionModes).toEqual(['acceptEdits', 'plan', 'default']);
+    });
+
+    it('offers auto only when the model has it, before and after the start', async () => {
+      const offered = async () =>
+        ((await app.inject({ url: `/api/projects/${alphaId}/permission-modes` })).json() as { permissionModes: string[] }).permissionModes;
+      const without = ['acceptEdits', 'plan', 'default'];
+      expect(await offered()).toContain('auto');
+      const early = ctx.sessions.create({ projectId: alphaId, permissionMode: 'auto' });
+      ctx.projectSettings.setLeadModel(alphaId, 'haiku');
+      expect(await offered()).toEqual(without);
+
+      // Auto was chosen before the pin changed, so the start uses Accept edits.
+      expect(ctx.sessions.get(early.id)).toMatchObject({ permissionMode: 'acceptEdits', permissionModes: without });
+      ctx.sessions.send(early.id, 'go');
+      expect((await sdk.next()).options.permissionMode).toBe('acceptEdits');
+      expect(notes(early.id).join()).toContain('Auto mode is not available for claude-haiku-4-5');
+
+      // A conversation's own model wins over the pin.
+      expect(ctx.sessions.get(ctx.sessions.create({ projectId: alphaId, model: 'opus' }).id)!.permissionModes).toContain('auto');
+      expect((await app.inject({ url: '/api/projects/9999/permission-modes' })).statusCode).toBe(404);
     });
 
     it('returns to the mode from before the plan once Dave approves it', async () => {

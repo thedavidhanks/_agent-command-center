@@ -8,7 +8,7 @@ import { isModeKey, MODE_HELP } from '../lib/permission-mode';
 import { reviewApi } from '../review-api';
 import type { TaskSessions } from '../sessions/useTaskSessions';
 import type { VscodeHandoff } from '../../shared/history';
-import { PERMISSION_MODE_LABEL, PERMISSION_MODES, type Conversation, type PermissionMode } from '../../shared/sessions';
+import { PERMISSION_MODE_LABEL, type Conversation, type PermissionMode } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
 import { PromptAnswer } from './PromptAnswer';
 import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
@@ -212,7 +212,7 @@ function ModePicker({ mode }: { mode: TaskSessions['mode'] }) {
       <span className="inline-select">
         <label htmlFor={id}>Mode</label>
         <select id={id} value={mode.mode} aria-keyshortcuts="Shift+Tab" onChange={(e) => mode.choose(e.target.value as PermissionMode)}>
-          {PERMISSION_MODES.map((m) => (
+          {mode.modes.map((m) => (
             <option key={m} value={m}>
               {PERMISSION_MODE_LABEL[m]}
             </option>

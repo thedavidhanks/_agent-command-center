@@ -23,7 +23,7 @@ import type {
   ModelUsageTotals,
   PermissionMode,
 } from '../../shared/sessions.js';
-import { isPermissionMode, PERMISSION_MODE_LABEL } from '../../shared/sessions.js';
+import { isPermissionMode, modelHasAutoMode, PERMISSION_MODE_LABEL, PERMISSION_MODES } from '../../shared/sessions.js';
 import { AccountsStore, displayNameOf } from '../accounts/store.js';
 import type { Db } from '../db/index.js';
 import type { Settings } from '../settings.js';
@@ -165,6 +165,8 @@ export class SessionManager {
   readonly store: ConversationsStore;
   private readonly accounts: AccountsStore;
   private readonly live = new Map<number, Live>();
+  /** Models for which Claude Code refused auto mode since ACC started. */
+  private readonly noAutoModels = new Set<string>();
   private readonly starting = new Map<number, Promise<Live>>();
   private readonly deliveries = new Map<number, Promise<void>>();
   private readonly docker: DockerClient;
@@ -204,11 +206,60 @@ export class SessionManager {
   }
 
   get(id: number): Conversation | null {
-    return this.store.get(id, this.isLive(id));
+    const c = this.store.get(id, this.isLive(id));
+    return c && this.withModes(c);
   }
 
   list(filter: Parameters<ConversationsStore['list']>[0] = {}): Conversation[] {
-    return this.store.list(filter, (id) => this.isLive(id));
+    return this.store.list(filter, (id) => this.isLive(id)).map((c) => this.withModes(c));
+  }
+
+  /** The permission modes for a conversation that Dave has not started yet. */
+  modesFor(projectId: number, taskId: number | null): PermissionMode[] {
+    const project = this.store.project(projectId);
+    if (!project) throw new SessionError(404, 'Project not found');
+    const task = taskId === null ? null : this.store.task(taskId);
+    if (taskId !== null && task?.projectId !== projectId) throw new SessionError(404, 'Task not found in this project');
+    return this.modesOfModel(this.expectedModel(project, task));
+  }
+
+  private modesOfModel(model: string | null): PermissionMode[] {
+    const auto = modelHasAutoMode(model) && !this.noAutoModels.has(model ?? '');
+    return PERMISSION_MODES.filter((m) => m !== 'auto' || auto);
+  }
+
+  private modelIds() {
+    const { settings } = this.o;
+    return { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+  }
+
+  private modesOf(c: Pick<Conversation, 'model' | 'projectId' | 'taskId'>): PermissionMode[] {
+    if (c.model) return this.modesOfModel(resolveModelAlias(c.model, this.modelIds()));
+    const project = this.store.project(c.projectId);
+    return this.modesOfModel(project ? this.expectedModel(project, c.taskId === null ? null : this.store.task(c.taskId)) : null);
+  }
+
+  private withModes(c: Conversation): Conversation {
+    const permissionModes = this.modesOf(c);
+    return { ...c, permissionModes, permissionMode: permissionModes.includes(c.permissionMode) ? c.permissionMode : 'acceptEdits' };
+  }
+
+  /**
+   * The model that a new conversation would start with, by the same order as
+   * `startLive`. Null when only the project's container can tell.
+   */
+  private expectedModel(project: ProjectFacts, task: TaskFacts | null): string | null {
+    const models = this.modelIds();
+    const pin = task?.modelPin ?? project.modelPin;
+    if (pin) return resolveModelAlias(pin, models);
+    const provider = parseProviderJson(project.providerJson);
+    const fallback = this.o.settings.get('sessions.defaultProvider').model ?? models.opus;
+    if (provider.kind === 'vertex') return resolveModelAlias(provider.model ?? fallback, models);
+    if (provider.kind === 'own' && project.storage !== 'volume') {
+      const own = readOwnProvider(project.containerPath, project.containerPath, {});
+      if (own.named) return own.model ? resolveModelAlias(own.model, models) : null;
+    }
+    return resolveModelAlias(fallback, models);
   }
 
   messages(id: number, afterSeq = 0, limit = 500): ConversationMessage[] {
@@ -311,7 +362,8 @@ export class SessionManager {
   private storeMode(id: number, mode: PermissionMode): void {
     if (this.store.row(id)?.permission_mode === mode) return;
     this.store.setPermissionMode(id, mode);
-    this.o.bus.publish('conversation.mode', { conversationId: id, permissionMode: mode });
+    const { permissionMode, permissionModes } = this.get(id)!;
+    this.o.bus.publish('conversation.mode', { conversationId: id, permissionMode, permissionModes });
   }
 
   private changeMode(live: Live, mode: PermissionMode): Promise<string | null> {
@@ -341,8 +393,14 @@ export class SessionManager {
       refusal = errorText(err);
     }
     if (mode !== 'auto') throw new SessionError(409, `Claude Code did not change the permission mode to ${PERMISSION_MODE_LABEL[mode]}: ${refusal}`);
+    if (/unavailable for this model/i.test(refusal)) this.rememberNoAuto(id);
     await this.applyMode(live, 'acceptEdits');
     return this.autoRefusedText(id, refusal);
+  }
+
+  private rememberNoAuto(id: number): void {
+    const model = this.store.row(id)?.model;
+    if (model) this.noAutoModels.add(model);
   }
 
   private autoRefusedText(id: number, refusal?: string): string {
@@ -366,6 +424,7 @@ export class SessionManager {
 
     let next: PermissionMode;
     if (row.permission_mode === 'auto' && reported !== 'plan') {
+      if (atStart) this.rememberNoAuto(id);
       this.note(id, this.autoRefusedText(id));
       next = 'acceptEdits';
     } else if (atStart || !isPermissionMode(reported)) {
@@ -595,7 +654,7 @@ export class SessionManager {
       if (!t.token) this.note(id, `ACC could not get a GitHub token for ${account.identifier}: ${t.problem ?? 'unknown reason'}. The agent runs without one.`);
     }
 
-    const models = { opus: settings.get('models.opus'), sonnet: settings.get('models.sonnet'), haiku: settings.get('models.haiku') };
+    const models = this.modelIds();
     const providerSetting = parseProviderJson(project.providerJson);
     // "own setup" reads the project's own dev container and Claude settings
     // files, so ACC can tell one that names a provider from one that names
@@ -665,6 +724,13 @@ export class SessionManager {
     const conversationId = id;
     const agents = this.projectAgentsFor(project.id);
 
+    this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
+    // The pin can have changed since Dave chose auto mode.
+    if (this.store.row(id)!.permission_mode === 'auto' && !this.modesOfModel(model ?? null).includes('auto')) {
+      this.note(id, this.autoRefusedText(id));
+      this.storeMode(id, 'acceptEdits');
+    }
+
     const options: Options = {
       cwd,
       ...(model ? { model } : {}),
@@ -711,7 +777,6 @@ export class SessionManager {
       ...this.o.extraOptions,
     };
 
-    this.store.update(id, { runtimeContainer: handle.container, cwd, ...(model ? { model } : {}) });
     this.log('starting a Claude process', {
       conversationId: id,
       container: handle.container,

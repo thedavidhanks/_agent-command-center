@@ -11,6 +11,8 @@ const SETTLE_MS = 350;
 export interface ModeControl {
   /** The mode to show, which includes a choice that is still on its way. */
   mode: PermissionMode;
+  /** The modes that the model offers. */
+  modes: readonly PermissionMode[];
   /** Why the mode is not the one that Dave chose, or null. */
   notice: string | null;
   choose: (mode: PermissionMode) => void;
@@ -19,7 +21,7 @@ export interface ModeControl {
   flush: () => Promise<void>;
 }
 
-export function useMode(conversation: Conversation | null, onChanged: (c: Conversation) => void): ModeControl {
+export function useMode(conversation: Conversation | null, draftModes: readonly PermissionMode[], onChanged: (c: Conversation) => void): ModeControl {
   const id = conversation?.id ?? null;
   const [draft, setDraft] = useState<PermissionMode>(DEFAULT_PERMISSION_MODE);
   const [wanted, setWanted] = useState<PermissionMode | null>(null);
@@ -30,7 +32,9 @@ export function useMode(conversation: Conversation | null, onChanged: (c: Conver
   const shownId = useRef(id);
   shownId.current = id;
 
-  const mode = wanted ?? conversation?.permissionMode ?? draft;
+  const modes = conversation?.permissionModes ?? draftModes;
+  const chosen = wanted ?? conversation?.permissionMode ?? draft;
+  const mode = modes.includes(chosen) ? chosen : DEFAULT_PERMISSION_MODE;
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
@@ -84,5 +88,5 @@ export function useMode(conversation: Conversation | null, onChanged: (c: Conver
     };
   }, [id, flush]);
 
-  return { mode, notice, choose, cycle: useCallback(() => choose(nextMode(modeRef.current)), [choose]), flush };
+  return { mode, modes, notice, choose, cycle: useCallback(() => choose(nextMode(modeRef.current, modes)), [choose, modes]), flush };
 }

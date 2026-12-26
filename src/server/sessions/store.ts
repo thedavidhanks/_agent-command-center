@@ -11,7 +11,7 @@ import type {
   ModelUsageTotals,
   PermissionMode,
 } from '../../shared/sessions.js';
-import { DEFAULT_PERMISSION_MODE } from '../../shared/sessions.js';
+import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES } from '../../shared/sessions.js';
 import { salesforceProductionOrgs } from '../project-settings/targets.js';
 import { accountProblem } from '../accounts/remote.js';
 import { AccountsStore } from '../accounts/store.js';
@@ -532,6 +532,8 @@ function toConversation(r: ConversationRow, live: boolean): Conversation {
     state: r.state,
     model: r.model,
     permissionMode: r.permission_mode,
+    // The session manager narrows this to what the model offers.
+    permissionModes: [...PERMISSION_MODES],
     title: r.title,
     firstPrompt: r.first_prompt,
     totals: {

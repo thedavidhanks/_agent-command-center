@@ -230,3 +230,23 @@ test('A plan prompt shows the plan, and offers approval or more planning', async
   await list.getByRole('button', { name: /Approve the plan/ }).click();
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
 });
+
+test('A model without auto mode does not show Auto, and Shift+Tab skips it', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Haiku modes');
+  await page.goto(`/tasks/${task.id}`);
+  const chat = page.getByTestId('chat-panel');
+  const options = chat.getByLabel('Mode', { exact: true }).locator('option');
+  await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual', 'Auto']);
+
+  // The menu follows a new model pin without a reload.
+  expect((await request.patch(`/api/tasks/${task.id}`, { data: { modelPin: 'claude-haiku-4-5' } })).ok()).toBe(true);
+  await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual']);
+  const box = chat.getByLabel('Message to the lead agent');
+  await box.fill('Go.');
+  for (let i = 0; i < 3; i++) await box.press('Shift+Tab');
+  await expect(chat.getByLabel('Mode', { exact: true })).toHaveValue('acceptEdits');
+  await box.press('Enter');
+  await expect(chat).toContainText('Fake agent received: Go.');
+  await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual']);
+});

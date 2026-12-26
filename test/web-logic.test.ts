@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergeMessages, splitFences, toEntries, toolSummary } from '../src/web/lib/chat-logic.js';
 import { formatCost, formatDuration, formatTokens, waited } from '../src/web/lib/format.js';
+import { modelHasAutoMode, PERMISSION_MODES } from '../src/shared/sessions.js';
 import { isModeKey, nextMode } from '../src/web/lib/permission-mode.js';
 import { isTextEntry, optionKey, queueKey, step } from '../src/web/lib/keyboard.js';
 import {
@@ -108,9 +109,19 @@ describe('permission prompts', () => {
 
 describe('permission mode', () => {
   it('goes through the four modes and back to the first', () => {
-    const seen = [nextMode('acceptEdits')];
-    while (seen.length < 4) seen.push(nextMode(seen.at(-1)!));
+    const seen = [nextMode('acceptEdits', PERMISSION_MODES)];
+    while (seen.length < 4) seen.push(nextMode(seen.at(-1)!, PERMISSION_MODES));
     expect(seen).toEqual(['plan', 'default', 'auto', 'acceptEdits']);
+    expect(nextMode('default', ['acceptEdits', 'plan', 'default'])).toBe('acceptEdits');
+  });
+
+  it('knows which models have auto mode', () => {
+    for (const id of ['claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-sonnet-4-6[1m]', 'claude-sonnet-5', 'claude-opus-4-8', 'claude-opus-5-5', 'my-own-model', null]) {
+      expect(modelHasAutoMode(id), String(id)).toBe(true);
+    }
+    for (const id of ['claude-haiku-4-5', 'claude-haiku-4-5@20251001', 'claude-sonnet-4-5', 'claude-opus-4-5-20251101', 'claude-sonnet-4-20250514', 'claude-opus-4-1', 'claude-3-5-sonnet-20241022']) {
+      expect(modelHasAutoMode(id), id).toBe(false);
+    }
   });
 
   it('takes Shift+Tab only, so Tab still leaves the message box', () => {

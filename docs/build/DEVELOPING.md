@@ -329,6 +329,8 @@ The command keeps running in the container.
    `PUT /api/conversations/:id/permission-mode` with `{ "permissionMode": "plan" }` changes the permission mode (spec section 6.7, item 16).
    The modes are `acceptEdits`, `plan`, `default` (Manual in the app), and `auto`.
    The answer holds the conversation and a `notice`. The notice is null unless ACC had to use Accept edits instead of auto.
+   Each conversation's `permissionModes` lists the modes that its model offers.
+   `GET /api/projects/:id/permission-modes?taskId=<id>` lists them for a conversation that has not started. `taskId` is optional.
    The `conversation.mode` event reports every change, including one that Claude Code makes itself.
 9. `GET /api/prompts` lists open prompts. Add `status=all` or another status to see others.
 10. `POST /api/prompts/:id/answer` answers a prompt. The body takes one of these forms:

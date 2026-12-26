@@ -68,6 +68,19 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
     },
   );
 
+  // The permission modes that a new conversation can start in (spec section 6.7, item 16).
+  app.get<{ Params: { id: string }; Querystring: { taskId?: string } }>(
+    '/api/projects/:id/permission-modes',
+    { schema: { params: idParam, querystring: { type: 'object', properties: { taskId: { type: 'string', pattern: '^[0-9]+$' } } } } },
+    async (req, reply) => {
+      try {
+        return { permissionModes: sessions.modesFor(Number(req.params.id), req.query.taskId ? Number(req.query.taskId) : null) };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
   app.get<{ Params: { id: string } }>('/api/conversations/:id', { schema: { params: idParam } }, async (req, reply) => {
     const conversation = sessions.get(Number(req.params.id));
     if (!conversation) return reply.code(404).send({ error: 'Conversation not found' });

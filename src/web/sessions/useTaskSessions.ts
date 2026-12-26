@@ -4,12 +4,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerEvent } from '../../shared/events';
 import { subscribeEvents } from '../api';
+import { DEFAULT_PERMISSION_MODE } from '../../shared/sessions';
 import { mergeMessages } from '../lib/chat-logic';
-import type { Conversation, ConversationMessage, HelperUsage, Prompt } from '../../shared/sessions';
+import type { Conversation, ConversationMessage, HelperUsage, PermissionMode, Prompt } from '../../shared/sessions';
 import { sessionsApi } from './api';
 import { useMode, type ModeControl } from './useMode';
 
 export type SessionsState = 'loading' | 'ready' | 'error';
+
+const MODES_OF_EVERY_MODEL: PermissionMode[] = [DEFAULT_PERMISSION_MODE, 'plan', 'default'];
 
 export interface TaskSessions {
   state: SessionsState;
@@ -50,6 +53,8 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
   const [helpers, setHelpers] = useState<HelperUsage[]>([]);
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
+  // Auto joins once the server says that the model offers it.
+  const [draftModes, setDraftModes] = useState<PermissionMode[]>(MODES_OF_EVERY_MODEL);
   const convIds = useRef<Set<number>>(new Set());
 
   const fail = useCallback((e: unknown) => {
@@ -92,6 +97,12 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
       live = false;
     };
   }, [loadConversations, reloadPrompts, fail]);
+
+  // The model of the next conversation decides its modes, and a new pin changes the model.
+  const loadDraftModes = useCallback(() => {
+    sessionsApi.permissionModes(projectId, taskId).then(setDraftModes, () => {});
+  }, [projectId, taskId]);
+  useEffect(loadDraftModes, [loadDraftModes]);
 
   // Load the selected conversation's messages and helpers.
   // Live messages that arrive during the fetch merge with its result, so none is lost.
@@ -157,9 +168,13 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
         case 'conversation.helpers':
           if (convIds.current.has(e.data.conversationId)) void loadConversations();
           break;
+        case 'task.updated':
+        case 'project.updated':
+          loadDraftModes();
+          break;
         case 'conversation.mode': {
-          const { conversationId, permissionMode } = e.data;
-          setConversations((list) => list.map((c) => (c.id === conversationId ? { ...c, permissionMode } : c)));
+          const { conversationId, permissionMode, permissionModes } = e.data;
+          setConversations((list) => list.map((c) => (c.id === conversationId ? { ...c, permissionMode, permissionModes } : c)));
           break;
         }
         case 'conversation.usage':
@@ -183,14 +198,14 @@ export function useTaskSessions(projectId: number, taskId: number | null, initia
           break;
       }
     });
-  }, [state, projectId, taskId, loadConversations, reloadPrompts]);
+  }, [state, projectId, taskId, loadConversations, reloadPrompts, loadDraftModes]);
 
   const selected = draftNew ? null : (conversations.find((c) => c.id === selectedId) ?? null);
 
   const applyMode = useCallback((changed: Conversation) => {
-    setConversations((list) => list.map((c) => (c.id === changed.id ? { ...c, permissionMode: changed.permissionMode } : c)));
+    setConversations((list) => list.map((c) => (c.id === changed.id ? { ...c, permissionMode: changed.permissionMode, permissionModes: changed.permissionModes } : c)));
   }, []);
-  const mode = useMode(selected, applyMode);
+  const mode = useMode(selected, draftModes, applyMode);
 
   const send = useCallback(
     async (text: string) => {
