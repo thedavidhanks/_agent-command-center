@@ -93,10 +93,15 @@ describe('permission prompts', () => {
     const v = permissionView({ toolName: 'Bash', input: { command: 'npm test', description: 'Run tests', timeout: 5 } });
     expect(v.primary).toBe('npm test');
     expect(v.primaryLabel).toBe('Command');
-    expect(v.details).toEqual([
-      ['description', 'Run tests'],
-      ['timeout', '5'],
-    ]);
+    // The description shows as "The agent says" (spec section 6.7, item 22).
+    expect(v.agentSays).toBe('Run tests');
+    expect(v.details).toEqual([['timeout', '5']]);
+  });
+
+  it('keeps a description in the details for a tool that is not Bash', () => {
+    const v = permissionView({ toolName: 'mcp__x__do', input: { description: 'A field of the tool', url: 'https://example.com' } });
+    expect(v.agentSays).toBeNull();
+    expect(v.details).toEqual([['description', 'A field of the tool']]);
   });
 
   it("builds the allow-always rule from Claude Code's suggestion", () => {

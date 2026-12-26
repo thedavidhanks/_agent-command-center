@@ -59,6 +59,9 @@
 //      gcloud, model probe, image build, and Docker check, which
 //      /__e2e/setup steers. ACC_E2E_PRIVATE_DEFAULTS holds a private
 //      defaults file as JSON. phase8.spec.ts starts such an instance.
+//  15. Phase 9 gives the prompt broker a fake explainer, so no prompt calls
+//      Vertex. Outside transcripts are never read, because the launcher
+//      sets no transcript folders.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
@@ -648,6 +651,30 @@ const fakeClassifier = {
   },
 };
 
+// ---- The fake prompt explainer (Phase 9, spec section 6.7, items 23 and 24) ------
+// No test calls Vertex. The answer arrives after a short delay, so a test can
+// see the pending state. A command with "rm -rf" gets a risk and a mismatch,
+// and a command with "explain-fails" fails the way a missing provider does.
+const fakeExplainer = {
+  explain: async (input) => {
+    await new Promise((r) => setTimeout(r, 400));
+    const command = typeof input.input.command === 'string' ? input.input.command : '';
+    if (command.includes('explain-fails')) throw new Error('No Vertex project is set, so ACC cannot call Claude.');
+    const deletes = command.includes('rm -rf');
+    return {
+      explanation: {
+        does: deletes ? 'Lists the build folder, then deletes build/cache and everything in it.' : `Runs ${command || input.toolName}.`,
+        changes: deletes ? 'Deletes the build/cache folder.' : 'It only reads and changes nothing.',
+        risks: deletes ? 'The deletion cannot be undone.' : '',
+        mismatch: deletes && input.description ? 'The description says it lists files, but the command also deletes build/cache.' : '',
+      },
+      model: 'claude-haiku-4-5',
+      inputTokens: 100,
+      outputTokens: 50,
+    };
+  },
+};
+
 // ---- Fakes for the advisor, the grader, and the trial executor (milestone M16) ------
 // No test calls Vertex or starts a trial container. The scratch checkouts are
 // real git folders under ACC_E2E_ROOT, so the trial's cleanup runs for real.
@@ -790,6 +817,7 @@ const ctx = createContext(config, {
     globalFiles: { claudeMd: path.join(hostClaude, 'CLAUDE.md'), styleExamples: path.join(hostClaude, 'style-examples.md'), hostHome: 'C:\\Users\\example' },
   },
   trials: { advisor: fakeAdvisor, grader: fakeGrader, executor: fakeExecutor },
+  prompts: { explainer: fakeExplainer },
   sessions: {
     runtime: new StaticRuntimeProvider((projectId) => ({
       container: `acc-e2e-${projectId}`,

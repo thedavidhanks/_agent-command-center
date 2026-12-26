@@ -26,7 +26,13 @@ export interface ServerEventMap {
   // M3 publishes the prompt and conversation events, M2 publishes the runtime
   // events, and M5 publishes task.done. The alert service only subscribes.
   'prompt.created': PromptCreatedEvent;
-  'prompt.updated': { promptId: number; helpersActive?: boolean; answerInVscode?: boolean };
+  'prompt.updated': {
+    promptId: number;
+    helpersActive?: boolean;
+    answerInVscode?: boolean;
+    /** Set when ACC's explanation became ready or failed (spec section 6.7, item 24). */
+    explanation?: 'ready' | 'failed';
+  };
   'prompt.answered': { promptId: number; outcome?: PromptOutcome };
   'conversation.state': ConversationStateEvent;
   'conversation.helpers': { conversationId: number; activeHelpers: number };

@@ -19,6 +19,9 @@ import { disabledDockerRunner } from './runtime/command.js';
 import { loadPrivateDefaults, privateDefaultsPath, Settings, type PrivateDefaultsFile } from './settings.js';
 import path from 'node:path';
 import { PromptBroker } from './prompts/broker.js';
+import { VertexPromptExplainer, type PromptExplainer } from './prompts/explainer.js';
+import type { TranscriptRoots } from './prompts/why.js';
+import { StructuredCaller } from './review/vertex-call.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { adaptRuntimeManager } from './sessions/runtime-port.js';
 import { CliDockerClient } from './sessions/docker.js';
@@ -181,6 +184,13 @@ export interface ContextOptions {
   };
   /** Replaces parts of the history service, for tests (milestone M11). */
   history?: Partial<Omit<HistoryServiceOptions, 'db' | 'bus' | 'projects' | 'sessions'>>;
+  /**
+   * Replaces the prompt explainer and the transcript folders (Phase 9, spec
+   * section 6.7, items 23 and 26). Under Vitest the default has no explainer
+   * and no transcript folders, so no test calls Vertex or reads real
+   * transcripts.
+   */
+  prompts?: { explainer?: PromptExplainer | null; transcriptRoots?: TranscriptRoots };
   /** Replaces the review module's classifier, judge, or global file paths (milestone M12). Under Vitest the default classifier and judge refuse every call. */
   review?: ReviewOptions;
   /** Replaces the advisor, the grader, the trial executor, or the scratch root (milestone M14). Under Vitest the defaults refuse every call. */
@@ -507,6 +517,19 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     log: opts.log,
   });
   const broker = new PromptBroker(db, bus);
+  // ACC's explanation and the agent's last words (spec section 6.7, items 21 to 28).
+  const underVitest = Boolean(process.env.VITEST);
+  broker.setExplainer(
+    opts.prompts?.explainer !== undefined
+      ? opts.prompts.explainer
+      : underVitest
+        ? null
+        : new VertexPromptExplainer({ caller: new StructuredCaller(() => vertexTarget(settings)), model: () => settings.get('models.haiku') }),
+    opts.log,
+  );
+  broker.setTranscriptRoots(
+    opts.prompts?.transcriptRoots ?? (underVitest ? { container: null, host: null } : { container: config.claudeConfigProjectsDir, host: config.hostClaudeProjectsDir }),
+  );
   // Sessions and history share one runtime provider and one docker client.
   const sessionRuntime = opts.sessions?.runtime ?? adaptRuntimeManager(runtime);
   const sessionDocker = opts.sessions?.docker ?? new CliDockerClient();
@@ -533,6 +556,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     ...opts.sessions,
   });
   sessions.init();
+  // After cancelStale, an open outside prompt whose explanation was running gets a new attempt (spec 6.7, item 24).
+  broker.resumeExplanations();
   // The outside-session hook (spec section 6.7, items 6 to 15). It finds a
   // hook's container through M2's Docker wrapper.
   const { inspect: hookInspect, ...hookOverrides } = opts.hook ?? {};

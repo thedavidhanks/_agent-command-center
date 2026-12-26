@@ -7,7 +7,9 @@
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { Db } from '../db/index.js';
 import type { EventBus, PromptOutcome } from '../../shared/events.js';
-import type { Prompt, PromptAnswer, PromptKind, PromptStatus } from '../../shared/sessions.js';
+import type { Prompt, PromptAnswer, PromptExplanation, PromptKind, PromptStatus } from '../../shared/sessions.js';
+import { agentDescription, explains, type PromptExplainer } from './explainer.js';
+import { promptContext, type TranscriptRoots } from './why.js';
 
 export class BrokerError extends Error {
   constructor(
@@ -73,6 +75,9 @@ interface PromptRow {
   transcript_path?: string | null;
   outside_location?: string | null;
   outside_container?: string | null;
+  explanation_state?: 'none' | 'pending' | 'ready' | 'failed';
+  explanation_json?: string | null;
+  explanation_error?: string | null;
 }
 
 interface Pending {
@@ -108,15 +113,61 @@ export function formatRule(r: PermissionRuleValue): string {
 
 const now = () => new Date().toISOString();
 
+/** How long ACC waits for an explanation before it calls the attempt failed (spec section 6.7, item 24). */
+export const EXPLAIN_TIMEOUT_MS = 60_000;
+
 export class PromptBroker {
   private readonly pending = new Map<number, Pending>();
   private listener: OpenPromptsListener | null = null;
   private outsideListener: OutsideAnswerListener | null = null;
+  private explainer: PromptExplainer | null = null;
+  private roots: TranscriptRoots = { container: null, host: null };
+  private log: (msg: string, extra?: Record<string, unknown>) => void = () => {};
+  private readonly explaining = new Set<Promise<void>>();
 
   constructor(
     private readonly db: Db,
     private readonly bus: EventBus,
   ) {}
+
+  /**
+   * Turns on ACC's explanation of permission prompts (spec section 6.7,
+   * items 23 to 25). Without an explainer, prompts carry no explanation.
+   */
+  setExplainer(explainer: PromptExplainer | null, log?: (msg: string, extra?: Record<string, unknown>) => void): void {
+    this.explainer = explainer;
+    if (log) this.log = log;
+  }
+
+  /** Where ACC reads outside sessions' transcripts for the agent's last words (spec section 6.7, item 26.3). */
+  setTranscriptRoots(roots: TranscriptRoots): void {
+    this.roots = roots;
+  }
+
+  /** Resolves when every running explanation has settled. Tests use it. */
+  async explanationsSettled(): Promise<void> {
+    while (this.explaining.size) await Promise.allSettled([...this.explaining]);
+  }
+
+  /**
+   * After a restart, an open prompt whose explanation was running gets a new
+   * attempt. A closed one is marked failed, since no one waits for it.
+   */
+  resumeExplanations(): void {
+    this.db
+      .prepare(
+        "UPDATE prompts SET explanation_state = 'failed', explanation_error = ? WHERE explanation_state = 'pending' AND status != 'open'",
+      )
+      .run('ACC restarted before the explanation arrived.');
+    const rows = this.db.prepare("SELECT * FROM prompts WHERE explanation_state = 'pending' AND status = 'open'").all() as PromptRow[];
+    for (const row of rows) {
+      if (!this.explainer) {
+        this.finishExplanation(row.id, { error: 'ACC restarted without a way to explain prompts.' });
+        continue;
+      }
+      this.startExplanation(row.id, row.tool_name ?? 'unknown', JSON.parse(row.input_json) as Record<string, unknown>, this.cwdOf(row));
+    }
+  }
 
   setOpenPromptsListener(listener: OpenPromptsListener): void {
     this.listener = listener;
@@ -133,11 +184,12 @@ export class PromptBroker {
    */
   requestOutside(req: OutsidePromptRequest): number {
     const kind: PromptKind = req.toolName === 'AskUserQuestion' ? 'question' : 'permission';
+    const explain = this.explainer !== null && explains(kind, req.toolName);
     const r = this.db
       .prepare(
         `INSERT INTO prompts (source, kind, project_id, conversation_id, outside_session_id, outside_cwd, transcript_path,
-           outside_location, outside_container, tool_name, agent_id, input_json, suggestions_json, status, created_at)
-         VALUES ('outside', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+           outside_location, outside_container, tool_name, agent_id, input_json, suggestions_json, status, created_at, explanation_state)
+         VALUES ('outside', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
       )
       .run(
         kind,
@@ -152,8 +204,10 @@ export class PromptBroker {
         JSON.stringify(req.input ?? {}),
         JSON.stringify(req.suggestions ?? []),
         now(),
+        explain ? 'pending' : 'none',
       );
     const promptId = Number(r.lastInsertRowid);
+    if (explain) this.startExplanation(promptId, req.toolName, req.input ?? {}, req.cwd);
     this.bus.publish('prompt.created', {
       promptId,
       conversationId: null,
@@ -203,11 +257,12 @@ export class PromptBroker {
   /** The `canUseTool` body. The promise settles only when Dave answers or the SDK aborts. */
   request(req: PromptRequest): Promise<PermissionResult> {
     const kind: PromptKind = req.toolName === 'AskUserQuestion' ? 'question' : 'permission';
+    const explain = this.explainer !== null && explains(kind, req.toolName);
     const r = this.db
       .prepare(
         `INSERT INTO prompts (source, kind, project_id, conversation_id, tool_name, tool_use_id, agent_id, input_json,
-           suggestions_json, decision_reason, helpers_active, status, created_at)
-         VALUES ('acc', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+           suggestions_json, decision_reason, helpers_active, status, created_at, explanation_state)
+         VALUES ('acc', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
       )
       .run(
         kind,
@@ -221,8 +276,10 @@ export class PromptBroker {
         req.decisionReason ?? null,
         req.helpersActive ? 1 : 0,
         now(),
+        explain ? 'pending' : 'none',
       );
     const promptId = Number(r.lastInsertRowid);
+    if (explain) this.startExplanation(promptId, req.toolName, req.input ?? {}, this.conversationCwd(req.conversationId));
 
     return new Promise<PermissionResult>((resolve) => {
       this.pending.set(promptId, { promptId, conversationId: req.conversationId, resolve });
@@ -300,9 +357,10 @@ export class PromptBroker {
     return n;
   }
 
+  /** One prompt. An open prompt also carries why the agent asks (spec section 6.7, item 26). */
   get(id: number): Prompt | null {
     const row = this.row(id);
-    return row ? toPrompt(row) : null;
+    return row ? this.withContext(row) : null;
   }
 
   list(filter: PromptFilter = {}): Prompt[] {
@@ -322,7 +380,7 @@ export class PromptBroker {
       args.push(filter.projectId);
     }
     const sql = `SELECT * FROM prompts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at, id LIMIT 500`;
-    return (this.db.prepare(sql).all(...args) as PromptRow[]).map(toPrompt);
+    return (this.db.prepare(sql).all(...args) as PromptRow[]).map((r) => this.withContext(r));
   }
 
   /** Stored ACC project permission rules (spec section 6.7, item 3, and 6.19, item 13.2). */
@@ -343,6 +401,90 @@ export class PromptBroker {
          ON CONFLICT (project_id, behavior, rule) DO NOTHING`,
       )
       .run(projectId, behavior, rule, source, now());
+  }
+
+  private withContext(row: PromptRow): Prompt {
+    const p = toPrompt(row);
+    if (row.status !== 'open') return p;
+    try {
+      p.context = promptContext(
+        this.db,
+        {
+          source: row.source,
+          conversationId: row.conversation_id,
+          toolName: row.tool_name,
+          toolUseId: row.tool_use_id,
+          input: p.input,
+          transcriptPath: row.transcript_path ?? null,
+          location: p.outside?.location ?? null,
+        },
+        this.roots,
+      );
+    } catch (err) {
+      // The prompt still works without its context.
+      this.log('reading why a prompt was asked failed', { promptId: row.id, error: (err as Error).message });
+      p.context = null;
+    }
+    return p;
+  }
+
+  private conversationCwd(conversationId: number): string | null {
+    const row = this.db.prepare('SELECT cwd FROM conversations WHERE id = ?').get(conversationId) as { cwd: string | null } | undefined;
+    return row?.cwd ?? null;
+  }
+
+  private cwdOf(row: PromptRow): string | null {
+    return row.source === 'outside' ? (row.outside_cwd ?? null) : row.conversation_id !== null ? this.conversationCwd(row.conversation_id) : null;
+  }
+
+  /** Runs ACC's explanation in the background. The prompt never waits for it (spec section 6.7, item 24). */
+  private startExplanation(promptId: number, toolName: string, input: Record<string, unknown>, cwd: string | null): void {
+    const explainer = this.explainer;
+    if (!explainer) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`No explanation arrived within ${EXPLAIN_TIMEOUT_MS / 1000} seconds.`)), EXPLAIN_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const run = Promise.race([explainer.explain({ toolName, input, description: agentDescription(toolName, input), cwd }), timeout])
+      .then(
+        (out) => this.finishExplanation(promptId, { explanation: out.explanation, model: out.model, inputTokens: out.inputTokens, outputTokens: out.outputTokens }),
+        (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          this.log('explaining a prompt failed', { promptId, error: message.slice(0, 500) });
+          this.finishExplanation(promptId, { error: message });
+        },
+      )
+      .finally(() => {
+        clearTimeout(timer);
+        this.explaining.delete(run);
+      });
+    this.explaining.add(run);
+  }
+
+  private finishExplanation(
+    promptId: number,
+    out: { explanation: PromptExplanation; model: string; inputTokens: number; outputTokens: number } | { error: string },
+  ): void {
+    let changes: number;
+    try {
+      changes =
+        'error' in out
+          ? this.db
+              .prepare("UPDATE prompts SET explanation_state = 'failed', explanation_error = ? WHERE id = ? AND explanation_state = 'pending'")
+              .run(out.error.replace(/\s+/g, ' ').trim().slice(0, 500) || 'Unknown error.', promptId).changes
+          : this.db
+              .prepare(
+                `UPDATE prompts SET explanation_state = 'ready', explanation_json = ?, explanation_model = ?,
+                   explanation_input_tokens = ?, explanation_output_tokens = ? WHERE id = ? AND explanation_state = 'pending'`,
+              )
+              .run(JSON.stringify(out.explanation), out.model, out.inputTokens, out.outputTokens, promptId).changes;
+    } catch (err) {
+      // The database can close while a call runs, such as when a test ends.
+      this.log('storing a prompt explanation failed', { promptId, error: (err as Error).message });
+      return;
+    }
+    if (changes > 0) this.bus.publish('prompt.updated', { promptId, explanation: 'error' in out ? 'failed' : 'ready' });
   }
 
   private decide(row: PromptRow, input: Record<string, unknown>, answer: PromptAnswer): { result: PermissionResult; status: PromptStatus } {
@@ -497,5 +639,19 @@ function toPrompt(r: PromptRow): Prompt {
             container: r.outside_container ?? null,
           }
         : null,
+    explanation: explanationOf(r),
   };
+}
+
+function explanationOf(r: PromptRow): NonNullable<Prompt['explanation']> {
+  const state = r.explanation_state ?? 'none';
+  let explanation: PromptExplanation | null = null;
+  if (state === 'ready' && r.explanation_json) {
+    try {
+      explanation = JSON.parse(r.explanation_json) as PromptExplanation;
+    } catch {
+      return { state: 'failed', explanation: null, error: 'ACC stored an explanation that it cannot read.' };
+    }
+  }
+  return { state, explanation, error: state === 'failed' ? (r.explanation_error ?? null) : null };
 }

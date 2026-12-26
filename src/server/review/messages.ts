@@ -135,7 +135,8 @@ export function daveMessages(messages: StoredMessage[]): StoredMessage[] {
   return out;
 }
 
-function isTypedUserMessage(m: StoredMessage): boolean {
+/** A user message that a person typed, not a tool result or text that Claude Code wrote itself. */
+export function isTypedUserMessage(m: StoredMessage): boolean {
   if (m.origin !== 'sdk' || m.type !== 'user' || m.parentToolUseId) return false;
   const c = m.content;
   if (c.isMeta || c.isCompactSummary || c.isSynthetic || c.isReplay || c.isSidechain) return false;

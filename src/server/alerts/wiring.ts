@@ -91,6 +91,8 @@ export function connectAlertEvents(deps: AlertWiringDeps): () => void {
       }
       case 'prompt.updated': {
         const e = event.data;
+        // An update that only says ACC's explanation arrived changes nothing in the alert (spec 6.7, item 24).
+        if (e.helpersActive === undefined && e.answerInVscode === undefined) break;
         const open = alerts.findOpen(promptKey(e.promptId));
         if (!open) break;
         alerts.update(open.id, {
