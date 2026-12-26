@@ -176,6 +176,11 @@ export class SetupService {
         checkedAt: latest.lastCheck.at,
       };
     }
+    if (accounts.length > 0 && accounts.every((a) => !a.readyToCheck)) {
+      const message = `${accounts.map((a) => a.displayName).join(', ')} ${accounts.length === 1 ? 'is' : 'are'} not set up yet.`;
+      if (!this.complete()) return { state: 'unchecked', message, fix: null, checkedAt: null };
+      return { state: 'fail', message, fix: 'Finish one account under Settings, Accounts, or add another account.', checkedAt: null };
+    }
     if (accounts.length > 0) return { state: 'unchecked', message: 'ACC has not checked your version-control accounts yet.', fix: null, checkedAt: null };
     // On a fresh instance Dave has not reached this step yet, so it is not a failure until the check ran.
     const ran = this.d.settings.get('setup.checks')['version-control'];
@@ -307,6 +312,7 @@ export class SetupService {
     if (accounts.checkAccount) {
       for (const a of accounts.vcAccounts()) {
         if (accounts.vcAccounts().some((x) => x.lastCheck?.ok)) break;
+        if (!a.readyToCheck) continue;
         await accounts.checkAccount(a.id).catch((err: unknown) => this.d.log?.('an account check failed to run', { account: a.id, error: String(err) }));
       }
     }

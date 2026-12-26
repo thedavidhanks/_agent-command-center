@@ -25,6 +25,9 @@
 //   6. The confirm call must carry the preview's plan key. ACC checks the
 //      volume again and answers 409 with the new preview when anything
 //      changed.
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { AccountFillPreview } from '../../shared/account-model.js';
@@ -236,6 +239,16 @@ export const ghCliTokenReader: TokenReader = (login) =>
     });
   });
 
+/** The logins in ACC's own shared GitHub login. It reads names only, never a token. */
+export function sharedGhLogins(): string[] {
+  const dir = process.env.GH_CONFIG_DIR?.trim() || path.join(os.homedir(), '.config', 'gh');
+  try {
+    return parseHostsYml(readFileSync(path.join(dir, 'hosts.yml'), 'utf8'))['github.com']?.logins ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export class GhVolumeService {
   private readonly filling = new Set<string>();
 
@@ -270,11 +283,13 @@ export class GhVolumeService {
    * in a container that mounts only this account's volume (Phase 8 spec
    * section 5.3, item 1). `filled` is null when ACC could not look.
    */
-  async checkLogin(account: GitHubAccount): Promise<{ ok: boolean; filled: boolean | null; message: string }> {
+  async checkLogin(account: GitHubAccount): Promise<{ ok: boolean; filled: boolean | null; signedIn?: false; message: string }> {
     const { loginStore: volume, identifier: login } = account;
     // A missing volume needs no image, so the answer comes at once.
     if ((await this.tools.exists(volume)) === true) await this.tools.ensureImage();
     const held = await this.checkVolume(account);
+    // Nobody signed in yet, so there is no login to check.
+    if (held.state === 'missing' || held.state === 'empty') return { ok: false, filled: false, signedIn: false, message: held.message };
     if (held.state !== 'ready') return { ok: false, filled: held.state === 'error' || held.state === 'unknown' ? null : false, message: held.message };
     const r = await this.tools.run({
       slot: `gh-status-${account.id}`,

@@ -53,7 +53,7 @@ export class FakeDocker implements CommandRunner {
 export function fakeAccount(id: string, check: boolean | null, over: Partial<AccountView> = {}): AccountView {
   return {
     id, kind: 'github', label: null, identifier: `octo-${id}`, displayName: `octo-${id}`, commitName: 'A', commitEmail: 'a@example.com', settings: null,
-    secretConfigured: true, projects: [], createdAt: '2026-12-25T00:00:00.000Z',
+    secretConfigured: true, readyToCheck: true, canCopyLogin: false, projects: [], createdAt: '2026-12-25T00:00:00.000Z',
     lastCheck: check === null ? null : { ok: check, at: '2026-12-25T01:00:00.000Z', message: check ? 'It works.' : 'The token expired.' },
     ...over,
   };

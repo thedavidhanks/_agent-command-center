@@ -12,12 +12,15 @@ export function AccountList({
   prefill = [],
   level = 3,
   openWhenEmpty = false,
+  setup = false,
 }: {
   kind: AccountKind;
   prefill?: AccountPrefill[];
   level?: 3 | 4;
   /** Shows the add form at once when ACC has no account of this kind. */
   openWhenEmpty?: boolean;
+  /** The version control step asks for one account. It offers another only once every account here is set up. */
+  setup?: boolean;
 }) {
   const { accounts, error } = useAccounts();
   const [adding, setAdding] = useState(false);
@@ -39,7 +42,7 @@ export function AccountList({
       {list.length > 0 && (
         <ul className="accounts">
           {list.map((a) => (
-            <AccountCard key={a.id} account={a} level={level} />
+            <AccountCard key={a.id} account={a} level={level} setup={setup} />
           ))}
         </ul>
       )}
@@ -55,7 +58,7 @@ export function AccountList({
         <div className="account-new">
           <AccountForm kind={kind} autoFocus={adding} onSaved={(a) => finish(a.displayName)} onCancel={inline ? undefined : () => finish(null)} />
         </div>
-      ) : (
+      ) : setup && list.some((a) => !a.readyToCheck) ? null : (
         <div className="actions">
           <button
             type="button"

@@ -51,7 +51,7 @@ import { createHookService, type HookService } from './hook/index.js';
 import type { HookServiceOptions } from './hook/service.js';
 import { createReview, projectAgentsForSession, projectSkillsForSession, type ReviewOptions, type ReviewService } from './review/index.js';
 import { createTrials, type TrialsModule, type TrialsOptions } from './trials/index.js';
-import { GhVolumeService, ghCliTokenReader, refusingTokenReader, type TokenReader } from './accounts/gh-volumes.js';
+import { GhVolumeService, ghCliTokenReader, refusingTokenReader, sharedGhLogins, type TokenReader } from './accounts/gh-volumes.js';
 import { convertAccounts, prepareConversion } from './accounts/migrate.js';
 import { AccountsService } from './accounts/service.js';
 import { AccountsStore } from './accounts/store.js';
@@ -416,6 +416,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     privateDefaults,
     tools: loginTools,
     github: ghVolumes,
+    sharedLogins: opts.accounts?.tokenReader || underTest ? undefined : sharedGhLogins,
     bitbucket,
     bitbucketVolume: new BitbucketVolumeService(loginTools, (id) => bitbucket.gitCredentials(id)),
     asana,

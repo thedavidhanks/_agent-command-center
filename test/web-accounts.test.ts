@@ -24,6 +24,7 @@ import {
   toInput,
   toPatch,
   usedByText,
+  vcStepBlocked,
   vcChoices,
   vcPickerHint,
 } from '../src/web/lib/accounts-logic.js';
@@ -36,6 +37,8 @@ const acct = (over: Partial<AccountView> & Pick<AccountView, 'id' | 'kind' | 'id
   commitEmail: 'person@example.invalid',
   settings: null,
   secretConfigured: true,
+  readyToCheck: true,
+  canCopyLogin: true,
   lastCheck: { ok: true, at: AT, message: 'It works.' },
   projects: [],
   createdAt: AT,
@@ -64,6 +67,7 @@ describe('account names and states', () => {
     expect(accountTag({ ...personal, lastCheck: { ok: false, at: AT, message: 'x' } })).toEqual({ text: 'check failed', tone: 'danger' });
     expect(accountTag({ ...personal, secretConfigured: false }).text).toBe('needs a sign-in');
     expect(accountTag({ ...nas, secretConfigured: false }).text).toBe('needs a key');
+    expect(accountTag({ ...nas, readyToCheck: false }).text).toBe('needs a trusted host key');
     const noSpace = { ...asana, settings: { workspaceGid: null, workspaceName: null } };
     expect(accountTag(noSpace).text).toBe('needs a workspace');
     expect(accountReady(noSpace)).toBe(false);
@@ -78,6 +82,16 @@ describe('account names and states', () => {
       ['asana', ['a1']],
     ]);
     expect(usedByText(personal)).toBe('No project uses it');
+  });
+
+  it('names the next step of the version control step', () => {
+    const open = { ...personal, readyToCheck: false, lastCheck: null };
+    expect(vcStepBlocked([])).toMatch(/^Add an account/);
+    expect(vcStepBlocked([open])).toBe(`Sign in to ${personal.displayName} before you can go on.`);
+    expect(vcStepBlocked([{ ...nas, readyToCheck: false, lastCheck: null }])).toMatch(/^Finish the steps for/);
+    expect(vcStepBlocked([open, { ...open, id: 'other' }])).toMatch(/^Finish one of these/);
+    expect(vcStepBlocked([{ ...personal, lastCheck: null }])).toMatch(/must pass its check/);
+    expect(vcStepBlocked([open, { ...personal, lastCheck: { ok: true, at: '', message: '' } }])).toBeNull();
     expect(usedByText({ projects: [{ id: 1, name: 'x' }] })).toBe('Used by 1 project');
   });
 });

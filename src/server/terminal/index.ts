@@ -117,7 +117,7 @@ export function createTerminals(o: CreateTerminalsOptions): TerminalService {
         return `ACC checks the sign-ins in ${f.runtimeId} again now. The alert closes when the check passes.`;
       case 'gh-volume': {
         const { account } = await o.accounts.check(f.accountId);
-        return account.lastCheck?.message ?? null;
+        return account.lastCheck?.message ?? `${account.displayName} is not signed in yet. Sign in again to finish.`;
       }
       case 'none':
         return null;

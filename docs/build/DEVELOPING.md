@@ -2658,7 +2658,7 @@ It opens `GET /api/terminal/ws?purpose=<purpose>&id=<id>&cols=<n>&rows=<n>`, and
 1. A sign-in alert or reminder in the needs-you list shows "Open a terminal to sign in". A Bitbucket alert shows "Open a shell to fix it".
    The fix command and its Copy button stay below it as "Or run it yourself".
 2. The Google sign-in section on the Settings page shows "Open a terminal to sign in".
-3. Each GitHub login volume row shows "Sign in in a terminal" beside the fill button. The row checks the volume again when the terminal ends.
+3. Each GitHub login volume row shows "Sign in to GitHub" (or "Sign in again") beside the fill button. The row checks the volume again when the terminal ends.
 4. The panel docks at the bottom of the window and stays open across pages.
    It names the container, whether the container is a project runtime or a throwaway one, the user, the command, and a sentence about the account that the sign-in changes.
 5. The state tag reads Connecting, Connected, "Ended with exit code N", or Error. A status line under the terminal says the same in full sentences.
