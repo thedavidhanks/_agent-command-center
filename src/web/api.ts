@@ -1,7 +1,7 @@
 // Browser helpers for the ACC API and the /ws event stream.
 import type { Alert, AlertCounts, AlertList } from '../shared/alerts';
 import type { ServerEvent } from '../shared/events';
-import type { CapabilityResult, IndexStatus, Project, RuntimeKind, RuntimeStatus, SearchResult } from '../shared/types';
+import type { AboutInfo, CapabilityResult, IndexStatus, Project, RuntimeKind, RuntimeStatus, SearchResult } from '../shared/types';
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -36,6 +36,7 @@ export const api = {
     }),
   signedIn: () => getJson<SigninSnapshot>('/api/settings/signin/signed-in', { method: 'POST' }),
   checkSignins: () => getJson<SigninSnapshot>('/api/settings/signin/check', { method: 'POST' }),
+  about: () => getJson<AboutInfo>('/api/about'),
   runtime: (projectId: number) =>
     getJson<{ status: RuntimeStatus }>(`/api/projects/${projectId}/runtime`).then((r) => r.status),
   checkCapability: (projectId: number) =>

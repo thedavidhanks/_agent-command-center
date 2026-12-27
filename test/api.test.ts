@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -34,6 +34,20 @@ describe('HTTP API', () => {
     const res = await app.inject({ method: 'GET', url: '/api/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, instance: 'dev' });
+  });
+
+  it('reports the About section: version, commit, and project counts', async () => {
+    const ids = ['alpha', 'sample-notes/trip-assistant'].map((rel) => ctx.store.getByRelPath(rel)!.id);
+    // No container ID, so status() keeps the stored state without asking Docker.
+    ctx.runtime.store.update(ids[0]!, { state: 'running' });
+    ctx.runtime.store.update(ids[1]!, { state: 'stopped' });
+    const res = await app.inject({ method: 'GET', url: '/api/about' });
+    expect(res.statusCode).toBe(200);
+    const about = res.json();
+    const pkg = JSON.parse(readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(about).toMatchObject({ instance: 'dev', version: pkg.version, projects: { connected: 7, running: 1 } });
+    expect(about.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(Number.isNaN(Date.parse(about.commitDate))).toBe(false);
   });
 
   it('lists projects', async () => {

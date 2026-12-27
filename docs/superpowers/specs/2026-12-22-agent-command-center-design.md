@@ -1211,7 +1211,12 @@ builder runs that skill when building the front end.
    "Run setup again" link. Its **Model provider** section holds the default
    provider's Vertex project ID and region (section 6.14, item 2). A
    project's own provider choice lives on that project's settings page
-   instead (section 6.12, item 4), not here.
+   instead (section 6.12, item 4), not here. Dave asked on 2026-12-27 for an
+   **About** section on this page. It shows how many projects Dave has added,
+   how many of their containers run now, the app version, and the commit ID
+   and commit date of the running build. The daily image records its commit
+   when it is built, so the section shows the code that runs, not the repo's
+   newest commit.
 8. **Review.** Shows warning signs, findings, and proposed changes. Section
    6.19 describes it.
 9. **Setup.** Takes over every page on a new instance until a project can be

@@ -18,5 +18,19 @@
   "enabledPlugins": {
     "github-workflow@github-workflows": true,
     "impeccable@impeccable": true
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-version-bump.mjs\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
   }
 }
