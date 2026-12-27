@@ -294,6 +294,10 @@ origin.
    only that volume. As a result, no project can see another project's
    files.
 
+Dave decided on 2026-12-27 how he picks a repo to clone and how ACC reaches a
+private one. The [Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md)
+records these decisions in section 2, items 16 to 18.
+
 Dave reviewed the Add project page's UI on 2026-12-23 at 22:45 UTC. He was
 asked whether to keep the long preview text showing by default (option A) or
 to lead with a short summary of two to three sentences and put the full

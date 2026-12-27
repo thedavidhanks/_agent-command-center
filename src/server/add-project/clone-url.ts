@@ -8,7 +8,12 @@
 // http://, and every transport helper such as ext:: and fd::, which can run a
 // command. A URL that starts with "-" would read as an option, so ACC refuses
 // it too, and the clone command always puts "--" before the URL.
+//
+// ACC signs in to GitHub and Bitbucket with a token over https and holds no
+// SSH key for them. It therefore turns every SSH address of those two hosts
+// into the https URL of the same repo (Phase 8 spec section 2, item 16).
 import type { CloneProvider } from '../../shared/add-project.js';
+import { hostedKind } from '../accounts/remote.js';
 
 export interface ParsedCloneUrl {
   /** The URL that ACC clones. Any user name in an https URL is removed, because ACC passes its own credentials. */
@@ -24,6 +29,8 @@ export interface ParsedCloneUrl {
   /** The last path segment without ".git". */
   repoName: string;
   provider: CloneProvider;
+  /** True when the input was an SSH address of GitHub or Bitbucket. */
+  convertedFromSsh: boolean;
 }
 
 export type CloneUrlResult = { ok: true; parsed: ParsedCloneUrl } | { ok: false; problem: string };
@@ -32,6 +39,20 @@ const HOST = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
 const PATH = /^[A-Za-z0-9._~/-]+$/;
 const USER = /^[A-Za-z0-9._-]{1,64}$/;
 const SCP = /^([A-Za-z0-9._-]{1,64})@([A-Za-z0-9.-]{1,253}):(.+)$/;
+
+/**
+ * The SSH forms that name a repo by owner and name: ssh://[user@]host[:port]/path,
+ * [user@]host:path, and the mix of both, ssh://[user@]host:path.
+ */
+const SSH_ADDRESS = /^(?:ssh:\/\/(?:[A-Za-z0-9._-]{1,64}@)?([A-Za-z0-9.-]{1,253})(?::\d{1,5}\/|[/:])|(?:[A-Za-z0-9._-]{1,64}@)?([A-Za-z0-9.-]{1,253}):(?!\/\/))(.+)$/i;
+
+/** The https URL of a GitHub or Bitbucket SSH address, or null for any other input. The caller checks the result like any URL. */
+function httpsOfSshAddress(raw: string): string | null {
+  const m = SSH_ADDRESS.exec(raw);
+  const kind = m && hostedKind((m[1] ?? m[2])!);
+  if (!kind) return null;
+  return `https://${kind === 'github' ? 'github.com' : 'bitbucket.org'}/${m[3]!.replace(/^\/+/, '')}`;
+}
 
 const fail = (problem: string): CloneUrlResult => ({ ok: false, problem });
 
@@ -53,7 +74,9 @@ function checkPath(rawPath: string): string | null {
 }
 
 export function parseCloneUrl(input: string, opts: { nasHosts: readonly string[] }): CloneUrlResult {
-  const raw = input.trim();
+  const typed = input.trim();
+  const https = httpsOfSshAddress(typed);
+  const raw = https ?? typed;
   if (!raw) return fail('Type the clone URL.');
   if (raw.length > 500) return fail('The URL is longer than 500 characters.');
   if (/[\s\p{C}]/u.test(raw)) return fail('The URL has a space or a control character in it.');
@@ -110,7 +133,7 @@ export function parseCloneUrl(input: string, opts: { nasHosts: readonly string[]
   const provider = providerOf(host, opts.nasHosts);
   return {
     ok: true,
-    parsed: { url, scheme, host, port, user, path, owner: parts.length > 1 ? parts[0]! : null, repoName, provider },
+    parsed: { url, scheme, host, port, user, path, owner: parts.length > 1 ? parts[0]! : null, repoName, provider, convertedFromSsh: https !== null },
   };
 }
 

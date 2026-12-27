@@ -13,12 +13,20 @@ export function remoteHost(remote: string): string | null {
 /** An SSH config alias such as "github.com-work" counts as its real host. */
 const isHost = (host: string, names: string[]) => names.some((n) => host === n || (host.startsWith(`${n}-`) && !host.slice(n.length).includes('.')));
 
+/** The hosted git service behind a host name, or null. GitHub and Bitbucket each answer SSH on extra host names. */
+export function hostedKind(host: string): 'github' | 'bitbucket' | null {
+  const h = host.toLowerCase();
+  if (isHost(h, ['github.com', 'www.github.com', 'ssh.github.com'])) return 'github';
+  if (isHost(h, ['bitbucket.org', 'www.bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'])) return 'bitbucket';
+  return null;
+}
+
 /** The kind of account that a remote needs. A project without a remote takes any account. */
 export function remoteKind(remote: string | null, nasHosts: readonly string[]): RemoteKind {
   if (!remote) return { kind: null, supported: true };
   const host = remoteHost(remote);
-  if (host && isHost(host, ['github.com', 'www.github.com', 'ssh.github.com'])) return { kind: 'github', supported: true };
-  if (host && isHost(host, ['bitbucket.org', 'www.bitbucket.org', 'altssh.bitbucket.org'])) return { kind: 'bitbucket', supported: true };
+  const hosted = host && hostedKind(host);
+  if (hosted) return { kind: hosted, supported: true };
   if (host && nasHosts.some((h) => h.toLowerCase() === host)) return { kind: 'nas', supported: true };
   return { kind: null, supported: false };
 }
@@ -27,7 +35,8 @@ export function remoteKind(remote: string | null, nasHosts: readonly string[]): 
 export function remoteOwnerText(remote: string | null): string | null {
   const kind = remoteKind(remote, []).kind;
   if (!remote || !kind) return null;
-  const path = remote.trim().replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i, '').replace(/^[^/]*:\/?/, '');
+  // After the host comes ":port/", "/", or the ":" of a mixed form such as ssh://ssh.bitbucket.org:owner/repo.
+  const path = remote.trim().replace(/^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?[^/:]+(?::\d+(?=\/))?[/:]/i, '').replace(/^[^/]*:\/?/, '');
   const owner = path.split('/')[0];
   return owner && path.includes('/') ? owner : null;
 }

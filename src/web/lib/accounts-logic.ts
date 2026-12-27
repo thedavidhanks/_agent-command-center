@@ -1,6 +1,7 @@
 // Pure logic for the accounts (Phase 8 spec section 5) and for the model
 // settings on the Settings page (milestone M18). test/web-accounts.test.ts
 // covers it.
+import type { AccountRepo } from '../../shared/add-project.js';
 import {
   ACCOUNT_KINDS,
   KIND_NAMES,
@@ -127,9 +128,15 @@ export function remoteKindOf(url: string | null, accounts: AccountView[]): Remot
   const h = hostOf(text);
   if (!h) return ANY_REMOTE;
   if (h.host === 'github.com' || h.host === 'ssh.github.com') return { kind: 'github', supported: true };
-  if (h.host === 'bitbucket.org' || h.host === 'altssh.bitbucket.org') return { kind: 'bitbucket', supported: true };
+  if (['bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'].includes(h.host)) return { kind: 'bitbucket', supported: true };
   const nas = h.ssh && accounts.some((a) => a.kind === 'nas' && (a.settings as NasAccountSettings | null)?.host.toLowerCase() === h.host);
   return nas ? { kind: 'nas', supported: true } : { kind: null, supported: false };
+}
+
+/** The repos whose name holds every word of the filter. The picked repo always stays, so the filter never hides the choice. */
+export function filterRepos(repos: AccountRepo[], filter: string, pickedUrl: string): AccountRepo[] {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  return repos.filter((r) => r.url === pickedUrl || words.every((w) => r.name.toLowerCase().includes(w)));
 }
 
 /** The sentence under a version-control picker. It says why the list is short. */

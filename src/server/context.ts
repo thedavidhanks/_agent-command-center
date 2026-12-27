@@ -63,6 +63,7 @@ import { Docker } from './runtime/docker.js';
 import { runtimeGlobalFilesReader } from './review/runtime-globals.js';
 import { AddProjectService } from './add-project/service.js';
 import { ProjectVolumes } from './add-project/volumes.js';
+import { RepoAccess, refusingRepoFetch } from './add-project/repo-access.js';
 import { BitbucketService, refusingBitbucketFetch } from './bitbucket/service.js';
 import { BitbucketVolumeService } from './bitbucket/volume.js';
 import { createTerminals, type TerminalRuntimeSource, type TerminalService, type TtyBackend } from './terminal/index.js';
@@ -210,6 +211,8 @@ export interface ContextOptions {
   };
   /** Replaces fetch for the Bitbucket client, for tests (milestone M19). Under Vitest the default refuses every call. */
   bitbucketFetch?: FetchLike;
+  /** Replaces fetch for GitHub's repo list and for the clone preview's access check, for tests. Under Vitest the default refuses every call. */
+  repoFetch?: FetchLike;
   /**
    * Replaces fetch for the ntfy push sender, for tests (milestone M25). Under
    * Vitest the default refuses every call unless ACC_LIVE_PUSH=1 is set, and
@@ -462,6 +465,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     translator,
     log: opts.log,
   });
+  const ghToken = opts.projectVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader);
   const addProject = new AddProjectService({
     accounts,
     config,
@@ -475,7 +479,8 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     runtime,
     nas,
     bitbucket,
-    ghToken: opts.projectVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader),
+    ghToken,
+    repoAccess: new RepoAccess({ fetch: opts.repoFetch ?? (underTest ? refusingRepoFetch : fetch), bitbucket, nas, ghToken, log: opts.log }),
     image: () => runtime.runnerImage,
     log: opts.log,
   });

@@ -1,8 +1,8 @@
 // A small Bitbucket Cloud REST client (milestone M19, spec section 6.10).
 //
-// ACC uses Bitbucket for two things only. The account check tests the token,
-// and project creation creates one private repo after Dave confirms its exact
-// name. The client signs in with HTTP Basic auth, which Bitbucket's API tokens
+// ACC uses Bitbucket for three things only. The account check tests the token,
+// project creation creates one private repo after Dave confirms its exact
+// name, and Add project lists the repos of the account's workspace. The client signs in with HTTP Basic auth, which Bitbucket's API tokens
 // use with the Atlassian account email as the user name.
 //
 // No error message and no log line ever includes the token or the
@@ -15,6 +15,7 @@ export const BITBUCKET_API_URL = 'https://api.bitbucket.org/2.0';
 /** The git user name that goes with a Bitbucket API token over https. */
 export const BITBUCKET_GIT_USER = 'x-bitbucket-api-token-auth';
 const TIMEOUT_MS = 20_000;
+export const BITBUCKET_MAX_PAGES = 10;
 const SLUG = /^[a-z0-9][a-z0-9_.-]{0,61}$/i;
 
 /** A failed Bitbucket request. The message never includes the token. */
@@ -107,6 +108,22 @@ export class BitbucketClient {
   async workspace(workspace: string): Promise<void> {
     if (!SLUG.test(workspace)) throw new BitbucketApiError('The workspace name is not valid.', 400);
     await this.request('GET', `${BITBUCKET_API_URL}/workspaces/${encodeURIComponent(workspace)}`);
+  }
+
+  /** The workspace's repos that the token can read, with the latest change first. */
+  async repos(workspace: string): Promise<{ repos: { fullName: string; isPrivate: boolean }[]; truncated: boolean }> {
+    if (!SLUG.test(workspace)) throw new BitbucketApiError('The workspace name is not valid.', 400);
+    const repos: { fullName: string; isPrivate: boolean }[] = [];
+    // ACC counts the pages itself, so the answer's "next" URL never decides where the token goes.
+    for (let page = 1; page <= BITBUCKET_MAX_PAGES; page++) {
+      const query = `pagelen=100&page=${page}&sort=-updated_on&fields=next,values.full_name,values.is_private`;
+      const data = (await this.request('GET', `${BITBUCKET_API_URL}/repositories/${encodeURIComponent(workspace)}?${query}`)) as { values?: unknown; next?: unknown } | null;
+      for (const v of Array.isArray(data?.values) ? (data.values as { full_name?: unknown; is_private?: unknown }[]) : []) {
+        if (typeof v?.full_name === 'string') repos.push({ fullName: v.full_name, isPrivate: v.is_private !== false });
+      }
+      if (!data?.next) return { repos, truncated: false };
+    }
+    return { repos, truncated: true };
   }
 
   /** Creates one private repo. Bitbucket answers 400 when the repo exists. */
