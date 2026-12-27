@@ -106,6 +106,29 @@ private defaults file, which supplies Dave's real account, NAS, and Vertex
 project values outside the repo. Without it, every setting keeps its
 placeholder default.
 
+## Versions
+
+Dave decided on 2026-12-27 that every merge into `main` raises the version,
+and that versions follow semantic versioning (MAJOR.MINOR.PATCH). Pick the step
+by the largest change on the branch:
+
+1. **Patch** is for a bug fix, or for a change that Dave does not see in the
+   app, such as docs, tests, or a refactor.
+2. **Minor** is for a new feature or a visible change that keeps existing
+   data, settings, and installs working.
+3. **Major** is for a breaking change. Examples are a removed feature, or an
+   update that needs Dave to change `deploy/.env`, reinstall the hook, or
+   convert data by hand.
+
+While the major version is 0, a breaking change raises the minor version
+instead. Dave decides when ACC becomes 1.0.0, so ask before you use major.
+
+On the branch, run `npm version <patch|minor|major> --no-git-tag-version` and
+commit `package.json` and `package-lock.json` before you merge. Raise the
+version by one step from `main`, however many commits the branch has. The hook
+`.claude/hooks/require-version-bump.mjs` blocks an agent's merge otherwise. It
+checks the step but cannot check that the step fits the change.
+
 ## Planned stack (spec section 9)
 
 1. The server uses Node 22, TypeScript, Fastify, and `ws`.

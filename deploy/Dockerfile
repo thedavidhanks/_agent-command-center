@@ -52,6 +52,16 @@ RUN node /usr/local/lib/acc/claude-bins.mjs fetch "$(cat /sdk-version)" /opt/acc
     && npm cache clean --force
 
 # ---------------------------------------------------------------------------
+# The commit that the image comes from, for the About section on the settings
+# page (spec section 6.16, item 7). The base image has git. Only this stage
+# sees .git, so the repo history never reaches the final image. A worktree's
+# .git is a pointer file that git cannot follow here, so the stage writes an
+# empty file, and the About section then shows "unknown".
+FROM ${BASE_IMAGE} AS git-info
+COPY .git /repo/.git
+RUN git -c safe.directory='*' -C /repo log -1 --format='%H%n%cI' > /git-info 2>/dev/null || : > /git-info
+
+# ---------------------------------------------------------------------------
 # The app. npm ci follows the repo's .npmrc, which skips install scripts
 # (docs/build/DEVELOPING.md, "Installing").
 FROM node AS build
@@ -63,9 +73,10 @@ COPY scripts ./scripts
 COPY src ./src
 COPY deploy/claude-bins.mjs /usr/local/lib/acc/claude-bins.mjs
 COPY --from=sdk-version /sdk-version /opt/acc/claude-bin/sdk-version
-# Build, drop the dev dependencies, and replace npm's own copy of the Claude
+# Build with the commit from the git-info stage, drop the dev dependencies, and replace npm's own copy of the Claude
 # binary with a link to the checked copy. The link saves about 330 MB.
-RUN npm run build \
+COPY --from=git-info /git-info /git-info
+RUN ACC_BUILD_COMMIT="$(sed -n 1p /git-info)" ACC_BUILD_COMMIT_DATE="$(sed -n 2p /git-info)" npm run build \
     && npm prune --omit=dev \
     && node /usr/local/lib/acc/claude-bins.mjs link-installed /app/node_modules /opt/acc/claude-bin \
     && npm cache clean --force

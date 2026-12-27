@@ -5,9 +5,12 @@
 // item 12). Milestone M18 added the model IDs, the helper model, and the
 // model guidance (section 6.20, items 7, 8, and 10). Milestone M25 added the
 // phone push channel through ntfy (GitHub issue #1). While setup is not
-// complete, only the sections that a setup step links to show.
+// complete, only the sections that a setup step links to show. The About
+// section shows the version, the build's commit, and the project counts.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api, subscribeEvents, type SigninSnapshot } from '../api';
+import type { AboutInfo } from '../../shared/types';
+import { CopyButton } from '../components/CopyButton';
 import { localTime } from '../lib/format';
 import { HookSection, JudgeLimitSection } from './HookSettings';
 import { TrialSettingsSection } from './TrialSettings';
@@ -218,6 +221,72 @@ function SigninSection() {
   );
 }
 
+/** A date with its year, since a commit can be months old. */
+function fullDate(iso: string | null): string {
+  if (!iso) return 'unknown';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'unknown';
+  return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function AboutSection() {
+  const [info, setInfo] = useState<AboutInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    const load = () => api.about().then((a) => { setInfo(a); setError(null); }, (e: Error) => setError(e.message));
+    load();
+    return subscribeEvents((e) => {
+      if (e.type.startsWith('runtime.') || e.type.startsWith('project.')) load();
+    });
+  }, []);
+
+  return (
+    <section className="panel" id="about" aria-labelledby={`${id}-t`} data-testid="about">
+      <div className="panel-head">
+        <h2 id={`${id}-t`}>About</h2>
+        {info && <span className="panel-sub">{info.instance} instance</span>}
+      </div>
+      {!info ? (
+        error ? <p role="alert" className="error">{error}</p> : <p className="muted">Loading…</p>
+      ) : (
+        <dl className="meters">
+          <div className="meter">
+            <dt>Projects added</dt>
+            <dd data-testid="about-connected">{info.projects.connected}</dd>
+          </div>
+          <div className="meter">
+            <dt>Projects running</dt>
+            <dd data-testid="about-running">{info.projects.running}</dd>
+          </div>
+          <div className="meter">
+            <dt>Version</dt>
+            <dd data-testid="about-version">{info.version}</dd>
+          </div>
+          <div className="meter">
+            <dt>Commit</dt>
+            <dd data-testid="about-commit">
+              {info.commit ? (
+                <>
+                  <span className="mono" title={info.commit}>{info.commit.slice(0, 7)}</span>{' '}
+                  <CopyButton text={info.commit} what="the commit ID" />
+                </>
+              ) : (
+                'unknown'
+              )}
+            </dd>
+          </div>
+          <div className="meter">
+            <dt>Commit date</dt>
+            <dd data-testid="about-commit-date">{fullDate(info.commitDate)}</dd>
+          </div>
+        </dl>
+      )}
+    </section>
+  );
+}
+
 /** Scrolls to the section that a link names, such as /settings#accounts, and moves focus to its heading. */
 function useSectionLink() {
   const navigations = useNavigationCount();
@@ -260,6 +329,7 @@ export function SettingsPage({ duringSetup = false }: { duringSetup?: boolean })
               <TrialSettingsSection />
             </>
           )}
+          <AboutSection />
         </div>
       </div>
     </div>

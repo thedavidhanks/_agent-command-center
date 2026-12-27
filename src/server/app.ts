@@ -57,6 +57,8 @@ import { terminalRoutes, type TerminalService } from './terminal/index.js';
 import { pushRoutes } from './push/routes.js';
 import type { PushService } from './push/service.js';
 import { createReadinessHook, setupRoutes, type SetupService } from './setup/index.js';
+import { aboutRoutes } from './routes/about.js';
+import { loadBuildInfo } from './build-info.js';
 
 export interface AppDeps {
   config: Config;
@@ -100,7 +102,9 @@ export interface AppDeps {
   logger?: boolean;
 }
 
-export const VERSION = '0.1.0';
+const BUILD = loadBuildInfo();
+/** The version in package.json. */
+export const VERSION = BUILD.version;
 
 /** How long a closing server waits for open requests. Docker kills the container after 10 seconds. */
 const CLOSE_GRACE_MS = 2000;
@@ -165,6 +169,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     app.addHook('onClose', async () => terminals.closeAll());
   }
   await app.register(wsRoutes, { bus: deps.bus, instance: deps.config.instance, version: VERSION });
+  await app.register(aboutRoutes, { store: deps.store, runtime: deps.runtime, build: BUILD, instance: deps.config.instance });
 
   const webDist = deps.config.webDistDir;
   if (existsSync(path.join(webDist, 'index.html'))) {

@@ -91,3 +91,13 @@ export interface IndexStatus {
 
 // Runtime types for milestone M2 (spec section 6.4).
 export * from './runtime.js';
+
+/** What the About section on the settings page shows (spec section 6.16, item 7). */
+export interface AboutInfo {
+  instance: string;
+  version: string;
+  commit: string | null;
+  commitDate: string | null;
+  builtAt: string | null;
+  projects: { connected: number; running: number };
+}
