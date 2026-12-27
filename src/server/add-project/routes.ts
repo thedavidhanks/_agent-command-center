@@ -50,6 +50,12 @@ export const addProjectRoutes: FastifyPluginAsync<AddProjectRoutesOptions> = asy
 
   app.get('/api/projects/add/status', async () => ({ status: add.status() }));
 
+  app.get<{ Querystring: { accountId: string } }>(
+    '/api/projects/add/repos',
+    { schema: { querystring: { type: 'object', required: ['accountId'], properties: { accountId: { type: 'string', minLength: 1, maxLength: 40 } } } } },
+    async (req) => ({ list: await add.repos(req.query.accountId) }),
+  );
+
   app.post<{ Body: AddFolderInput }>(
     '/api/projects/add/folder/preview',
     { schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'vcAccountId', 'asanaAccountId'], properties: folderProps } } },

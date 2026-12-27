@@ -198,6 +198,57 @@ test('The origin tab offers only accounts of the remote\u2019s kind and refuses 
   await expect(page.getByTestId('clone-confirm')).toBeDisabled();
 });
 
+test('Dave picks an account first, then one of its repos or a pasted SSH address', async ({ page, request }) => {
+  const home = await homeAccount(request);
+  await page.goto('/projects/add?tab=origin');
+  const picker = page.getByRole('combobox', { name: 'Version control account' });
+  const url = page.getByLabel('Clone URL');
+  const list = page.getByLabel('Repos in this account');
+  // Without an account, Dave can only paste a URL.
+  await expect(url).toBeVisible();
+  await expect(page.getByTestId('repo-picker')).toHaveCount(0);
+
+  await picker.selectOption(home.id);
+  await expect(url).toHaveCount(0);
+  await expect(list.locator('option')).toHaveText(['octo-home/seed-notes', 'octo-home/garden-planner (public)', 'octo-home/secret-plans']);
+  await expect(page.getByTestId('clone-preview')).toBeDisabled();
+  await page.getByLabel('Filter repos').fill('NOTES');
+  await expect(list.locator('option')).toHaveText(['octo-home/seed-notes']);
+  await expect(page.getByTestId('repo-picker')).toContainText('1 of 3 repos match.');
+  await list.selectOption({ label: 'octo-home/seed-notes' });
+  await page.getByTestId('clone-preview').click();
+  await expect(page.getByTestId('clone-summary')).toContainText('https://github.com/octo-home/seed-notes.git');
+  await expect(page.getByTestId('clone-confirm')).toBeEnabled();
+  await bothSchemes(page, 'The origin tab with a repo list');
+  await shoot(page, null, 'add-project-repo-list');
+
+  // Another repo drops the old preview. A repo out of reach stops at the preview.
+  await page.getByLabel('Filter repos').fill('');
+  await list.selectOption({ label: 'octo-home/secret-plans' });
+  await expect(page.getByTestId('clone-preview-panel')).toHaveCount(0);
+  await page.getByTestId('clone-preview').click();
+  await expect(page.getByTestId('add-problems')).toContainText("can't read octo-home/secret-plans on GitHub");
+  await expect(page.getByTestId('clone-confirm')).toBeDisabled();
+
+  // The picked account stays when Dave pastes a URL instead.
+  await page.getByLabel('Paste a URL').check();
+  await url.fill('git@github.com:octo-club/seed-notes.git');
+  await page.getByTestId('clone-preview').click();
+  await expect(page.getByTestId('clone-summary')).toContainText('ACC turned your SSH address into https');
+  await expect(picker).toHaveValue(home.id);
+
+  // None leaves only the URL.
+  await picker.selectOption('');
+  await expect(url).toHaveValue('git@github.com:octo-club/seed-notes.git');
+  await expect(page.getByLabel('Paste a URL')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await url.fill('');
+  await picker.selectOption(home.id);
+  await expect(list).toBeVisible();
+  await expectNoSideScroll(page, 'The origin tab with a repo list');
+});
+
 test('Dave clones a git origin into its own ACC volume and removes it with a typed confirmation', async ({ page, request }) => {
   await page.goto('/projects/add?tab=origin');
   const home = await homeAccount(request);

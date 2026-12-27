@@ -72,6 +72,23 @@ Dave made these decisions on 2026-12-24 while this spec was written.
     login, a Bitbucket account a private repo in its workspace, and a NAS
     account a bare repo on its NAS. The form lists every version-control
     account, grouped by kind, and offers no "None".
+16. Dave decided on 2026-12-27 that he can clone a private repo of his own
+    account from any address that GitHub or Bitbucket prints. ACC holds a
+    token for those hosts and no SSH key. It therefore turns an SSH address
+    into the https URL of the same repo, and the preview says so. This
+    includes the mixed form `ssh://ssh.bitbucket.org:<workspace>/<repo>.git`.
+    The clone keeps the https URL as its origin, so the project's agents
+    sign in the same way.
+17. Dave decided on 2026-12-27 that the Git origin tab asks for the
+    version-control account first, or "None". With an account, Dave then
+    picks one of its repos from a list or pastes a URL. With "None", he can
+    only paste a URL. The list shows the account's own space: the repos that
+    a GitHub login owns, or the repos of a Bitbucket account's workspace.
+    Dave pastes the URL of a repo anywhere else.
+18. Dave decided on 2026-12-27 that the clone preview checks that the chosen
+    account can read the repo. A refusal is a problem that stops the clone
+    before ACC creates anything. This replaces the earlier rule that the
+    clone preview contacts nothing.
 
 ## 3. Concepts
 
@@ -298,6 +315,9 @@ the home page.
    every version-control account, grouped by kind, and has no "None". The
    picked account's kind decides the remote, so the form has no Remote
    choice and the server reads the remote from the account.
+   On the Git origin tab the picker comes first (section 2, item 17). An
+   account that Dave picks there stays when he then pastes a URL, unless the
+   URL needs an account of another kind.
 5. The Bitbucket work identity that main spec section 6.10, item 5, fixes
    for every Bitbucket repo is replaced by each Bitbucket account's own
    commit identity.
@@ -511,6 +531,13 @@ The build agent made these calls during the build.
     account. The project page says so.
 18. A "personal" project with a Bitbucket remote migrates to no account,
     because the old Bitbucket login was the work one.
+19. A NAS account also gets a repo list and an access check (section 2,
+    items 17 and 18). The list shows the bare repos in the account's base
+    path. Both run one read-only SSH command after the host key check.
+20. The access check covers only GitHub, Bitbucket, and the NAS accounts.
+    ACC contacts no other host before Dave confirms the clone. When a host
+    doesn't answer the check, the preview warns and still allows the clone.
+21. The repo list stops at 1,000 repos per account and says so.
 
 ## 11. Phase 8 acceptance
 

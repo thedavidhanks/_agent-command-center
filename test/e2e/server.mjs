@@ -551,9 +551,21 @@ async function bitbucketFetch(url, init = {}) {
   if (auth !== expected) return reply(401, { type: 'error', error: { message: 'Unauthorized' } });
   if (method === 'GET' && u.pathname === '/2.0/user') return reply(200, { display_name: 'Test Builder', nickname: 'test-builder' });
   if (method === 'GET' && /^\/2\.0\/workspaces\/[^/]+$/.test(u.pathname)) return reply(200, { slug: u.pathname.split('/').pop() });
+  if (method === 'GET' && u.pathname === '/2.0/repositories/example-team') {
+    return reply(200, { values: ['widgets', 'climbing-log', 'trip-planner'].map((n) => ({ full_name: `example-team/${n}`, is_private: n !== 'trip-planner' })) });
+  }
   const repoPath = /^\/2\.0\/repositories\/([^/]+)\/([^/]+)$/.exec(u.pathname);
   if (method === 'POST' && repoPath) return reply(200, { full_name: `${repoPath[1]}/${repoPath[2]}` });
   return reply(404, { type: 'error', error: { message: 'Not found' } });
+}
+
+/** Answers like GitHub's repo list and like a git host's first clone request. Only a repo whose name starts with "secret" is out of reach. */
+async function repoFetch(url) {
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const u = new URL(url);
+  fakeCalls.push({ kind: 'repo', method: 'GET', path: u.pathname, body: null });
+  if (u.hostname === 'api.github.com') return reply(200, ['seed-notes', 'garden-planner', 'secret-plans'].map((n) => ({ full_name: `octo-home/${n}`, private: n !== 'garden-planner' })));
+  return reply(/\/secret[^/]*\/info\/refs$/.test(u.pathname) ? 404 : 200, {});
 }
 
 /** Answers like ntfy's plain HTTP API (milestone M25). It records every call and never sends the topic or the token anywhere. */
@@ -796,6 +808,7 @@ const ctx = createContext(config, {
   hostKeyScanner,
   asanaFetch,
   bitbucketFetch,
+  repoFetch,
   pushFetch,
   projectVolumes: { runner: volumeDocker, tokenReader: ghTokenReader },
   accounts: { runner: loginDocker, tokenReader: ghTokenReader, image: 'acc-runner:e2e', buildImage: async () => { ghImage.ready = true; } },

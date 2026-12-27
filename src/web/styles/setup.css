@@ -113,6 +113,14 @@
 .picker-row-line > .btn {
   flex: none;
 }
+/* The browser gives a list box its own row height, so only the box needs a style. */
+.repo-list {
+  height: auto;
+  overflow-y: auto;
+}
+.repo-list > option {
+  padding: 0.25rem 0.35rem;
+}
 .account-picker > .account-new {
   margin-top: var(--s-2);
 }

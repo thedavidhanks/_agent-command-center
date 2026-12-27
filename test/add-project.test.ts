@@ -9,14 +9,14 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { buildApp } from '../src/server/app.js';
-import { createContext, type AppContext } from '../src/server/context.js';
+import { createContext, type AppContext, type ContextOptions } from '../src/server/context.js';
 import type { AddClonePreview, AddFolderPreview, ProviderChoice, RemoveProjectPreview } from '../src/shared/add-project.js';
 import type { Project } from '../src/shared/types.js';
 import { createFakeVolumeDocker, type FakeVolumeDocker } from './helpers/fake-volume-docker.mjs';
 import { FakeDescriber } from './helpers/fake-describer.js';
 import { HOST_ROOT, makeFixture, type Fixture } from './helpers/fixture.js';
 import { makeGitFixture, type GitFixture } from './helpers/git-fixture.js';
-import { ASANA, BITBUCKET, PERSONAL, seedAccounts, WORK } from './helpers/accounts.js';
+import { ASANA, BITBUCKET, NAS, PERSONAL, seedAccounts, WORK } from './helpers/accounts.js';
 import { AccountsStore } from '../src/server/accounts/store.js';
 
 const TOKEN = 'gho_fakeAddProjectToken0123456789';
@@ -45,7 +45,11 @@ afterEach(async () => {
   }
 });
 
-async function setup(opts: { beforeContext?: (f: Fixture) => void } = {}): Promise<Env> {
+const BB_TOKEN = 'bb-fake-add-project-token';
+const basic = (user: string, token: string) => `Basic ${Buffer.from(`${user}:${token}`).toString('base64')}`;
+const answer = (status: number, body: unknown = {}) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+
+async function setup(opts: { beforeContext?: (f: Fixture) => void; context?: Partial<ContextOptions> } = {}): Promise<Env> {
   const f = makeFixture();
   const g = makeGitFixture(f.root);
   f.write('_agent-command-center/CLAUDE.md', '# ACC\n');
@@ -77,6 +81,8 @@ async function setup(opts: { beforeContext?: (f: Fixture) => void } = {}): Promi
     bitbucketFetch: async () => {
       throw new Error('This test never calls Bitbucket.');
     },
+    repoFetch: async () => answer(200),
+    ...opts.context,
   });
   seedAccounts(ctx, HOME, OFFICE);
   const app = await buildApp(ctx);
@@ -298,9 +304,10 @@ describe('adding by git origin', () => {
     expect(preview.credentials).toMatch(/on stdin/);
     expect(preview.contacts).toBe('The clone contacts github.com over https. Nothing else leaves ACC.');
     expect(preview.actions.join(' ')).toContain('ACC writes nothing in ~/workspace.');
-    // A preview creates nothing and reads no token.
+    // A preview creates nothing. It reads the token once, for the access check.
     expect(e.docker.volumes.size).toBe(0);
-    expect(e.tokenLogins).toEqual([]);
+    expect(e.tokenLogins).toEqual(['octo-home']);
+    expect(JSON.stringify(preview)).not.toContain(TOKEN);
   });
 
   it('clones into a labeled volume and keeps the token off every command line and out of the database', async () => {
@@ -323,7 +330,7 @@ describe('adding by git origin', () => {
     expect(volume.labels).toMatchObject({ 'acc.kind': 'project-volume', 'acc.instance': 'dev', 'acc.project-id': String(project.id) });
     expect(e.docker.list('acc-dev-project-demo')).toEqual(expect.arrayContaining(['CLAUDE.md', '.devcontainer', '.git']));
 
-    expect(e.tokenLogins).toEqual(['octo-home']);
+    expect(new Set(e.tokenLogins)).toEqual(new Set(['octo-home']));
     const clone = e.docker.calls.filter((c) => c.args.includes('acc.kind=project-clone'));
     expect(clone).toHaveLength(1);
     expect(clone[0]!.stdin).toBe(`x-access-token\n${TOKEN}\n`);
@@ -335,11 +342,10 @@ describe('adding by git origin', () => {
     expect(snapshot(e.f.workspace)).toEqual(before);
   });
 
-  it('refuses an account of another kind, ssh GitHub, an unknown ssh host, an existing volume, and a bad slug', async () => {
+  it('refuses an account of another kind, an unknown ssh host, an existing volume, and a bad slug', async () => {
     const e = await setup();
     const cases: [Record<string, unknown>, RegExp][] = [
       [{ url: 'https://bitbucket.org/team-ws/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /needs a Bitbucket account/],
-      [{ url: 'git@github.com:octo-home/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /token over https/],
       [{ url: 'ssh://git@git.example.net/srv/demo.git', vcAccountId: 'personal', asanaAccountId: null }, /SSH keys only for NAS accounts/],
       [{ url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null, slug: 'Bad Slug' }, /lowercase letters/],
     ];
@@ -404,6 +410,157 @@ describe('adding by git origin', () => {
     }
     const saved = await clonePreview(e, { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: 'asana' });
     expect(saved.problems).toEqual([]);
+  });
+});
+
+describe('access to private repos (Phase 8 spec section 2, items 16 to 18)', () => {
+  const SSH_URL = 'ssh://ssh.bitbucket.org:team-ws/widgets.git';
+  const BB_URL = 'https://bitbucket.org/team-ws/widgets.git';
+  const saveBitbucketToken = (e: Env) => e.ctx.bitbucket.tokens.set('bb', BB_TOKEN);
+
+  it('clones a private Bitbucket repo from an SSH address with the account\u2019s token', async () => {
+    const seen: { url: string; auth: string | undefined }[] = [];
+    const e = await setup({
+      context: {
+        repoFetch: async (url, init) => {
+          seen.push({ url, auth: init?.headers?.Authorization });
+          return answer(init?.headers?.Authorization === basic('x-bitbucket-api-token-auth', BB_TOKEN) ? 200 : 401);
+        },
+      },
+    });
+    seedAccounts(e.ctx, BITBUCKET);
+    saveBitbucketToken(e);
+    const match = await post<{ suggestedVcAccountId: string; owner: string }>(e, '/api/remote-account', { remote: SSH_URL });
+    expect(match).toMatchObject({ suggestedVcAccountId: 'bb', owner: 'team-ws' });
+
+    const none = await clonePreview(e, { url: SSH_URL, vcAccountId: null, asanaAccountId: null });
+    expect(none.problems.join(' ')).toMatch(/no public repo named team-ws\/widgets/);
+
+    const preview = await clonePreview(e, { url: SSH_URL, vcAccountId: 'bb', asanaAccountId: null });
+    expect(preview).toMatchObject({ url: BB_URL, convertedFromSsh: true, problems: [], slug: 'widgets' });
+    expect(preview.actions.join(' ')).toContain('instead of the SSH address');
+    expect(preview.command).toContain(BB_URL);
+    expect(seen.map((s) => s.url)).toEqual(Array(2).fill(`${BB_URL}/info/refs?service=git-upload-pack`));
+    expect(seen[0]!.auth).toBeUndefined();
+    expect(JSON.stringify(preview)).not.toContain(BB_TOKEN);
+    const res = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { url: SSH_URL, vcAccountId: 'bb', asanaAccountId: null, planKey: preview.planKey } });
+    // The fake Docker has no such repo, so only the call matters here.
+    expect(res.statusCode).toBe(502);
+    const clone = e.docker.calls.find((c) => c.args.includes('acc.kind=project-clone'))!;
+    expect(clone.args).toContain(BB_URL);
+    expect(clone.stdin).toBe(`x-bitbucket-api-token-auth\n${BB_TOKEN}\n`);
+  });
+
+  it('stops at the preview when the account can\u2019t read the repo, and only warns when the host does not answer', async () => {
+    let status = 404;
+    const e = await setup({
+      context: {
+        repoFetch: async () => {
+          if (status === 0) throw new Error(`socket closed ${TOKEN}`);
+          return answer(status);
+        },
+      },
+    });
+    const body = { url: DEMO_URL, vcAccountId: 'personal', asanaAccountId: null };
+    const denied = await clonePreview(e, body);
+    expect(denied.problems.join(' ')).toMatch(/account "Personal" can't read octo-home\/demo on GitHub/);
+    const refused = await e.app.inject({ method: 'POST', url: '/api/projects/add/clone', payload: { ...body, planKey: denied.planKey } });
+    expect(refused.statusCode).toBe(409);
+    expect(e.docker.volumes.size).toBe(0);
+    for (status of [500, 0]) {
+      const unsure = await clonePreview(e, body);
+      expect(unsure.problems).toEqual([]);
+      expect(unsure.warnings.join(' ')).toMatch(/The clone may fail/);
+      expect(JSON.stringify(unsure)).not.toContain(TOKEN);
+    }
+  });
+
+  const repos = (e: Env, id: string) => e.app.inject({ method: 'GET', url: `/api/projects/add/repos?accountId=${id}` });
+
+  it('lists the repos that a GitHub login owns, page by page', async () => {
+    const urls: string[] = [];
+    const e = await setup({
+      context: {
+        repoFetch: async (url, init) => {
+          urls.push(url);
+          expect(init?.headers?.Authorization).toBe(`Bearer ${TOKEN}`);
+          const page = Number(new URL(url).searchParams.get('page'));
+          return answer(200, Array.from({ length: page === 1 ? 100 : 1 }, (_, i) => ({ full_name: `octo-home/r${page}-${i}`, private: page === 1 })));
+        },
+      },
+    });
+    const res = await repos(e, 'personal');
+    expect(res.statusCode, res.body).toBe(200);
+    const { list } = res.json();
+    expect(list.repos).toHaveLength(101);
+    expect(list.repos[100]).toEqual({ name: 'octo-home/r2-0', url: 'https://github.com/octo-home/r2-0.git', isPrivate: false });
+    expect(list).toMatchObject({ truncated: false, place: 'the GitHub login octo-home' });
+    expect(urls.every((u) => u.startsWith('https://api.github.com/user/repos?affiliation=owner&'))).toBe(true);
+    expect(res.body).not.toContain(TOKEN);
+  });
+
+  it('lists the repos of a Bitbucket account\u2019s workspace and never follows the answer\u2019s own next URL', async () => {
+    const urls: string[] = [];
+    const e = await setup({
+      context: {
+        bitbucketFetch: async (url, init) => {
+          urls.push(url);
+          if (init?.headers?.Authorization !== basic('jane@work.invalid', BB_TOKEN)) return answer(401);
+          return url.includes('page=1&')
+            ? answer(200, { values: [{ full_name: 'team-ws/widgets', is_private: true }], next: 'https://evil.example.invalid/steal' })
+            : answer(200, { values: [{ full_name: 'team-ws/site', is_private: false }] });
+        },
+      },
+    });
+    seedAccounts(e.ctx, BITBUCKET);
+    expect((await repos(e, 'bb')).statusCode).toBe(409);
+    saveBitbucketToken(e);
+    const { list } = (await repos(e, 'bb')).json();
+    expect(list.repos).toEqual([
+      { name: 'team-ws/widgets', url: BB_URL, isPrivate: true },
+      { name: 'team-ws/site', url: 'https://bitbucket.org/team-ws/site.git', isPrivate: false },
+    ]);
+    expect(urls.every((u) => u.startsWith('https://api.bitbucket.org/2.0/repositories/team-ws?'))).toBe(true);
+    e.ctx.bitbucket.tokens.set('bb', 'revoked-token-value');
+    const bad = await repos(e, 'bb');
+    expect(bad.statusCode).toBe(503);
+    expect(bad.json().error).toMatch(/refused the token/);
+  });
+
+  it('refuses to list without a version control account', async () => {
+    const e = await setup();
+    seedAccounts(e.ctx, ASANA);
+    expect((await repos(e, 'nobody')).statusCode).toBe(400);
+    expect((await repos(e, 'asana')).statusCode).toBe(400);
+  });
+
+  it('lists and checks the bare repos of a NAS account over SSH', async () => {
+    const commands: string[] = [];
+    const HOST_KEY = `nas.example.invalid ssh-ed25519 ${Buffer.from('fake host key').toString('base64')}\n`;
+    const e = await setup({
+      context: {
+        hostKeyScanner: { scan: async () => ({ code: 0, stdout: HOST_KEY, stderr: '' }) },
+        sshExecutor: {
+          run: async (_t, command) => {
+            commands.push(command);
+            if (command.startsWith('cd ')) return { code: 0, stdout: 'notes.git\nmaps.git\n', stderr: '' };
+            return { code: 0, stdout: command.includes('/notes.git/HEAD') ? 'ACC_REPO_OK\n' : 'ACC_REPO_MISSING\n', stderr: '' };
+          },
+        },
+      },
+    });
+    seedAccounts(e.ctx, NAS);
+    expect((await repos(e, 'nas')).statusCode).toBe(409);
+    const nas = e.ctx.nas.for(NAS);
+    nas.generateKey();
+    await nas.trustHostKey((await nas.checkHostKey()).scanned!.fingerprint);
+    const { list } = (await repos(e, 'nas')).json();
+    expect(list.repos[0]).toEqual({ name: 'notes', url: 'ssh://jane@nas.example.invalid/volume1/git/notes.git', isPrivate: null });
+    const good = await clonePreview(e, { url: list.repos[0].url, vcAccountId: 'nas', asanaAccountId: null });
+    expect(good.problems).toEqual([]);
+    const gone = await clonePreview(e, { url: 'ssh://jane@nas.example.invalid/volume1/git/gone.git', vcAccountId: 'nas', asanaAccountId: null });
+    expect(gone.problems.join(' ')).toMatch(/found no git repo at \/volume1\/git\/gone\.git/);
+    expect(commands.every((c) => /^(cd |if \[ -f )/.test(c))).toBe(true);
   });
 });
 

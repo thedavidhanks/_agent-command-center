@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import type {
+  AccountRepoList,
   AddCloneInput,
   AddClonePreview,
   AddCloneResult,
@@ -47,6 +48,7 @@ import type { RuntimeManager } from '../runtime/index.js';
 import type { Settings } from '../settings.js';
 import { cloneFolderName, parseCloneUrl, type ParsedCloneUrl } from './clone-url.js';
 import { buildCloneProviderPreview, buildFolderProviderPreview, EMPTY_PROVIDER_PREVIEW, type DefaultProvider } from './provider-preview.js';
+import type { RepoAccess } from './repo-access.js';
 import { PROJECT_MOUNT, projectVolumeName, volumeProjectFacts, type CloneSecret, type ProjectVolumes } from './volumes.js';
 
 export interface AddProjectDeps {
@@ -65,6 +67,8 @@ export interface AddProjectDeps {
   bitbucket: BitbucketService;
   /** Reads one GitHub login's token. Under Vitest the default refuses every call. */
   ghToken: TokenReader;
+  /** Lists an account's repos and checks that a clone URL can be read. */
+  repoAccess: RepoAccess;
   /** The image of the throwaway containers. */
   image: () => string;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -267,10 +271,6 @@ export class AddProjectService {
   private credentials(p: ParsedCloneUrl, account: VcAccount | null, problems: string[]): { sentence: string; secret: () => Promise<CloneSecret> } {
     const none = { sentence: 'ACC sends no credentials, so the clone works only for a public repo.', secret: async (): Promise<CloneSecret> => ({ kind: 'none' }) };
     if (p.provider === 'github') {
-      if (p.scheme !== 'https') {
-        problems.push('ACC signs in to GitHub with a token over https. Use the https URL, such as https://github.com/<owner>/<repo>.git.');
-        return none;
-      }
       if (account?.kind !== 'github') return none;
       const login = account.identifier;
       return {
@@ -279,10 +279,6 @@ export class AddProjectService {
       };
     }
     if (p.provider === 'bitbucket') {
-      if (p.scheme !== 'https') {
-        problems.push('ACC signs in to Bitbucket with its API token over https. Use the https URL, such as https://bitbucket.org/<workspace>/<repo>.git.');
-        return none;
-      }
       if (account?.kind !== 'bitbucket') return none;
       const { id } = account;
       if (!this.d.bitbucket.gitCredentials(id)) problems.push(`ACC has no token for the Bitbucket account "${displayNameOf(account)}". Paste one on the Settings page, under Accounts, first.`);
@@ -319,6 +315,13 @@ export class AddProjectService {
       problems.push(`ACC has SSH keys only for NAS accounts, and none of them is for ${p.host}. Add a NAS account for that host, or use an https URL for ${p.host}.`);
     }
     return none;
+  }
+
+  /** The repos that Dave can pick for this account (Phase 8 spec section 2, item 17). */
+  async repos(accountId: string): Promise<AccountRepoList> {
+    const account = this.d.accounts.vcFrom(accountId);
+    if (!account) throw new InvalidInputError('Pick a version control account first.');
+    return this.d.repoAccess.list(account);
   }
 
   private async planClone(
@@ -368,11 +371,20 @@ export class AddProjectService {
       secret = c.secret;
       contacts = `The clone contacts ${parsed.host} over ${parsed.scheme === 'https' ? 'https' : 'SSH'}. Nothing else leaves ACC.`;
       this.accountRules(parsed.url, account, problems, warnings);
+      // The check needs a plan that could work, so any earlier problem comes first (Phase 8 spec section 2, item 18).
+      if (problems.length === 0) {
+        const access = await this.d.repoAccess.check(parsed, account, secret);
+        if (access.problem) problems.push(access.problem);
+        if (access.warning) warnings.push(access.warning);
+      }
       if (parsed.provider === 'other' && parsed.scheme === 'https') warnings.push(`ACC sends no credentials to ${parsed.host}, so the clone works only for a public repo.`);
     }
     const command = parsed ? ['git', '-c', 'core.hooksPath=/dev/null', 'clone', '--no-recurse-submodules', '--', parsed.url, PROJECT_MOUNT] : [];
 
     if (parsed && place) {
+      if (parsed.convertedFromSsh) {
+        actions.push(`ACC uses ${parsed.url} instead of the SSH address that you gave, because it signs in to ${parsed.host} with a token and not with an SSH key. The clone keeps the https URL as its origin.`);
+      }
       actions.push(`ACC creates the Docker volume ${place.volume} with the labels acc.kind=project-volume, acc.instance=${this.d.config.instance}, and acc.project-id.`);
       actions.push(`ACC starts a throwaway container from ${image} that mounts only that volume at ${PROJECT_MOUNT}. The container runs the clone command below.`);
       actions.push(contacts);
@@ -396,6 +408,7 @@ export class AddProjectService {
     return {
       preview: {
         url: parsed?.url ?? null,
+        convertedFromSsh: parsed?.convertedFromSsh ?? false,
         provider: parsed?.provider ?? null,
         host: parsed?.host ?? null,
         ...ids,

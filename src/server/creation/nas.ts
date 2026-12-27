@@ -225,6 +225,34 @@ export class NasConnection {
     if (!result.ok) throw new ConflictError(result.message);
   }
 
+  /** Runs one read-only command on the NAS after the host key check. */
+  private async read(cmd: string): Promise<ExecResult> {
+    if (!this.keyStatus().exists) throw new ConflictError('The NAS account has no key yet. Make one on the Settings page, under Accounts, and add it to the NAS first.');
+    await this.requireTrustedHostKey();
+    return this.deps.ssh.run(this.target(), cmd, { timeoutMs: 20_000 });
+  }
+
+  /** The names of the bare repos in the base path, such as "notes.git". A bare repo holds a HEAD file. */
+  async listRepos(): Promise<string[]> {
+    const s = this.settings();
+    const r = await this.read(`cd ${shellQuote(s.basePath)} && for d in *; do if [ -f "$d/HEAD" ]; then printf '%s\\n' "$d"; fi; done`);
+    if (r.code !== 0) throw new ConflictError(`ACC could not list the folder ${s.basePath} on ${s.host}. The NAS answered with exit code ${r.code}.`);
+    return r.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+  }
+
+  /** Whether git would find a repo at this path. Null means that ACC could not find out. */
+  async hasRepo(repoPath: string): Promise<boolean | null> {
+    const heads = ['/HEAD', '/.git/HEAD', '.git/HEAD'].map((end) => `[ -f ${shellQuote(`${repoPath.replace(/\/+$/, '')}${end}`)} ]`);
+    const r = await this.read(`if ${heads.join(' || ')}; then echo ACC_REPO_OK; else echo ACC_REPO_MISSING; fi`);
+    return r.stdout.includes('ACC_REPO_OK') ? true : r.stdout.includes('ACC_REPO_MISSING') ? false : null;
+  }
+
+  /** The ssh URL of a bare repo in the base path. */
+  repoUrl(name: string): string {
+    const s = this.settings();
+    return `ssh://${s.user}@${s.host}${s.port === 22 ? '' : `:${s.port}`}${s.basePath.replace(/\/+$/, '')}/${name}`;
+  }
+
   /** Tests the connection, git on the NAS, and the base path. */
   async test(): Promise<NasTestResult> {
     const s = this.settings();

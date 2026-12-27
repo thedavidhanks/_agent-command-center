@@ -137,9 +137,29 @@ export interface VolumePlace {
   container: string;
 }
 
+/** One repo that an account can clone (Phase 8 spec section 2, item 17). */
+export interface AccountRepo {
+  /** The repo as its host names it, such as "example-team/widgets", or the bare repo's folder name on a NAS. */
+  name: string;
+  /** The URL that ACC clones: https for GitHub and Bitbucket, ssh for a NAS. */
+  url: string;
+  /** Null when the host has no such idea, as on a NAS. */
+  isPrivate: boolean | null;
+}
+
+export interface AccountRepoList {
+  repos: AccountRepo[];
+  /** Where ACC looked, such as "the Bitbucket workspace example-team". */
+  place: string;
+  /** True when the account has more repos than ACC lists. */
+  truncated: boolean;
+}
+
 export interface AddClonePreview {
   /** The URL that ACC clones, with any user name removed. Null when ACC refused the URL. */
   url: string | null;
+  /** True when Dave gave an SSH address of GitHub or Bitbucket, and ACC turned it into https (Phase 8 spec section 2, item 16). */
+  convertedFromSsh: boolean;
   provider: CloneProvider | null;
   host: string | null;
   /** The project's version-control account, or null for none (Phase 8 spec section 5.4). */

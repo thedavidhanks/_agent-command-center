@@ -38,8 +38,34 @@ describe('parseCloneUrl', () => {
   });
 
   it('accepts the git@host:path form as ssh', () => {
-    const p = ok('git@github.com:octo-office/portal.git');
-    expect(p).toMatchObject({ scheme: 'ssh', host: 'github.com', owner: 'octo-office', repoName: 'portal', url: 'git@github.com:octo-office/portal.git' });
+    const p = ok('git@git.example.invalid:octo-office/portal.git');
+    expect(p).toMatchObject({ scheme: 'ssh', host: 'git.example.invalid', owner: 'octo-office', repoName: 'portal', url: 'git@git.example.invalid:octo-office/portal.git', convertedFromSsh: false });
+  });
+
+  it('turns every SSH address of GitHub and Bitbucket into https (Phase 8 spec section 2, item 16)', () => {
+    const forms: [string, string][] = [
+      ['ssh://ssh.bitbucket.org:acme-team/widgets.git', 'https://bitbucket.org/acme-team/widgets.git'],
+      ['ssh://git@bitbucket.org/acme-team/widgets.git', 'https://bitbucket.org/acme-team/widgets.git'],
+      ['ssh://git@altssh.bitbucket.org:443/acme-team/widgets.git', 'https://bitbucket.org/acme-team/widgets.git'],
+      ['git@bitbucket.org:acme-team/widgets.git', 'https://bitbucket.org/acme-team/widgets.git'],
+      ['ssh.bitbucket.org:acme-team/widgets.git', 'https://bitbucket.org/acme-team/widgets.git'],
+      ['git@GitHub.com:octo-home/demo', 'https://github.com/octo-home/demo'],
+      ['git@github.com-work:octo-home/demo.git', 'https://github.com/octo-home/demo.git'],
+      ['ssh://git@ssh.github.com:443/octo-home/demo.git', 'https://github.com/octo-home/demo.git'],
+    ];
+    for (const [from, to] of forms) {
+      expect(ok(from), from).toMatchObject({ url: to, scheme: 'https', port: null, owner: to.split('/')[3], convertedFromSsh: true });
+    }
+    expect(ok('https://github.com/octo-home/demo.git').convertedFromSsh).toBe(false);
+  });
+
+  it('never converts another host, and still checks a converted address', () => {
+    expect(ok(`ssh://gituser@${NAS}/volume1/git/notes.git`).scheme).toBe('ssh');
+    expect(ok('git@bitbucket.org.example.invalid:a/b.git').host).toBe('bitbucket.org.example.invalid');
+    expect(refused('ssh://git.example.invalid:team/b.git')).toMatch(/could not read/);
+    expect(refused('ssh://git:secret@bitbucket.org/a/b.git')).toMatch(/password/);
+    expect(refused('git@bitbucket.org:a/../b.git')).toMatch(/path part/);
+    expect(refused('git@bitbucket.org:a/b.git?x=1')).toMatch(/query/);
   });
 
   it('refuses a URL that starts with "-"', () => {

@@ -29,6 +29,7 @@ import { useAccounts } from '../accounts-store';
 import { addApi } from '../add-api';
 import { AccountPicker } from '../components/AccountPicker';
 import { ActionError } from '../components/ActionError';
+import { RepoPicker } from '../components/RepoPicker';
 import { ProviderField, type ProviderFieldValue } from '../components/ProviderField';
 import { Tabs } from '../components/Tabs';
 import { accountNameById, ANY_REMOTE, fitVcAccount, remoteKindOf } from '../lib/accounts-logic';
@@ -111,16 +112,17 @@ function useFormAccounts() {
     setVc(id);
   };
 
-  /** A new URL decides the account again. An account that the old URL chose goes away at once. */
+  /** An account that the old URL chose goes away at once. An account that Dave picked himself stays. */
   const urlChanged = () => {
-    touched.current = false;
     if (fromUrl.current) setVc(null);
     fromUrl.current = false;
   };
 
-  /** Uses the account that fits the URL, unless Dave picked one after he typed the URL. */
-  const urlMatched = (id: string | null) => {
-    if (touched.current || id === null) return;
+  /** Uses the account that fits the URL. Dave's own pick wins, unless it is an account of another kind. */
+  const urlMatched = (id: string | null, remote: RemoteKind) => {
+    if (id === null) return;
+    if (touched.current && fitVcAccount({ current: vc, touched: true, suggested: id, remote, accounts: latest.current ?? [] }) === vc) return;
+    touched.current = false;
     fromUrl.current = true;
     setVc(id);
   };
@@ -182,6 +184,7 @@ function clonePreviewSummary(preview: AddClonePreview): string {
     `ACC will clone ${preview.url} into its own Docker volume, ${preview.place.volume}.`,
     `The container ${preview.place.container} will mount only that volume.`,
     'ACC writes nothing on your host. Your workspace stays unchanged.',
+    ...(preview.convertedFromSsh ? ['ACC turned your SSH address into https, because it signs in with a token.'] : []),
     preview.modelProvider.sentence,
   ].join(' ');
 }
@@ -511,7 +514,12 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
   const [match, setMatch] = useState<(RemoteAccountMatch & { url: string }) | null>(null);
   const matched = match && match.url === url.trim() ? match : null;
   const guess = remoteKindOf(url, accounts ?? []);
-  const remote = current?.remoteKind ?? matched?.remoteKind ?? (guess.kind ? guess : ANY_REMOTE);
+
+  // Dave picks the account first, and then one of its repos or a URL (Phase 8 spec section 2, item 17).
+  const [source, setSource] = useState<'list' | 'paste'>('paste');
+  const listing = vc !== null && source === 'list';
+  // A repo from the list belongs to the picked account, so it must not hide the other accounts.
+  const remote = listing ? ANY_REMOTE : (current?.remoteKind ?? matched?.remoteKind ?? (guess.kind ? guess : ANY_REMOTE));
 
   // The URL picks the account as soon as Dave types it (Phase 8 spec section 2, item 14).
   const applyMatch = useRef(urlMatched);
@@ -519,14 +527,14 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
   const previewed = current !== null;
   useEffect(() => {
     const text = url.trim();
-    if (!text || previewed) return;
+    if (!text || previewed || listing) return;
     let live = true;
     const timer = setTimeout(() => {
       accountsApi.match(text).then(
         (m) => {
           if (!live) return;
           setMatch({ ...m, url: text });
-          applyMatch.current(m.suggestedVcAccountId);
+          applyMatch.current(m.suggestedVcAccountId, m.remoteKind);
         },
         // The preview matches the account again, so a failure here needs no message.
         () => undefined,
@@ -536,7 +544,7 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
       live = false;
       clearTimeout(timer);
     };
-  }, [url, previewed, accounts]);
+  }, [url, previewed, listing, accounts]);
 
   const input = (vcAccountId: string | null, asanaAccountId: string | null, prov: ProviderFieldValue | null) => ({
     url: url.trim(),
@@ -570,7 +578,25 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
 
   const useVc = (id: string | null) => {
     pickVc(id);
-    if (preview) void show(undefined, { vc: id });
+    // A repo that Dave picked from the last account's list goes away with that account. A URL that he pasted stays.
+    if (listing) {
+      setUrl('');
+      setPreview(null);
+      setError(null);
+    } else if (preview) void show(undefined, { vc: id });
+    if (id === null) setSource('paste');
+    else if (listing || !url.trim()) setSource('list');
+  };
+  const useSource = (next: 'list' | 'paste') => {
+    setSource(next);
+    // A pasted URL may name a repo that the list lacks, so the list starts without a choice.
+    if (next === 'list') {
+      // The account is now Dave's choice, even when a URL picked it first.
+      pickVc(vc);
+      setUrl('');
+      setPreview(null);
+      setError(null);
+    }
   };
   const useAsana = (id: string | null) => {
     setAsana(id);
@@ -652,26 +678,63 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
             ACC can't reach Docker, so it can't create a project volume right now.
           </p>
         )}
-        <div className="field">
-          <label htmlFor={`${id}-url`}>Clone URL</label>
-          <input
-            id={`${id}-url`}
-            className="mono"
+        <AccountPicker
+          group="vc"
+          nested
+          value={vc}
+          onChange={useVc}
+          remote={remote}
+          suggestedId={listing ? null : ((current ?? matched)?.suggestedVcAccountId ?? null)}
+          owner={listing ? null : (matched?.owner ?? null)}
+        />
+        {vc !== null && (
+          <fieldset className="field">
+            <legend>Repository</legend>
+            <div className="choice-row">
+              <label className="choice">
+                <input type="radio" name={`${id}-source`} checked={source === 'list'} onChange={() => useSource('list')} />
+                <span>Pick from this account</span>
+              </label>
+              <label className="choice">
+                <input type="radio" name={`${id}-source`} checked={source === 'paste'} onChange={() => useSource('paste')} />
+                <span>Paste a URL</span>
+              </label>
+            </div>
+          </fieldset>
+        )}
+        {listing ? (
+          <RepoPicker
+            key={vc}
+            accountId={vc}
             value={url}
-            onChange={(e) => {
-              setUrl(e.target.value);
-              urlChanged();
+            onChange={(next) => {
+              setUrl(next);
+              setPreview(null);
+              setError(null);
             }}
-            required
-            maxLength={500}
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={`${id}-url-hint`}
           />
-          <p className="hint" id={`${id}-url-hint`}>
-            An https URL for GitHub or Bitbucket, or an ssh URL for the NAS.
-          </p>
-        </div>
+        ) : (
+          <div className="field">
+            <label htmlFor={`${id}-url`}>Clone URL</label>
+            <input
+              id={`${id}-url`}
+              className="mono"
+              value={url}
+              onChange={(e) => {
+                setUrl(e.target.value);
+                urlChanged();
+              }}
+              required
+              maxLength={500}
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby={`${id}-url-hint`}
+            />
+            <p className="hint" id={`${id}-url-hint`}>
+              An https or SSH address for GitHub or Bitbucket, or an ssh URL for the NAS.
+            </p>
+          </div>
+        )}
         <div className="field">
           <label htmlFor={`${id}-slug`}>
             Name <span className="optional">optional</span>
@@ -689,7 +752,6 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
             Lowercase letters, digits, and dashes. The name also names the volume.
           </p>
         </div>
-        <AccountPicker group="vc" nested value={vc} onChange={useVc} remote={remote} suggestedId={(current ?? matched)?.suggestedVcAccountId ?? null} owner={matched?.owner ?? null} />
         <AccountPicker group="asana" nested value={asana} onChange={useAsana} />
         <ProviderField
           name={`${id}-prov`}
@@ -702,7 +764,7 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
           <button type="submit" className="btn btn-primary" disabled={busy || !url.trim()} data-testid="clone-preview">
             {busy && !preview ? 'Checking…' : 'Show the preview'}
           </button>
-          <span className="hint">The preview contacts nothing and writes nothing.</span>
+          <span className="hint">The preview checks that ACC can read the repo. It writes nothing.</span>
         </div>
       </form>
 

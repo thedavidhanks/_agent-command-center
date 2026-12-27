@@ -83,6 +83,13 @@ export class BitbucketService {
     }
   }
 
+  /** Lists the repos of the account's workspace. */
+  async repos(account: BitbucketAccount): Promise<{ repos: { fullName: string; isPrivate: boolean }[]; truncated: boolean }> {
+    const token = this.tokens.get(account.id);
+    if (!token) throw new ConflictError(NO_TOKEN);
+    return new BitbucketClient(this.deps.fetch, { email: account.settings.email, token }).repos(account.settings.workspace);
+  }
+
   /** Creates one private repo. Creation calls it only after Dave typed the exact workspace/repo. */
   async createRepo(account: BitbucketAccount, req: CreateRepoRequest): Promise<{ fullName: string }> {
     const token = this.tokens.get(account.id);
