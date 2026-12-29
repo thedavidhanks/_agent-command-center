@@ -78,6 +78,27 @@ export class FakeQuery implements QueryLike {
     return { mode };
   }
 
+  /** The models that the manager asked for, and the models that this query refuses. */
+  models: string[] = [];
+  refusedModels = new Set<string>();
+  commands: Array<{ name: string; description: string; argumentHint: string; aliases?: string[] }> = [];
+
+  async setModel(model = 'default'): Promise<void> {
+    this.models.push(model);
+    if (this.refusedModels.has(model)) throw new Error(`Model '${model}' not found`);
+  }
+
+  async supportedModels() {
+    return [
+      { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default' },
+      { value: 'claude-fable-5-2', displayName: 'Fable' },
+    ];
+  }
+
+  async supportedCommands() {
+    return this.commands;
+  }
+
   close(): void {
     this.closed = true;
     this.controller.abort();

@@ -73,6 +73,28 @@ class FakeQuery {
     return { mode };
   }
 
+  /** Refuses a name with "nonsense" in it, and echoes a change as Claude Code does. */
+  async setModel(model) {
+    if (/nonsense/.test(model)) throw new Error(`Model '${model}' not found`);
+    this.options.model = model;
+    this.emit({ type: 'user', message: { role: 'user', content: `<local-command-stdout>Set model to \`${model}\`</local-command-stdout>` }, parent_tool_use_id: null });
+  }
+
+  async supportedModels() {
+    return [{ value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable' }];
+  }
+
+  async supportedCommands() {
+    return [
+      { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '<optional custom summarization instructions>' },
+      { name: 'context', description: 'Show current context usage', argumentHint: '' },
+      { name: 'clear', description: 'Start a new session with empty context', argumentHint: '[name]', aliases: ['reset', 'new'] },
+      { name: 'model', description: 'Set the AI model', argumentHint: '<model>' },
+      { name: 'color', description: 'Set the prompt bar color', argumentHint: '' },
+      { name: 'next-issue', description: 'Recommend the single next issue to work on and why.', argumentHint: '' },
+    ];
+  }
+
   close() {
     this.controller.abort();
     this.out.end();

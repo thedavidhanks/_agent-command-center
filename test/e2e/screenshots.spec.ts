@@ -93,10 +93,27 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.getByTestId('needs-you-list').waitFor();
   await page.waitForTimeout(400);
   await shoot(page, 'home');
+  await page.goto(`/?conversation=${conversation.id}`);
+  await page.getByTestId('alert-card').waitFor();
+  await page.waitForTimeout(400);
+  await shoot(page, 'home-question');
+  const { conversations: idle } = (await (await request.post('/__e2e/conversation', { data: { projectId: portal } }).then(() => request.get(`/api/conversations?projectId=${portal}`))).json()) as { conversations: { id: number }[] };
+  await page.goto(`/?conversation=${idle[0]!.id}`);
+  await page.getByTestId('chat-panel').getByRole('listitem').first().waitFor();
+  await page.getByLabel('Message to the lead agent').fill('/c');
+  await page.waitForTimeout(400);
+  await shoot(page, 'home-commands');
+  await page.getByLabel('Message to the lead agent').fill('');
+  await page.goto(`/?new=1&project=${climbing}`);
+  await page.getByTestId('new-conversation').getByLabel('Name').waitFor();
+  await shoot(page, 'home-new');
 
-  await page.goto('/?q=climbing');
+  await page.goto('/projects');
+  await page.getByTestId('project-row').first().waitFor();
+  await shoot(page, 'projects');
+  await page.goto('/projects?q=climbing');
   await page.getByTestId('search-results').waitFor();
-  await shoot(page, 'home-search');
+  await shoot(page, 'projects-search');
 
   await page.goto(`/projects/${climbing}`);
   await page.getByLabel('Name').fill('Show a chart of sessions per week');
@@ -159,6 +176,9 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await page.goto('/');
   await page.getByTestId('needs-you-list').waitFor();
   await shoot(page, 'home-narrow');
+  await page.goto(`/?conversation=${conversation.id}`);
+  await page.getByTestId('alert-card').waitFor();
+  await shoot(page, 'home-narrow-conversation');
 });
 
 // The pages of milestone M15: Review, the hook settings, and the host conversations.

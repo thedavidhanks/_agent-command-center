@@ -81,6 +81,30 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
     },
   );
 
+  // The modes, models, and slash commands of a project's conversations (spec sections 6.6, item 10, and 6.20, item 11a).
+  app.get<{ Params: { id: string }; Querystring: { taskId?: string } }>(
+    '/api/projects/:id/session-options',
+    { schema: { params: idParam, querystring: { type: 'object', properties: { taskId: { type: 'string', pattern: '^[0-9]+$' } } } } },
+    async (req, reply) => {
+      try {
+        return sessions.optionsFor(Number(req.params.id), req.query.taskId ? Number(req.query.taskId) : null);
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  // The conversation list on Home (spec section 6.16, item 1). `finishedIn` lists one project's finished conversations instead, and `id` lists one conversation.
+  app.get<{ Querystring: { finishedIn?: string; id?: string } }>(
+    '/api/conversation-summaries',
+    { schema: { querystring: { type: 'object', properties: { finishedIn: { type: 'string', pattern: '^[0-9]+$' }, id: { type: 'string', pattern: '^[0-9]+$' } } } } },
+    async (req) =>
+      sessions.summaries({
+        ...(req.query.finishedIn ? { finishedIn: Number(req.query.finishedIn) } : {}),
+        ...(req.query.id ? { id: Number(req.query.id) } : {}),
+      }),
+  );
+
   app.get<{ Params: { id: string } }>('/api/conversations/:id', { schema: { params: idParam } }, async (req, reply) => {
     const conversation = sessions.get(Number(req.params.id));
     if (!conversation) return reply.code(404).send({ error: 'Conversation not found' });
@@ -140,6 +164,31 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (ap
       try {
         const id = Number(req.params.id);
         const notice = await sessions.setPermissionMode(id, req.body.permissionMode);
+        return { conversation: sessions.get(id), notice };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  // Changes the model, also while the agent works (spec section 6.20, item 11a).
+  app.put<{ Params: { id: string }; Body: { model: string } }>(
+    '/api/conversations/:id/model',
+    {
+      schema: {
+        params: idParam,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['model'],
+          properties: { model: { type: 'string', minLength: 1, maxLength: 110 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const id = Number(req.params.id);
+        const notice = await sessions.setModel(id, req.body.model);
         return { conversation: sessions.get(id), notice };
       } catch (err) {
         return fail(reply, err);

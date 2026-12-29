@@ -95,7 +95,7 @@ test('Dave creates, validates, and deletes a permission bundle', async ({ page }
 
 test('The new project page previews everything and creates a GitHub project after the repo confirm', async ({ page, request }) => {
   const home = await homeAccount(request);
-  await page.goto('/');
+  await page.goto('/projects');
   await page.getByRole('main').getByRole('link', { name: 'New project' }).click();
   await expect(page).toHaveURL(/\/projects\/new$/);
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'New project' })).toHaveAttribute('aria-current', 'page');

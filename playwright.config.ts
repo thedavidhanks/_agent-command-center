@@ -30,12 +30,12 @@ export default defineConfig({
   projects: [
     {
       name: 'core',
-      testIgnore: ['sessions.spec.ts', 'screenshots.spec.ts'],
+      testIgnore: ['sessions.spec.ts', 'home.spec.ts', 'screenshots.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${CORE}` },
     },
     {
       name: 'sessions',
-      testMatch: ['sessions.spec.ts', 'screenshots.spec.ts'],
+      testMatch: ['sessions.spec.ts', 'home.spec.ts', 'screenshots.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${SESSIONS}` },
     },
   ],

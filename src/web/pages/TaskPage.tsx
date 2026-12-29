@@ -467,7 +467,7 @@ export function TaskPage({ id }: { id: number }) {
       <nav aria-label="Breadcrumb" className="crumbs">
         <ol>
           <li>
-            <Link to="/">Home</Link>
+            <Link to="/projects">Projects</Link>
           </li>
           <li>
             <Link to={`/projects/${task.projectId}`}>{project?.name ?? 'Project'}</Link>

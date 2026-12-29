@@ -4,6 +4,7 @@
 export type QueueAction =
   | 'next'
   | 'prev'
+  | 'nextNeed'
   | 'toggle'
   | 'later'
   | 'resolve'
@@ -34,6 +35,7 @@ export interface KeyContext {
 const LETTERS: Record<string, QueueAction> = {
   j: 'next',
   k: 'prev',
+  g: 'nextNeed',
   o: 'toggle',
   l: 'later',
   d: 'resolve',
@@ -79,15 +81,16 @@ export function isTextEntry(tag: string, type: string | null, editable: boolean)
 
 /** The legend that the help panel shows. */
 export const SHORTCUTS: { keys: string[]; does: string }[] = [
-  { keys: ['j', '↓'], does: 'Moves to the next alert.' },
-  { keys: ['k', '↑'], does: 'Moves to the previous alert.' },
-  { keys: ['o', 'Enter'], does: 'Opens or closes the alert.' },
+  { keys: ['j', '↓'], does: 'Moves to the next row of the list.' },
+  { keys: ['k', '↑'], does: 'Moves to the previous row of the list.' },
+  { keys: ['o', 'Enter'], does: 'Opens the row.' },
+  { keys: ['g'], does: 'Goes to the next item that needs you.' },
   { keys: ['l'], does: 'Moves the alert to Later.' },
   { keys: ['d'], does: 'Marks the alert done. A prompt alert offers Done only when ACC cannot answer it.' },
   { keys: ['y'], does: 'Allows a permission prompt once.' },
   { keys: ['a'], does: 'Allows a permission prompt always.' },
   { keys: ['n'], does: 'Starts a denial, so you can type the reason.' },
-  { keys: ['1', '…', '9'], does: 'Picks an option in the active question. Focus must be in this list or nowhere.' },
+  { keys: ['1', '…', '9'], does: 'Picks an option in the active question. Focus must be on this page outside a field, or nowhere.' },
   { keys: ['/'], does: 'Moves to the search bar.' },
   { keys: ['?'], does: 'Shows or hides this list.' },
   { keys: ['Shift', 'Tab'], does: 'Changes the permission mode of a conversation. Focus must be in its message box or its message list.' },
@@ -95,7 +98,7 @@ export const SHORTCUTS: { keys: string[]; does: string }[] = [
 ];
 
 /** Moves a selection through a list. It stops at both ends. */
-export function step(ids: number[], current: number | null, delta: 1 | -1): number | null {
+export function step<T>(ids: T[], current: T | null, delta: 1 | -1): T | null {
   if (ids.length === 0) return null;
   const i = current === null ? -1 : ids.indexOf(current);
   if (i === -1) return delta === 1 ? ids[0]! : ids[ids.length - 1]!;

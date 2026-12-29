@@ -1004,6 +1004,22 @@ app.post('/__e2e/conversation', async (req) => {
   return { conversation: ctx.sessions.get(c.id) };
 });
 
+/** Stores a long conversation at once: `count` short replies, then `last`, which ends the reply. */
+app.post('/__e2e/long-conversation', async (req) => {
+  const { projectId, count, last } = req.body;
+  const c = ctx.sessions.create({ projectId, title: 'A long conversation' });
+  const at = new Date().toISOString();
+  const insert = ctx.db.prepare(
+    "INSERT INTO messages (conversation_id, seq, type, content_json, created_at, origin) VALUES (?, ?, 'assistant', ?, ?, 'sdk')",
+  );
+  const say = (seq, text) => insert.run(c.id, seq, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }), at);
+  ctx.db.transaction(() => {
+    for (let i = 1; i <= count; i++) say(i, `Step ${i} is done.`);
+    say(count + 1, last);
+  })();
+  return { conversation: ctx.sessions.get(c.id) };
+});
+
 // ---- Test-only routes for milestone M15 ---------------------------------------------
 
 /**

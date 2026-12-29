@@ -13,6 +13,7 @@ import { ConversationsPage } from './pages/ConversationsPage';
 import { NotFoundPage } from './pages/PlaceholderPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
+import { ProjectsPage } from './pages/ProjectsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
@@ -26,6 +27,7 @@ import { TerminalProvider } from './terminal-store';
 
 function Page({ pathname }: { pathname: string }) {
   if (pathname === '/' || pathname === '') return <HomePage />;
+  if (/^\/projects\/?$/.test(pathname)) return <ProjectsPage />;
   if (/^\/projects\/new\/?$/.test(pathname)) return <NewProjectPage />;
   if (/^\/projects\/add\/?$/.test(pathname)) return <AddProjectPage />;
   const project = /^\/projects\/(\d+)\/?$/.exec(pathname);

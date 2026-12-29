@@ -150,7 +150,7 @@ function DoneActions({ projectId, onFinish }: { projectId: number | null; onFini
           Open the project
         </Link>
       )}
-      <Link className="btn" to="/">
+      <Link className="btn" to="/projects">
         Back to Home
       </Link>
     </>
@@ -653,7 +653,7 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
                 Back to the preview
               </button>
               {!onFinish && (
-                <Link className="btn" to="/">
+                <Link className="btn" to="/projects">
                   Back to Home
                 </Link>
               )}
@@ -880,7 +880,7 @@ export function AddProjectPage() {
       <nav aria-label="Breadcrumb" className="crumbs">
         <ol>
           <li>
-            <Link to="/">Home</Link>
+            <Link to="/projects">Projects</Link>
           </li>
           <li aria-current="page">Add project</li>
         </ol>

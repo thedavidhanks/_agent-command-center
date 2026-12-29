@@ -33,7 +33,7 @@ web
 
 1. ACC orders everything that needs Dave by how much it blocks (spec section 6.9).
    A sign-in comes first, because one sign-in unblocks every conversation.
-2. After Dave clears one alert, ACC opens the next one, so he can clear a queue without going back to a list.
+2. After Dave answers a prompt, its conversation stays open, and Next takes him to the next item (spec section 6.9, item 7). He can clear a queue without going back to a list.
 3. Every agent runs inside its own project's container, and ACC never lets one project reach another's files or GitHub account.
 
 ## Operating Context

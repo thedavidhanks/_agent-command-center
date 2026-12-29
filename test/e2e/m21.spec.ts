@@ -78,7 +78,7 @@ test('a sign-in alert opens a terminal, the sign-in finishes, and ACC records th
   const before = ((await (await request.get('/api/settings/signin')).json()) as { lastSignInAt: string | null }).lastSignInAt;
   await googleAlert(request);
   await page.goto('/');
-  const strip = page.getByTestId('alert-strip').first();
+  const strip = page.getByTestId('alert-card').first();
   const open = strip.getByRole('button', { name: 'Open a terminal to sign in' });
   await expect(open).toBeVisible();
   // The Copy button stays as a fallback.
@@ -143,7 +143,9 @@ const COUNTDOWN_ANNOUNCEMENT = countdownAnnouncement(AUTOCLOSE_SECONDS);
 async function openAndFinishSignIn(page: Page, request: APIRequestContext, opts: { clock?: boolean } = {}): Promise<Locator> {
   await googleAlert(request);
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  // Opening the row first also works in a narrow window, which shows the list alone.
+  await page.getByTestId('home-row').first().getByRole('link').click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   // Installed before the exit, so the countdown's setTimeout chain is already fake by the time it starts.
@@ -172,7 +174,7 @@ async function advancePastCountdown(page: Page): Promise<void> {
 test('a successful sign-in closes itself after the countdown, and focus lands where Close puts it', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');
-  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  const open = page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' });
   await open.click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
@@ -229,7 +231,7 @@ test('Keep it open, activated from the keyboard, cancels the countdown and moves
 test('a failed sign-in never starts the auto-close countdown', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   await page.clock.install();
@@ -279,7 +281,7 @@ test('the auto-close countdown fits a 390px screen, with Keep it open and Close 
 test('Escape leaves the terminal, and the keyboard can reach the rest of the page', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   const input = page.locator('.xterm-helper-textarea');
@@ -310,7 +312,7 @@ test('Escape leaves the terminal, and the keyboard can reach the rest of the pag
 test('Close now ends the countdown at once, and focus lands where Close puts it', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');
-  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  const open = page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' });
   await open.click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
@@ -332,7 +334,7 @@ test('Close now ends the countdown at once, and focus lands where Close puts it'
 
 test('Escape during the countdown closes the panel at once, even with focus on Keep it open', async ({ page, request }) => {
   const panel = await openAndFinishSignIn(page, request, { clock: true });
-  const open = page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' });
+  const open = page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' });
   const keepOpen = panel.getByTestId('terminal-keep-open');
   // Focus was inside the terminal when the countdown started, so it moved to Keep it open.
   await expect(keepOpen).toBeFocused();
@@ -348,7 +350,7 @@ test('Escape during the countdown closes the panel at once, even with focus on K
 test('Escape after a failed sign-in does not close the panel', async ({ page, request }) => {
   await googleAlert(request);
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   await page.keyboard.type('nope');
@@ -369,7 +371,7 @@ test('a failed sign-in shows its exit code and records nothing', async ({ page, 
   await googleAlert(request);
   const before = ((await (await request.get('/api/settings/signin')).json()) as { lastSignInAt: string | null }).lastSignInAt;
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   await page.keyboard.type('nope');
@@ -391,7 +393,7 @@ test('an alert whose runtime stopped shows the error state', async ({ page, requ
     meta: { check: 'gh', runtimes: ['vsc-stopped-box'] },
   });
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Error');
   await expect(panel.getByRole('heading', { name: 'The terminal did not open' })).toBeVisible();
@@ -475,7 +477,9 @@ test('the terminal panel fits a 390px screen', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await googleAlert(request);
   await page.goto('/');
-  await page.getByTestId('alert-strip').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
+  // A narrow window shows the list first.
+  await page.getByTestId('home-row').first().getByRole('link').click();
+  await page.getByTestId('alert-card').first().getByRole('button', { name: 'Open a terminal to sign in' }).click();
   const panel = page.getByTestId('terminal-panel');
   await expect(panel.getByTestId('terminal-state')).toHaveText('Connected');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

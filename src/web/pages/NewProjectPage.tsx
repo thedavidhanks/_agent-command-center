@@ -259,7 +259,7 @@ function ResultView({ result, onFinish }: { result: CreationResult; onFinish?: (
                 Open the project
               </Link>
             )}
-            <Link className="btn" to="/">
+            <Link className="btn" to="/projects">
               Back to Home
             </Link>
           </>
@@ -275,7 +275,7 @@ export function NewProjectPage() {
       <nav aria-label="Breadcrumb" className="crumbs">
         <ol>
           <li>
-            <Link to="/">Home</Link>
+            <Link to="/projects">Projects</Link>
           </li>
           <li aria-current="page">New project</li>
         </ol>

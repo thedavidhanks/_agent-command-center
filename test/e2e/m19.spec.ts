@@ -64,8 +64,8 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
-test('Home offers Add project and New project and never offers a rescan', async ({ page }) => {
-  await page.goto('/');
+test('Projects offers Add project and New project and never offers a rescan', async ({ page }) => {
+  await page.goto('/projects');
   const panel = page.locator('.projects-panel');
   await expect(panel.getByRole('link', { name: 'Add project' })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'New project' })).toBeVisible();
@@ -174,7 +174,7 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   await remove.getByTestId('remove-preview').click();
   await expect(remove).toContainText('ACC deletes no file');
   await remove.getByTestId('remove-confirm').click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/projects$/);
   expect((await projects(request)).some((p) => p.relPath === 'garden-planner')).toBe(false);
   expect(readdirSync(folderPath).sort()).toEqual(before);
 });
@@ -305,8 +305,8 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   await expect(page.getByTestId('project-place')).toHaveText(/Stored in ACC volume acc-dev-project-seed-notes/);
   await expect(page.getByTestId('volume-open-hint')).toContainText('Attach to Running Container');
 
-  // Home groups the project under ACC volumes, by its name.
-  await page.goto('/');
+  // Projects groups the project under ACC volumes, by its name.
+  await page.goto('/projects');
   const group = page.locator('.proj-group').filter({ has: page.getByRole('heading', { name: /ACC volumes/ }) });
   await expect(group.getByTestId('project-row')).toHaveCount(1);
   await expect(group.getByRole('link', { name: 'seed-notes' })).toBeVisible();
@@ -328,7 +328,7 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   await bothSchemes(page, 'The remove project panel');
   await shoot(page, remove, 'm19-remove-volume');
   await go.click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/projects$/);
   expect((await volumeState(request)).volumes.some((v) => v.name === 'acc-dev-project-seed-notes')).toBe(false);
   expect((await projects(request)).some((p) => p.name === 'seed-notes')).toBe(false);
 });

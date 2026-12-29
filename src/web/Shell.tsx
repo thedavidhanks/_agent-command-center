@@ -9,7 +9,8 @@ import { SearchIcon } from './components/icons';
 import { Link, navigate, usePathname, useSearch } from './router';
 
 const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
-  { to: '/', label: 'Home', match: (p) => p === '/' || (p.startsWith('/projects') && !p.startsWith('/projects/new')) || p.startsWith('/tasks') },
+  { to: '/', label: 'Home', match: (p) => p === '/' },
+  { to: '/projects', label: 'Projects', match: (p) => (p.startsWith('/projects') && !p.startsWith('/projects/new')) || p.startsWith('/tasks') },
   { to: '/projects/new', label: 'New project', match: (p) => p.startsWith('/projects/new') },
   { to: '/catalog', label: 'Catalog', match: (p) => p.startsWith('/catalog') },
   { to: '/conversations', label: 'Conversations', match: (p) => p.startsWith('/conversations') },
@@ -22,6 +23,8 @@ function isField(el: Element | null): boolean {
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
 }
+
+const searchHref = (q: string) => (q.trim() ? `/projects?q=${encodeURIComponent(q.trim())}` : '/projects');
 
 function SearchBar() {
   const pathname = usePathname();
@@ -49,15 +52,13 @@ function SearchBar() {
   }, []);
 
   const apply = (q: string) => {
-    const to = q.trim() ? `/?q=${encodeURIComponent(q.trim())}` : '/';
-    // On Home the list narrows as Dave types. Elsewhere, Enter opens Home.
-    if (pathname === '/') navigate(to, { replace: true });
+    // On Projects the list narrows as Dave types. Elsewhere, Enter opens Projects.
+    if (pathname === '/projects') navigate(searchHref(q), { replace: true });
   };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const q = value.trim();
-    navigate(q ? `/?q=${encodeURIComponent(q)}` : '/', { replace: pathname === '/' });
+    navigate(searchHref(value), { replace: pathname === '/projects' });
   };
 
   return (

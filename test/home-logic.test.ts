@@ -1,0 +1,101 @@
+// Unit tests for Home's list and the slash commands (spec sections 6.16,
+// item 1, and 6.6, item 10).
+import { describe, expect, it } from 'vitest';
+import type { Alert } from '../src/shared/alerts.js';
+import type { ConversationSummary } from '../src/shared/sessions.js';
+import { buildHome, conversationOf, parseSelection, selectionHref, topicOf } from '../src/web/lib/home-logic.js';
+import { queueKey } from '../src/web/lib/keyboard.js';
+import { accCommand, matchCommands, parseSlash, slashQuery } from '../src/web/lib/slash-logic.js';
+
+const conv = (id: number, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
+  id,
+  projectId: 1,
+  projectName: 'beta',
+  taskId: null,
+  taskName: null,
+  finished: false,
+  title: `Talk ${id}`,
+  state: 'idle',
+  activeHelpers: 0,
+  lastActivityAt: `2026-12-29T10:0${id}:00.000Z`,
+  latest: null,
+  question: null,
+  prompt: null,
+  ...over,
+});
+const alert = (id: number, over: Partial<Alert> = {}): Alert =>
+  ({ id, kind: 'permission', title: `Alert ${id}`, projectId: 1, conversationId: null, taskId: null, promptId: null, ...over }) as Alert;
+
+describe('buildHome', () => {
+  it('keeps the order of the alerts, and shows a conversation once', () => {
+    const home = buildHome({ needYou: [alert(1, { kind: 'signin' }), alert(2, { conversationId: 2 }), alert(3, { conversationId: 2 })], later: [alert(4, { conversationId: 3 }), alert(5, { conversationId: 2 })] }, [conv(1), conv(2), conv(3)]);
+    expect(home.needsYou.map((i) => i.key)).toEqual(['a1', 'c2']);
+    expect(home.needsYou[1]).toMatchObject({ alerts: [{ id: 2 }, { id: 3 }, { id: 5 }] });
+    expect(home.later.map((i) => i.key)).toEqual(['c3']);
+    expect(home.groups.flatMap((g) => g.items.map((i) => i.key))).toEqual(['c1']);
+  });
+
+  it('sorts projects by name and conversations by the latest activity', () => {
+    const home = buildHome({ needYou: [], later: [] }, [conv(1), conv(2), conv(3, { projectId: 2, projectName: 'Alpha' })], { '1': 4, '9': 1 }, new Map([[9, 'gamma']]));
+    expect(home.groups.map((g) => [g.name, g.items.map((i) => i.key), g.finished])).toEqual([
+      ['Alpha', ['c3'], 0],
+      ['beta', ['c2', 'c1'], 4],
+      ['gamma', [], 1],
+    ]);
+  });
+});
+
+describe('conversationOf', () => {
+  const list = [conv(1, { taskId: 7 }), conv(2, { taskId: 7 })];
+  it('gives a task alert to the latest conversation of the task', () => {
+    expect(conversationOf(alert(1, { kind: 'task_done', taskId: 7 }), list)?.id).toBe(2);
+  });
+  it('keeps sign-ins alone, and an unknown conversation gives none', () => {
+    expect(conversationOf(alert(1, { kind: 'signin', conversationId: 1 }), list)).toBeNull();
+    expect(conversationOf(alert(1, { conversationId: 99 }), list)).toBeNull();
+  });
+});
+
+it('topicOf uses the task name, and adds the title when a task has two conversations', () => {
+  const a = conv(1, { taskId: 7, taskName: 'Filters' });
+  expect(topicOf(a, [a])).toBe('Filters');
+  expect(topicOf(a, [a, conv(2, { taskId: 7, taskName: 'Filters' })])).toBe('Filters: Talk 1');
+  expect(topicOf(conv(3, { title: null }), [])).toBe('Conversation 3');
+});
+
+it('the address round-trips every selection, and ignores nonsense', () => {
+  for (const href of ['/?conversation=3', '/?alert=4', '/?new=1', '/?new=1&project=2', '/?new=1&project=2&task=5', '/?new=1&project=2&task=none']) {
+    expect(selectionHref(parseSelection(href.slice(1)))).toBe(href);
+  }
+  expect(parseSelection('?conversation=abc')).toBeNull();
+  expect(parseSelection('?conversation=-1')).toBeNull();
+  expect(parseSelection('')).toBeNull();
+});
+
+describe('slash commands', () => {
+  it('tells a command from a path or plain text', () => {
+    expect(slashQuery('/mo')).toBe('mo');
+    expect(slashQuery('/')).toBe('');
+    expect(slashQuery('/model ')).toBeNull();
+    expect(slashQuery('/src/app.ts')).toBeNull();
+    expect(parseSlash('/plugin:skill  do it\nnow')).toEqual({ name: 'plugin:skill', args: 'do it\nnow' });
+    expect(parseSlash('/src/app.ts is broken')).toBeNull();
+    expect(parseSlash('see /model')).toBeNull();
+  });
+  it('runs /model and /clear in ACC, and sends the rest', () => {
+    expect(accCommand('/model opus')).toEqual({ run: 'model', model: 'opus' });
+    expect(accCommand('/model')).toEqual({ run: 'model', model: '' });
+    expect(accCommand('/new')).toEqual({ run: 'clear' });
+    expect(accCommand('/compact')).toBeNull();
+  });
+  it('lists names that start with the query before names that contain it', () => {
+    const c = (name: string, aliases: string[] = []) => ({ name, aliases, description: '', argumentHint: '' });
+    expect(matchCommands([c('recontext'), c('context'), c('wipe', ['con']), c('model')], 'con').map((x) => x.name)).toEqual(['context', 'wipe', 'recontext']);
+  });
+});
+
+it('g goes to the next item outside a text field', () => {
+  expect(queueKey({ key: 'g' }, { inField: false, inBay: false })).toBe('nextNeed');
+  expect(queueKey({ key: 'g' }, { inField: true, inBay: false })).toBeNull();
+  expect(queueKey({ key: 'g', repeat: true }, { inField: false, inBay: false })).toBeNull();
+});

@@ -1,175 +1,347 @@
-// Home (spec section 6.16, item 1): the search bar in the rail, the "needs
-// you" bay, and projects grouped with their active tasks.
+// Home (spec section 6.16, item 1): every open conversation on the left, with
+// what needs Dave first, and the selected one in full on the right. The
+// address holds the selection, so Back and a shared link both work.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { countsLabel, type Alert } from '../../shared/alerts';
+import type { ConversationSummaries, ConversationSummary } from '../../shared/sessions';
 import type { Task } from '../../shared/tasks';
-import type { IndexStatus, Project } from '../../shared/types';
+import type { Project } from '../../shared/types';
+import { useAlerts } from '../alerts-store';
 import { api, subscribeEvents } from '../api';
-import { AccountTag } from '../components/AccountTag';
-import { NeedsYou } from '../components/NeedsYou';
-import { localTime, plural } from '../lib/format';
-import { projectLabel, VOLUME_GROUP } from '../lib/project-place';
-import { Link, useNavigationCount, useSearch } from '../router';
+import { AlertCard, isPrompt, KIND_LABEL, KIND_TONE } from '../components/AlertCard';
+import { KeyboardIcon } from '../components/icons';
+import { NewConversation } from '../components/NewConversation';
+import type { PromptHandle } from '../components/PromptAnswer';
+import { ChatPanel, UsageRow } from '../components/SessionPanels';
+import { plural, waited } from '../lib/format';
+import {
+  alertKey,
+  buildHome,
+  conversationKey,
+  conversationOf,
+  itemHref,
+  parseSelection,
+  selectionHref,
+  topicOf,
+  type HomeItem,
+  type HomeSelection,
+} from '../lib/home-logic';
+import { isTextEntry, optionKey, queueKey, SHORTCUTS, step } from '../lib/keyboard';
+import { Link, navigate, useNavigationCount, useSearch } from '../router';
+import { sessionsApi } from '../sessions/api';
+import { clearFirstMessage, peekFirstMessage } from '../sessions/first-message';
+import { useTaskSessions } from '../sessions/useTaskSessions';
 import { tasksApi } from '../tasks-api';
 
-const STATUS_LABEL: Record<Task['status'], string> = { active: 'active', waiting: 'waiting on Dave', done: 'done' };
+const STATE_WORD: Record<ConversationSummary['state'], string> = {
+  running: 'Running',
+  waiting: 'Waiting',
+  idle: 'Idle',
+  needs_signin: 'Needs sign-in',
+  error: 'Error',
+  interrupted: 'Interrupted',
+  in_vscode: 'In VS Code',
+};
 
-/**
- * Groups projects by their top folder. Single top-level projects share the
- * "Workspace" group. Projects that ACC keeps in its own volumes share the
- * "ACC volumes" group at the end.
- */
-export function groupProjects(projects: Project[]): [string, Project[]][] {
-  const byTop = new Map<string, Project[]>();
-  const volumes: Project[] = [];
-  for (const p of projects) {
-    if (p.storage === 'volume') {
-      volumes.push(p);
-      continue;
-    }
-    const top = p.relPath.split('/')[0]!;
-    byTop.set(top, [...(byTop.get(top) ?? []), p]);
-  }
-  const loose: Project[] = [];
-  const groups: [string, Project[]][] = [];
-  for (const [top, list] of byTop) {
-    if (list.length === 1 && !list[0]!.relPath.includes('/')) loose.push(list[0]!);
-    else groups.push([top, list.sort((a, b) => a.relPath.localeCompare(b.relPath))]);
-  }
-  groups.sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
-  if (loose.length) groups.unshift(['Workspace', loose.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { sensitivity: 'base' }))]);
-  if (volumes.length) groups.push([VOLUME_GROUP, volumes.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))]);
-  return groups;
-}
+const STATE_TONE: Record<ConversationSummary['state'], string> = {
+  running: 'done',
+  waiting: 'question',
+  idle: 'neutral',
+  needs_signin: 'signin',
+  error: 'failure',
+  interrupted: 'neutral',
+  in_vscode: 'permission',
+};
 
-/** Runs promise-returning jobs with a small concurrency limit. */
-async function pool<T>(items: T[], limit: number, job: (item: T) => Promise<void>): Promise<void> {
-  const queue = [...items];
-  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    while (queue.length) await job(queue.shift()!);
-  });
-  await Promise.all(workers);
-}
+const WHO = { agent: '', dave: 'You: ', acc: 'ACC: ' } as const;
 
-function ProjectRow({ project, tasks, label }: { project: Project; tasks: Task[]; label: string }) {
-  return (
-    <li className="proj" data-testid="project-row">
-      <div className="proj-head">
-        <Link className="proj-name" to={`/projects/${project.id}`}>
-          {label}
-        </Link>
-        {project.kind !== 'repo' && <span className="tag">{project.kind}</span>}
-        {project.storage === 'volume' && <span className="tag">ACC volume</span>}
-        {project.hasDevcontainer && <span className="tag">dev container</span>}
-        <AccountTag project={project} />
-        {project.containerChoicePending && <span className="tag tag--warn">container choice</span>}
-      </div>
-      {project.description ? (
-        <p className="proj-desc">{project.description}</p>
-      ) : (
-        <p className="proj-desc muted">{project.indexError ? 'Not described yet. The indexer could not run.' : 'Not described yet.'}</p>
-      )}
-      {tasks.length > 0 && (
-        <ul className="proj-tasks" aria-label={`Active tasks in ${project.name}`}>
-          {tasks.map((t) => (
-            <li key={t.id} className={`task-line task-line--${t.status}`}>
-              <span className="task-dot" aria-hidden="true" />
-              <Link to={`/tasks/${t.id}`}>{t.name}</Link>
-              <span className="task-line-status">{STATUS_LABEL[t.status]}</span>
-              {t.branch && <code className="code-inline">{t.branch}</code>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
+/** Events that can change a row of the list. */
+const LIST_EVENTS = /^(hello|conversation\.(created|state|message|helpers|history_imported)|prompt\.|task\.|project\.|alert\.)/;
+const RELOAD_MS = 700;
 
-export function HomePage() {
-  const search = useSearch();
-  const query = (new URLSearchParams(search).get('q') ?? '').trim();
-  const [projects, setProjects] = useState<Project[] | null>(null);
-  const [tasks, setTasks] = useState<Map<number, Task[]>>(new Map());
-  const [results, setResults] = useState<Project[] | null>(null);
-  const [status, setStatus] = useState<IndexStatus | null>(null);
-  const [progress, setProgress] = useState('');
+/** Loads the rows, and the finished rows of the projects that Dave opened. Events reload them at most every 0.7 seconds. */
+function useSummaries(expanded: ReadonlySet<number>) {
+  const [data, setData] = useState<ConversationSummaries | null>(null);
+  const [finished, setFinished] = useState<ReadonlyMap<number, ConversationSummary[]>>(new Map());
   const [error, setError] = useState<string | null>(null);
-  const [onlyActive, setOnlyActive] = useState(false);
-  const projectsRef = useRef<Project[]>([]);
-
-  const loadTasks = useCallback((ids: number[]) => {
-    void pool(ids, 8, async (id) => {
-      const list = await tasksApi.list(id).catch(() => [] as Task[]);
-      const open = list.filter((t) => t.status !== 'done');
-      setTasks((m) => {
-        const next = new Map(m);
-        if (open.length) next.set(id, open);
-        else next.delete(id);
-        return next;
-      });
-    });
-  }, []);
-
   const load = useCallback(() => {
-    api.projects().then(
-      (list) => {
-        projectsRef.current = list;
-        setProjects(list);
+    sessionsApi.summaries().then(
+      (d) => {
+        setData(d);
         setError(null);
-        loadTasks(list.map((p) => p.id));
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => setError(`ACC could not load the conversations: ${e.message}`),
     );
-    api.indexStatus().then(setStatus, () => {});
-  }, [loadTasks]);
-
+    for (const projectId of expanded) {
+      sessionsApi.summaries({ finishedIn: projectId }).then(
+        (d) => setFinished((m) => new Map(m).set(projectId, d.conversations)),
+        (e: Error) => setError(`ACC could not load the finished conversations: ${e.message}`),
+      );
+    }
+  }, [expanded]);
   useEffect(() => {
     load();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const reloadSoon = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(load, 400);
-    };
     const stop = subscribeEvents((e) => {
-      if (e.type === 'index.progress') setProgress(`Checking ${e.data.done} of ${e.data.total} projects`);
-      if (e.type === 'index.started') setProgress('Checking descriptions now');
-      if (e.type === 'index.finished' || e.type === 'index.failed') setProgress('');
-      if (e.type === 'project.updated' || e.type === 'index.finished' || e.type === 'index.failed') reloadSoon();
-      if (e.type === 'task.created' || e.type === 'task.updated' || e.type === 'task.done' || e.type === 'task.worktree_removed') {
-        loadTasks([e.data.projectId]);
-      }
+      if (timer || !LIST_EVENTS.test(e.type)) return;
+      timer = setTimeout(() => {
+        timer = null;
+        load();
+      }, RELOAD_MS);
     });
     return () => {
       stop();
       if (timer) clearTimeout(timer);
     };
-  }, [load, loadTasks]);
+  }, [load]);
+  return { data, finished, error };
+}
 
+function Row({ item, all, projectName, current, onOpen, rowRef, onFocus }: {
+  item: HomeItem;
+  all: ConversationSummary[];
+  projectName: string | null;
+  current: boolean;
+  onOpen: () => void;
+  rowRef: (el: HTMLAnchorElement | null) => void;
+  onFocus: () => void;
+}) {
+  const c = item.type === 'conversation' ? item.conversation : null;
+  const alert = item.type === 'alert' ? item.alert : (item.alerts[0] ?? null);
+  const topic = c ? topicOf(c, all) : alert!.title;
+  const tone = alert ? KIND_TONE[alert.kind] : STATE_TONE[c!.state];
+  const word = alert ? KIND_LABEL[alert.kind] : STATE_WORD[c!.state];
+  let summary = alert?.body ?? '';
+  let who = '';
+  let question: string | null = null;
+  if (c?.prompt) summary = c.prompt.text;
+  else if (c && alert?.kind !== 'conversation_error') {
+    summary = c.latest?.text ?? 'No messages yet.';
+    who = c.latest ? WHO[c.latest.who] : '';
+    question = c.question;
+  }
+  const since = alert ? alert.createdAt : c!.lastActivityAt;
+  return (
+    <li className={`home-row${current ? ' is-current' : ''}`} data-testid="home-row" data-key={item.key}>
+      <Link to={itemHref(item)} className="home-row-link" aria-current={current ? 'true' : undefined} ref={rowRef} onClick={onOpen} onFocus={onFocus}>
+        <span className="home-row-head">
+          <span className="home-row-title">
+            {topic}
+            {projectName && <span className="home-row-project"> - {projectName}</span>}
+          </span>
+          <span className="home-row-time" title={`${alert ? 'Waiting since' : 'Last activity'} ${new Date(since).toLocaleString()}`}>
+            {waited(since)}
+          </span>
+        </span>
+        <span className="home-row-summary">
+          <span className={`kind kind--${tone}`}>{word}</span>{' '}
+          {who}
+          {summary}
+        </span>
+        {question && <span className="home-row-question">{question}</span>}
+      </Link>
+    </li>
+  );
+}
+
+/** One conversation, or a new one, in full. */
+function ConversationPanel(props: {
+  projectId: number;
+  taskId: number | null;
+  /** Null for a new conversation. */
+  conversationId: number | null;
+  title: React.ReactNode;
+  tools: React.ReactNode;
+  alerts: React.ReactNode;
+}) {
+  const { projectId, taskId, conversationId } = props;
+  const s = useTaskSessions(projectId, taskId, conversationId, conversationId === null);
+  const [firstMessage] = useState(() => (taskId === null ? null : peekFirstMessage(taskId)));
+  // The first message creates the conversation, and the address follows it.
+  const shown = s.selected?.id ?? null;
   useEffect(() => {
-    if (!query) {
-      setResults(null);
-      return;
-    }
-    // A response for an older query must not replace the current results.
+    if (conversationId === null && shown !== null) navigate(selectionHref({ type: 'conversation', id: shown }), { replace: true });
+  }, [conversationId, shown]);
+  return (
+    <ChatPanel
+      s={s}
+      single
+      title={props.title}
+      tools={props.tools}
+      usage={<UsageRow s={s} />}
+      alerts={props.alerts}
+      firstMessage={firstMessage}
+      onFirstSent={() => taskId !== null && clearFirstMessage(taskId)}
+      onStartNew={() => {
+        navigate(selectionHref({ type: 'new', projectId, taskId, picked: true }));
+        document.getElementById('composer-text')?.focus();
+      }}
+    />
+  );
+}
+
+function PanelTitle({ topic, project }: { topic: string; project: string }) {
+  return (
+    <>
+      {topic} <span className="home-row-project">- {project}</span>
+    </>
+  );
+}
+
+/** A task's name for a new conversation. A task without a conversation is in no list. */
+function useTask(id: number | null): Task | null {
+  const [task, setTask] = useState<Task | null>(null);
+  useEffect(() => {
+    setTask(null);
+    if (id === null) return;
     let live = true;
-    const handle = setTimeout(() => {
-      api.search(query).then(
-        (r) => {
-          if (live) setResults(r.map((x) => x.project));
-        },
-        (e: Error) => {
-          if (live) setError(e.message);
-        },
-      );
-    }, 120);
+    tasksApi.task(id).then(
+      (r) => live && setTask(r.task),
+      () => {},
+    );
     return () => {
       live = false;
-      clearTimeout(handle);
     };
-  }, [query, projects]);
+  }, [id]);
+  return task;
+}
 
-  // A link to /#needs-you scrolls to the bay and moves focus to its heading.
-  // It also works when Home is already open.
+const isField = (el: Element | null) => !!el && isTextEntry(el.tagName, el.getAttribute('type'), (el as HTMLElement).isContentEditable);
+
+export function HomePage() {
+  const search = useSearch();
   const navigations = useNavigationCount();
+  const { list, loaded, reload } = useAlerts();
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const { data, finished, error: listError } = useSummaries(expanded);
+  const [error, setError] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
+  /** The first item that needed Dave when the page opened. It shows until Dave picks something. */
+  const [auto, setAuto] = useState<HomeSelection | null>(null);
+  const autoDone = useRef(false);
+  /** The row that the keyboard acts on. */
+  const [cursor, setCursor] = useState<string | null>(null);
+  /** A conversation that no list holds, such as a finished one behind a link. */
+  const [extra, setExtra] = useState<ConversationSummary | null>(null);
+  const [missing, setMissing] = useState<number | null>(null);
+  // Prompt alerts that ACC cannot answer here. Done dismisses them with force.
+  const [unanswerable, setUnanswerable] = useState<ReadonlySet<number>>(new Set());
+  // Alerts with a Later or Done request in flight. A second press must not send another.
+  const busy = useRef(new Set<number>());
+  const rows = useRef(new Map<string, HTMLAnchorElement>());
+  const panel = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const promptHandle = useRef<PromptHandle | null>(null);
+  /** Where focus goes after React commits: a row, or the panel's heading. */
+  const pendingFocus = useRef<{ key: string } | 'panel' | null>(null);
+  /** The focused row that this commit takes out of the page. It comes back in another group when its item moves. */
+  const movingFocus = useRef<string | null>(null);
+
+  // An old search link opens the Projects page, which holds the results now.
+  const oldQuery = new URLSearchParams(search).get('q');
+  useEffect(() => {
+    if (oldQuery !== null) navigate(`/projects?q=${encodeURIComponent(oldQuery)}`, { replace: true });
+  }, [oldQuery]);
+
+  useEffect(() => {
+    const load = () => api.projects().then(setProjects, (e: Error) => setError(e.message));
+    void load();
+    return subscribeEvents((e) => {
+      if (e.type === 'project.updated' || e.type === 'hello') void load();
+    });
+  }, []);
+
+  const names = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
+  const conversations = useMemo(() => data?.conversations ?? [], [data]);
+  const home = useMemo(() => buildHome(list, conversations, data?.finishedCounts, names), [list, conversations, data, names]);
+  const ready = loaded && data !== null;
+  const allAlerts = useMemo(() => [...list.needYou, ...list.later], [list]);
+
+  // ---- The selection -----------------------------------------------------------
+  const picked = useMemo(() => parseSelection(search), [search]);
+  const raw = picked ?? auto;
+  // An alert that belongs to a conversation opens the conversation.
+  const selection = useMemo((): HomeSelection | null => {
+    if (raw?.type !== 'alert') return raw;
+    const alert = allAlerts.find((a) => a.id === raw.id);
+    const owner = alert && conversationOf(alert, conversations);
+    return owner ? { type: 'conversation', id: owner.id } : raw;
+  }, [raw, allAlerts, conversations]);
+  const openKey = selection?.type === 'conversation' ? conversationKey(selection.id) : selection?.type === 'alert' ? alertKey(selection.id) : null;
+
+  useEffect(() => {
+    if (autoDone.current || !ready) return;
+    autoDone.current = true;
+    const first = home.needsYou[0];
+    if (first && !picked) setAuto(parseSelection(itemHref(first).slice(1)));
+  }, [ready, home, picked]);
+
+  const selectedId = selection?.type === 'conversation' ? selection.id : null;
+  const finishedRows = useMemo(() => [...finished.values()].flat(), [finished]);
+  const known = selectedId === null ? null : (conversations.find((c) => c.id === selectedId) ?? finishedRows.find((c) => c.id === selectedId) ?? null);
+  const shown = known ?? (extra?.id === selectedId ? extra : null);
+  useEffect(() => {
+    if (selectedId === null || !ready || known) return;
+    let live = true;
+    sessionsApi.summaries({ id: selectedId }).then(
+      (d) => {
+        if (!live) return;
+        setExtra(d.conversations[0] ?? null);
+        setMissing(d.conversations.length ? null : selectedId);
+      },
+      (e: Error) => live && setError(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [selectedId, ready, known]);
+
+  const openAlerts = useMemo(() => {
+    if (selection?.type === 'alert') return allAlerts.filter((a) => a.id === selection.id);
+    if (!shown) return [];
+    return allAlerts.filter((a) => conversationOf(a, known ? conversations : [...conversations, shown])?.id === shown.id);
+  }, [selection, shown, known, allAlerts, conversations]);
+  const nextItems = home.needsYou.filter((i) => i.key !== openKey);
+
+  // ---- The visible rows, in order --------------------------------------------------
+  const visible: HomeItem[] = [
+    ...home.needsYou,
+    ...home.later,
+    ...home.groups.flatMap((g) => [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])]),
+  ];
+  function finishedItems(projectId: number): HomeItem[] {
+    const up = new Set([...home.needsYou, ...home.later].map((i) => i.key));
+    return (finished.get(projectId) ?? [])
+      .map((c): HomeItem => ({ key: conversationKey(c.id), type: 'conversation', conversation: c, alerts: [] }))
+      .filter((i) => !up.has(i.key));
+  }
+
+  useEffect(() => setCursor(openKey), [openKey]);
+
+  // Focus waits for the commit, because a row can move between groups or
+  // arrive with the same reload. In a narrow window the list is hidden while a
+  // conversation shows, so the panel's heading takes the focus.
+  useEffect(() => {
+    movingFocus.current = null;
+    const want = pendingFocus.current;
+    if (!want) return;
+    if (want !== 'panel') {
+      const row = rows.current.get(want.key);
+      if (row?.offsetParent) {
+        pendingFocus.current = null;
+        row.focus();
+        return;
+      }
+    }
+    const heading = document.getElementById('chat-title');
+    if (heading?.offsetParent) {
+      pendingFocus.current = null;
+      heading.focus({ preventScroll: true });
+    }
+  });
+
+  // A link to /#needs-you moves to the list. It also works when Home is already open.
   useEffect(() => {
     if (location.hash !== '#needs-you') return;
     const title = document.getElementById('needs-you-title');
@@ -177,120 +349,412 @@ export function HomePage() {
     title?.focus({ preventScroll: true });
   }, [search, navigations]);
 
-  const byId = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p])), [projects]);
-  const visible = useMemo(() => {
-    const list = projects ?? [];
-    return onlyActive ? list.filter((p) => tasks.has(p.id)) : list;
-  }, [projects, tasks, onlyActive]);
-  const groups = useMemo(() => groupProjects(visible), [visible]);
-  const activeCount = [...tasks.values()].reduce((n, l) => n + l.length, 0);
+  // ---- Actions -----------------------------------------------------------------------
+  const alertsOf = (item: HomeItem): Alert[] => (item.type === 'alert' ? [item.alert] : item.alerts);
 
-  const indexLine =
-    progress ||
-    (status?.running ? 'Checking descriptions now' : status?.lastRunAt ? `Descriptions checked ${localTime(status.lastRunAt)}` : 'Descriptions not checked yet');
+  /** Tells ACC that Dave opened the item's alerts. Opening a postponed alert moves it back up (spec section 6.9, item 11). */
+  const opened = (item: HomeItem) => {
+    const alerts = alertsOf(item);
+    if (alerts.length === 0) return;
+    void Promise.all(alerts.map((a) => api.openAlert(a.id))).then(
+      () => reload(),
+      (e: Error) => setError(e.message),
+    );
+  };
+  const open = (item: HomeItem) => {
+    navigate(itemHref(item));
+    opened(item);
+    pendingFocus.current = { key: item.key };
+  };
+  const openNext = () => {
+    if (nextItems[0]) open(nextItems[0]);
+  };
 
-  return (
-    <div className="page page-home">
-      <NeedsYou projects={byId} />
+  // Later and Done leave nothing to watch, so the next item opens (spec section 6.9, item 7).
+  const finish = (alert: Alert, request: () => Promise<unknown>) => {
+    if (busy.current.has(alert.id)) return;
+    busy.current.add(alert.id);
+    const leaving = openAlerts.some((a) => a.id === alert.id);
+    request()
+      .then(async () => {
+        setError(null);
+        const fresh = await reload();
+        if (!leaving || !fresh) return;
+        // Another alert of the same conversation keeps it open.
+        if (openAlerts.some((a) => a.id !== alert.id && fresh.needYou.some((x) => x.id === a.id))) return;
+        const next = buildHome(fresh, conversations).needsYou.find((i) => i.key !== openKey);
+        if (next) open(next);
+        else if (alert.kind !== 'task_done') {
+          setAuto(null);
+          navigate('/');
+        }
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => busy.current.delete(alert.id));
+  };
+  const dismissable = (a: Alert) => isPrompt(a) && (a.promptId === null || unanswerable.has(a.id));
+  const later = (a: Alert) => finish(a, () => api.laterAlert(a.id));
+  const resolve = (a: Alert) => finish(a, () => api.resolveAlert(a.id, { force: dismissable(a) }));
+  // Dave stays in the conversation after an answer, and Next takes him onward (spec section 6.9, item 7).
+  const answered = () => {
+    pendingFocus.current = 'panel';
+    void reload();
+  };
+  const setAnswerable = (id: number) => (ok: boolean) =>
+    setUnanswerable((cur) => {
+      if (ok !== cur.has(id)) return cur;
+      const next = new Set(cur);
+      if (ok) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
-      <section className="panel projects-panel" aria-labelledby="projects-title">
-        <div className="panel-head">
-          <h2 id="projects-title">{results ? `Projects matching “${query}”` : 'Projects'}</h2>
-          <span className="panel-sub" data-testid="project-count">
-            {results ? plural(results.length, 'match', 'matches') : projects ? `${plural(projects.length, 'project')}, ${plural(activeCount, 'open task')}` : ''}
-          </span>
-          <div className="panel-tools">
-            {!results && (
-              <div className="segmented" role="group" aria-label="Which projects to show">
-                <button type="button" aria-pressed={!onlyActive} onClick={() => setOnlyActive(false)}>
-                  All
-                </button>
-                <button type="button" aria-pressed={onlyActive} onClick={() => setOnlyActive(true)}>
-                  With open tasks
-                </button>
-              </div>
-            )}
-            <span className="hint" aria-live="polite">
-              {indexLine}
-            </span>
-            <Link to="/projects/add" className="btn btn-sm" data-testid="home-add-project">
-              Add project
+  // ---- Keys -------------------------------------------------------------------------
+  // The handler is re-added after every render, so it always sees fresh state.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const active = document.activeElement;
+      const inField = isField(active);
+      const inPage = !!(active && page.current?.contains(active));
+      const idle = !active || active === document.body;
+      const inList = !!active?.closest('.home-list');
+      // A narrow window can hide the panel. Its prompt must not take a key that Dave cannot see it take.
+      const handle = panel.current?.offsetParent ? promptHandle.current : null;
+      const option = optionKey(e, { inField, inBay: inPage || idle });
+      if (option !== null) {
+        if (!handle) return;
+        handle.pick(option);
+        e.preventDefault();
+        return;
+      }
+      const action = queueKey(e, { inField, inBay: inList });
+      if (!action || action === 'search') return;
+      const at = cursor ?? openKey;
+      const item = visible.find((i) => i.key === at) ?? null;
+      const alert = at === openKey ? (openAlerts[0] ?? null) : item ? (alertsOf(item)[0] ?? null) : null;
+      switch (action) {
+        case 'next':
+        case 'prev': {
+          const key = step(
+            visible.map((i) => i.key),
+            at,
+            action === 'next' ? 1 : -1,
+          );
+          setCursor(key);
+          if (key) rows.current.get(key)?.focus();
+          break;
+        }
+        case 'nextNeed':
+          openNext();
+          break;
+        case 'toggle':
+          if (item) open(item);
+          break;
+        case 'later':
+          if (alert && !alert.postponed) later(alert);
+          break;
+        case 'resolve':
+          if (alert && (!isPrompt(alert) || dismissable(alert))) resolve(alert);
+          break;
+        case 'allowOnce':
+          if (at === openKey) handle?.allowOnce();
+          break;
+        case 'allowAlways':
+          if (at === openKey) handle?.allowAlways();
+          break;
+        case 'deny':
+          if (at === openKey) handle?.startDeny();
+          break;
+        case 'help':
+          setHelp((h) => !h);
+          break;
+        case 'escape':
+          if (help && !inField) setHelp(false);
+          return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+
+  // ---- The page ------------------------------------------------------------------------
+  const projectName = (item: HomeItem) =>
+    item.type === 'conversation' ? item.conversation.projectName : item.alert.projectId !== null ? (names.get(item.alert.projectId) ?? null) : null;
+  const row = (item: HomeItem) => (
+    <Row
+      key={item.key}
+      item={item}
+      all={conversations}
+      projectName={projectName(item)}
+      current={item.key === openKey}
+      onOpen={() => opened(item)}
+      onFocus={() => setCursor(item.key)}
+      rowRef={(el) => {
+        if (el) {
+          rows.current.set(item.key, el);
+          if (movingFocus.current === item.key && document.activeElement !== el) el.focus();
+        } else {
+          if (document.activeElement === rows.current.get(item.key)) movingFocus.current = item.key;
+          rows.current.delete(item.key);
+        }
+      }}
+    />
+  );
+
+  const firstPrompt = openAlerts.find((a) => isPrompt(a) && !unanswerable.has(a.id));
+  const cards = openAlerts.map((a) => (
+    <AlertCard
+      key={a.id}
+      alert={a}
+      projectName={selection?.type === 'alert' && a.projectId !== null ? (names.get(a.projectId) ?? null) : null}
+      onLater={() => later(a)}
+      onResolve={() => resolve(a)}
+      onAnswered={answered}
+      dismissable={dismissable(a)}
+      onAnswerable={setAnswerable(a.id)}
+      handle={a === firstPrompt ? promptHandle : null}
+      links={
+        selection?.type === 'alert' &&
+        (a.taskId !== null ? (
+          <Link className="btn btn-quiet" to={`/tasks/${a.taskId}`}>
+            Open the task
+          </Link>
+        ) : (
+          a.projectId !== null && (
+            <Link className="btn btn-quiet" to={`/projects/${a.projectId}`}>
+              Open the project
             </Link>
-            <Link to="/projects/new" className="btn btn-sm">
-              New project
-            </Link>
+          )
+        ))
+      }
+    />
+  ));
+
+  const back = (
+    <Link to="/" className="btn btn-sm home-back" onClick={() => setAuto(null)}>
+      Back to the list
+    </Link>
+  );
+  const next = nextItems.length > 0 && (
+    <button type="button" className={`btn btn-sm${openAlerts.length === 0 ? ' btn-primary' : ''}`} onClick={openNext} data-testid="next-need">
+      Next: {plural(nextItems.length, selection ? 'more needs' : 'needs', selection ? 'more need' : 'need')} you <kbd>g</kbd>
+    </button>
+  );
+  const draftTask = useTask(selection?.type === 'new' && selection.picked ? selection.taskId : null);
+
+  const main = () => {
+    if (selection?.type === 'conversation') {
+      if (shown) {
+        const place = shown.taskId !== null ? `/tasks/${shown.taskId}` : `/projects/${shown.projectId}`;
+        return (
+          <ConversationPanel
+            key={openKey}
+            projectId={shown.projectId}
+            taskId={shown.taskId}
+            conversationId={shown.id}
+            title={<PanelTitle topic={topicOf(shown, conversations)} project={shown.projectName} />}
+            tools={
+              <>
+                <Link className="btn btn-sm btn-quiet" to={`${place}?conversation=${shown.id}`}>
+                  {shown.taskId !== null ? 'Open the task' : 'Open the project'}
+                </Link>
+                {next}
+                {back}
+              </>
+            }
+            alerts={cards.length > 0 && <div className="chat-alerts">{cards}</div>}
+          />
+        );
+      }
+      if (missing !== selection.id) return <p className="panel muted">Loading the conversation…</p>;
+    }
+    if (selection?.type === 'alert' && cards.length > 0) {
+      return (
+        <section className="panel home-alert" aria-labelledby="chat-title">
+          <div className="panel-head">
+            <h2 id="chat-title" tabIndex={-1}>
+              {KIND_LABEL[openAlerts[0]!.kind]}
+            </h2>
+            <div className="panel-tools">
+              {next}
+              {back}
+            </div>
           </div>
+          {cards}
+        </section>
+      );
+    }
+    if (selection?.type === 'new') {
+      const project = projects?.find((p) => p.id === selection.projectId) ?? null;
+      if (!projects) return <p className="panel muted">Loading the projects…</p>;
+      if (project && selection.picked) {
+        return (
+          <ConversationPanel
+            key={`new-${project.id}-${selection.taskId ?? 'none'}`}
+            projectId={project.id}
+            taskId={selection.taskId}
+            conversationId={null}
+            title={<PanelTitle topic={draftTask ? `New conversation: ${draftTask.name}` : 'New conversation'} project={project.name} />}
+            tools={
+              <>
+                {next}
+                {back}
+              </>
+            }
+            alerts={null}
+          />
+        );
+      }
+      return (
+        <NewConversation
+          projects={projects}
+          projectId={project?.id ?? null}
+          tools={
+            <>
+              {next}
+              {back}
+            </>
+          }
+        />
+      );
+    }
+    const gone = selection?.type === 'alert' ? ready : selection?.type === 'conversation';
+    return (
+      <section className="panel home-empty" aria-labelledby="chat-title">
+        <h2 id="chat-title" tabIndex={-1}>
+          {gone ? (selection?.type === 'alert' ? 'This alert is closed' : 'ACC has no such conversation') : 'No conversation is open'}
+        </h2>
+        <p className="hint">Pick one from the list to read it, answer it, or send the agent a new instruction.</p>
+        <div className="actions">
+          {next}
+          {back}
         </div>
-        {error && (
+      </section>
+    );
+  };
+
+  const noProjects = projects !== null && projects.length === 0;
+  return (
+    <div className={`page page-home${picked ? ' is-picked' : ''}`} ref={page}>
+      <section className="home-list" id="needs-you" aria-label="Conversations">
+        <div className="home-list-head">
+          <h1 id="needs-you-title" tabIndex={-1}>
+            Needs you
+          </h1>
+          <span className="bay-count" data-testid="bay-count">
+            {countsLabel(list.counts)}
+          </span>
+          <button type="button" className="btn btn-sm btn-quiet bay-keys" aria-expanded={help} aria-controls="shortcut-list" onClick={() => setHelp((h) => !h)}>
+            <KeyboardIcon /> Keys <kbd>?</kbd>
+          </button>
+          <Link to="/?new=1" className="btn btn-sm">
+            New conversation
+          </Link>
+        </div>
+        {help && (
+          <div className="shortcuts" id="shortcut-list">
+            <p className="hint">These keys work anywhere on this page outside a text field.</p>
+            <dl>
+              {SHORTCUTS.map((s) => (
+                <div key={s.does} className="shortcut">
+                  <dt>
+                    {s.keys.map((k) => (
+                      <kbd key={k}>{k}</kbd>
+                    ))}
+                  </dt>
+                  <dd>{s.does}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+        {(error ?? listError) && (
           <p role="alert" className="error">
-            {error}
+            {error ?? listError}
           </p>
         )}
-        {status?.lastError && !progress && <p className="notice">The last description check failed: {status.lastError}</p>}
-
-        {projects === null ? (
-          <ul className="proj-list" aria-busy="true">
-            {[0, 1, 2, 3].map((i) => (
-              <li key={i} className="proj proj--skeleton" />
-            ))}
+        {!ready ? (
+          <ul className="home-rows" aria-busy="true">
+            <li className="strip strip--skeleton" />
+            <li className="strip strip--skeleton" />
+            <li className="strip strip--skeleton" />
           </ul>
-        ) : results ? (
-          results.length === 0 ? (
-            <div className="empty">
-              <p>No project matches “{query}”.</p>
-              <p className="hint">Search looks at names, descriptions, and keywords. Try a shorter or related word.</p>
-            </div>
-          ) : (
-            <ul className="proj-list" data-testid="search-results">
-              {results.map((p) => (
-                <ProjectRow key={p.id} project={p} tasks={tasks.get(p.id) ?? []} label={projectLabel(p)} />
-              ))}
-            </ul>
-          )
-        ) : groups.length === 0 ? (
-          <div className="empty">
-            {onlyActive ? (
-              <p>No project has an open task. Start one from a project's page.</p>
-            ) : (
-              <>
-                <p>You haven't added a project yet.</p>
-                <p className="hint">
-                  ACC works only with the projects that you add. Use Add project to point ACC at a folder or a git origin. Use New project to start a
-                  new one.
-                </p>
-                <div className="actions">
-                  <Link to="/projects/add" className="btn btn-primary">
-                    Add project
-                  </Link>
-                  <Link to="/projects/new" className="btn">
-                    New project
-                  </Link>
-                </div>
-              </>
-            )}
+        ) : home.needsYou.length === 0 ? (
+          <div className="bay-empty">
+            <p className="bay-empty-title">Nothing needs you right now.</p>
+            <p className="hint">Questions, permission prompts, sign-in problems, and finished tasks appear here as soon as they happen.</p>
           </div>
         ) : (
-          groups.map(([group, list]) => (
-            <div key={group} className="proj-group">
-              <h3 className="proj-group-title">
-                {group} <span className="panel-sub">{list.length}</span>
-              </h3>
-              <ul className="proj-list">
-                {list.map((p) => (
-                  <ProjectRow
-                    key={p.id}
-                    project={p}
-                    tasks={tasks.get(p.id) ?? []}
-                    label={
-                      group === VOLUME_GROUP ? projectLabel(p) : group === 'Workspace' || p.relPath === group ? p.relPath : p.relPath.slice(group.length + 1)
-                    }
-                  />
-                ))}
-              </ul>
+          <ul className="home-rows" aria-label="Items that need you" data-testid="needs-you-list">
+            {home.needsYou.map(row)}
+          </ul>
+        )}
+        {home.later.length > 0 && (
+          <div className="home-group home-group--later">
+            <h2 className="home-group-title">
+              Later <span className="bay-count">{home.later.length}</span>
+            </h2>
+            <p className="hint">ACC does not open these by itself. Opening one moves it back up.</p>
+            <ul className="home-rows" aria-label="Postponed items" data-testid="later-list">
+              {home.later.map(row)}
+            </ul>
+          </div>
+        )}
+        {ready &&
+          home.groups.map((g) => {
+            const showing = expanded.has(g.projectId);
+            return (
+              <div key={g.projectId} className="home-group" data-testid="home-group">
+                <h2 className="home-group-title">
+                  <Link to={`/projects/${g.projectId}`}>{g.name}</Link>
+                  {g.finished > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-quiet"
+                      aria-expanded={showing}
+                      onClick={() =>
+                        setExpanded((cur) => {
+                          const set = new Set(cur);
+                          if (!set.delete(g.projectId)) set.add(g.projectId);
+                          return set;
+                        })
+                      }
+                    >
+                      {showing ? 'Hide' : 'Show'} {g.finished} finished<span className="visually-hidden"> in {g.name}</span>
+                    </button>
+                  )}
+                </h2>
+                {g.items.length > 0 && <ul className="home-rows">{g.items.map(row)}</ul>}
+                {showing && (
+                  <ul className="home-rows home-rows--finished" aria-label={`Finished conversations in ${g.name}`}>
+                    {finishedItems(g.projectId).map(row)}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.later.length === 0 && (
+          <p className="hint home-none">No conversation is open. Start one with New conversation.</p>
+        )}
+        {noProjects && (
+          <div className="bay-empty">
+            <p className="bay-empty-title">You haven't added a project yet.</p>
+            <p className="hint">ACC works only with the projects that you add.</p>
+            <div className="actions">
+              <Link to="/projects/add" className="btn btn-primary">
+                Add project
+              </Link>
+              <Link to="/projects/new" className="btn">
+                New project
+              </Link>
             </div>
-          ))
+          </div>
         )}
       </section>
+      <div className="home-main" ref={panel}>
+        {main()}
+      </div>
     </div>
   );
 }

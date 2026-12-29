@@ -1,0 +1,159 @@
+// One alert in Home's right panel (spec section 6.9). It names what waits,
+// shows how to fix or answer it, and offers Later and Done.
+import { useState } from 'react';
+import type { Alert } from '../../shared/alerts';
+import type { Prompt } from '../../shared/sessions';
+import { alertTerminalSignin } from '../../shared/terminal';
+import { waited } from '../lib/format';
+import { alertButtonLabel } from '../lib/terminal-logic';
+import { useTerminal } from '../terminal-store';
+import { CopyIcon, TerminalIcon } from './icons';
+import { PromptById, type PromptHandle } from './PromptAnswer';
+
+export const KIND_LABEL: Record<Alert['kind'], string> = {
+  signin: 'Sign-in',
+  signin_reminder: 'Reminder',
+  question: 'Question',
+  permission: 'Permission',
+  runtime_failed: 'Runtime',
+  conversation_error: 'Error',
+  container_choice: 'Container',
+  task_done: 'Finished',
+};
+
+/** The holder colour of a strip. */
+export const KIND_TONE: Record<Alert['kind'], string> = {
+  signin: 'signin',
+  signin_reminder: 'signin',
+  question: 'question',
+  permission: 'permission',
+  runtime_failed: 'failure',
+  conversation_error: 'failure',
+  container_choice: 'container',
+  task_done: 'done',
+};
+
+export const isPrompt = (a: Alert) => a.kind === 'question' || a.kind === 'permission';
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn btn-sm btn-quiet"
+      onClick={() =>
+        navigator.clipboard?.writeText(text).then(
+          () => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          },
+          () => {},
+        )
+      }
+    >
+      <CopyIcon /> {done ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
+interface Props {
+  alert: Alert;
+  projectName: string | null;
+  onLater: () => void;
+  onResolve: () => void;
+  onAnswered: (p: Prompt) => void;
+  /** ACC cannot answer this prompt alert, so Done dismisses it. */
+  dismissable: boolean;
+  onAnswerable: (ok: boolean) => void;
+  handle: React.Ref<PromptHandle | null>;
+  /** More actions, such as a link to the project. */
+  links?: React.ReactNode;
+}
+
+export function AlertCard(props: Props) {
+  const { alert } = props;
+  const terminal = useTerminal();
+  // A sign-in alert or reminder opens the browser terminal (spec section 6.8, items 3 and 9).
+  const signin = alertTerminalSignin(alert);
+  const meta: string[] = [];
+  if (props.projectName) meta.push(props.projectName);
+  if (alert.runtimeId && !isPrompt(alert)) meta.push(alert.runtimeId);
+  return (
+    <section
+      className={`strip alert-card strip--${KIND_TONE[alert.kind]} is-open`}
+      aria-labelledby={`alert-title-${alert.id}`}
+      data-alert-id={alert.id}
+      data-testid="alert-card"
+    >
+      <span className="strip-kind">{KIND_LABEL[alert.kind]}</span>
+      <div className="strip-main strip-main--static">
+        <h3 className="strip-title" id={`alert-title-${alert.id}`}>
+          {alert.title}
+        </h3>
+        <span className="strip-meta">
+          {meta.map((m) => (
+            <span key={m}>{m}</span>
+          ))}
+          {alert.meta.source === 'outside' && <span className="tag">started in VS Code</span>}
+          {alert.meta.answerInVscode && <span className="tag tag--warn">answer in VS Code</span>}
+          {alert.kind === 'permission' && alert.helpersActive && <span className="tag">helpers still working</span>}
+          {alert.postponed && <span className="tag">later</span>}
+        </span>
+      </div>
+      <span className="strip-time" title={`Waiting since ${new Date(alert.createdAt).toLocaleString()}`}>
+        {waited(alert.createdAt)}
+      </span>
+      <div className="strip-body">
+        {/* The question form below repeats a question's text. */}
+        {alert.body && (alert.kind !== 'question' || alert.promptId === null || props.dismissable) && <p className="strip-text">{alert.body}</p>}
+        {alert.meta.error && alert.meta.error !== alert.body && <pre className="code-block">{alert.meta.error}</pre>}
+        {signin && (
+          <div className="actions fix-terminal">
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="alert-terminal"
+              onClick={(e) => terminal.open({ purpose: 'signin-alert', id: String(alert.id) }, { opener: e.currentTarget })}
+            >
+              <TerminalIcon /> {alertButtonLabel(signin)}
+            </button>
+          </div>
+        )}
+        {alert.fixCommand && (
+          <div className="fix">
+            <span className="prompt-label">{signin ? 'Or run it yourself' : 'Fix it with'}</span>
+            <code className="code-inline">{alert.fixCommand}</code>
+            <CopyButton text={alert.fixCommand} />
+            {alert.meta.runtimes && alert.meta.runtimes.length > 0 && (
+              <span className="hint">One sign-in fixes {alert.meta.runtimes.join(', ')}.</span>
+            )}
+          </div>
+        )}
+        {isPrompt(alert) && alert.promptId !== null && (
+          <PromptById
+            promptId={alert.promptId}
+            onAnswered={props.onAnswered}
+            handle={props.handle}
+            onAnswerable={props.onAnswerable}
+          />
+        )}
+        {isPrompt(alert) && alert.promptId === null && (
+          <p className="notice">ACC no longer holds this prompt. Answer it where the agent runs, or mark it done.</p>
+        )}
+        <div className="actions strip-actions">
+          {!alert.postponed && (
+            <button type="button" className="btn" onClick={props.onLater}>
+              Later <kbd>l</kbd>
+            </button>
+          )}
+          {(!isPrompt(alert) || props.dismissable) && (
+            <button type="button" className="btn btn-primary" onClick={props.onResolve}>
+              Done <kbd>d</kbd>
+            </button>
+          )}
+          {props.links}
+        </div>
+      </div>
+    </section>
+  );
+}

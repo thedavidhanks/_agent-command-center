@@ -42,7 +42,7 @@ export function RemoveProjectPanel({ project }: { project: Project }) {
     setError(null);
     try {
       await addApi.remove(project.id, preview.deleteVolume, preview.planKey, preview.deleteVolume ? typed.trim() : null);
-      navigate('/');
+      navigate('/projects');
     } catch (err) {
       const fresh = err instanceof HttpError ? err.preview<RemoveProjectPreview>() : null;
       if (fresh) setPreview(fresh);

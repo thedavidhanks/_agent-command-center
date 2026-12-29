@@ -170,7 +170,8 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
 ## Layout
 
 1. Pages sit in a 96rem container with 16px gutters.
-2. Home splits into the bay (5 parts, sticky, with its own scroll) and the project list (7 parts).
+2. Home fills the window with two panes that scroll by themselves. The list is 20rem to 26rem wide, and the conversation takes the rest.
+   Under 1100px the list and the conversation take turns. Under 720px the page scrolls instead of the panes.
 3. The project page splits 7 to 4 between tasks and the runtime side column.
 4. The task page splits 2 to 1 between the chat and the prompts and usage column. Branch files span the full width below.
 5. The catalog splits 7 to 4 between the catalog and the permission bundles.
@@ -204,6 +205,20 @@ Two shadows exist.
 2. The title is a button that opens the strip in place. An open strip lifts and continues its holder tint down the left side.
 3. The Later rack drops the holder tint to a quiet grey, so postponed strips recede.
 4. Task rows on the project page use the same strip with a status holder.
+5. An alert card is an open strip without the button. Home shows it above the message box, or alone for an alert without a conversation.
+
+### Conversation rows
+
+1. A row on Home is a small strip. Its header holds the topic, the project in a lighter weight, and the waiting time.
+2. A small holder tag names the kind or the state in a word. The tint never stands without its word.
+3. The latest words follow the tag, cut at three lines. A question that ends the agent's reply follows in full, in the ink colour.
+4. The selected row takes the accent border and the soft accent ground. No row uses a coloured side bar.
+
+### Message box
+
+1. The mode and the model sit side by side under the text.
+2. The command menu opens in the page flow above the text. The arrow keys move in it, Tab completes a name, Enter runs it, and Escape closes it.
+3. "Helpers and usage" is one folded row under the header, with the tokens and the cost on its summary line.
 
 ### Review strips (milestone M13)
 

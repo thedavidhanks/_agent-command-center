@@ -1,7 +1,9 @@
 // Turns stored conversation messages into chat entries (spec section 6.6,
 // items 7 and 8). M3 stores each SDK message as Claude Code sent it, Dave's
 // messages with origin "dave", and ACC's own notes with origin "acc".
-import type { ConversationMessage } from '../../shared/sessions.js';
+import { toolSummary, type ConversationMessage } from '../../shared/sessions.js';
+
+export { toolSummary };
 
 /**
  * One chat entry. `messageId` is the stored message that the entry shows, so
@@ -43,28 +45,6 @@ interface ContentBlock {
 function blocksOf(content: unknown): ContentBlock[] {
   if (typeof content === 'string') return [{ type: 'text', text: content }];
   return Array.isArray(content) ? (content as ContentBlock[]) : [];
-}
-
-/** A short one-line summary of a tool call, such as the command it runs. */
-export function toolSummary(name: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  const pick = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : null);
-  const value =
-    pick('command') ??
-    pick('file_path') ??
-    pick('notebook_path') ??
-    pick('pattern') ??
-    pick('url') ??
-    pick('query') ??
-    pick('description') ??
-    pick('prompt') ??
-    pick('path');
-  const line = (value ?? '').split('\n')[0]!.trim();
-  if (name === 'AskUserQuestion') {
-    const q = (i.questions as { question?: string }[] | undefined)?.[0]?.question;
-    return q ?? 'asked a question';
-  }
-  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
 }
 
 function resultText(content: unknown): string {
