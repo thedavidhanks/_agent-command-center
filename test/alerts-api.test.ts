@@ -37,7 +37,7 @@ describe('alert API', () => {
   const post = (url: string) => app.inject({ method: 'POST', url });
 
   it('lists the "needs you" list in order with counts', async () => {
-    const task = ctx.alerts.raise({ kind: 'task_done', title: 'T' });
+    const task = ctx.alerts.raise({ kind: 'container_choice', title: 'T' });
     clock.advanceMinutes(1);
     const signin = ctx.alerts.raise({ kind: 'signin', title: 'S' });
     const res = await app.inject({ method: 'GET', url: '/api/alerts' });
@@ -53,7 +53,7 @@ describe('alert API', () => {
 
   it('postpones with Later, opens from Later, and resolves with the next alert', async () => {
     const q = ctx.alerts.raise({ kind: 'runtime_failed', title: 'R' });
-    const t = ctx.alerts.raise({ kind: 'task_done', title: 'T' });
+    const t = ctx.alerts.raise({ kind: 'container_choice', title: 'T' });
 
     const later = await post(`/api/alerts/${q.id}/later`);
     expect(later.json()).toMatchObject({ alert: { postponed: true }, nextAlertId: t.id, counts: { needYou: 1, later: 1 } });
@@ -140,7 +140,7 @@ describe('alert events over /ws', () => {
             resolve();
           }
         });
-        ws.on('open', () => setTimeout(() => ctx.alerts.raise({ kind: 'task_done', title: 'T' }), 50));
+        ws.on('open', () => setTimeout(() => ctx.alerts.raise({ kind: 'container_choice', title: 'T' }), 50));
         ws.on('error', reject);
       });
       ws.close();

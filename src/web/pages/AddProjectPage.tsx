@@ -1,9 +1,10 @@
 // The Add project page (milestone M19). Dave decided on 2026-12-23 that ACC
-// never scans the workspace. He adds each project himself, in one of two
+// never scans the workspace. He adds each project himself, in one of three
 // tabs:
-//   1. Folder: a folder inside the workspace mount. ACC writes nothing in it.
-//   2. Git origin: ACC clones the repo into the project's own Docker volume,
+//   1. Local: a folder inside the workspace mount. ACC writes nothing in it.
+//   2. Repo: ACC clones the repo into the project's own Docker volume,
 //      never into ~/workspace.
+//   3. New: ACC creates the project (NewProjectPage.tsx).
 // Each tab shows a preview first. The confirm button names the change and
 // sends the preview's plan key. A stale plan shows the new preview. Dave
 // decided on 2026-12-23 at 22:45 UTC that each preview leads with a short
@@ -36,6 +37,7 @@ import { accountNameById, ANY_REMOTE, fitVcAccount, remoteKindOf } from '../lib/
 import { volumeOpenHint } from '../lib/project-place';
 import { HttpError } from '../phase3-api';
 import { Link, navigate, useSearch } from '../router';
+import { NewProjectFlow } from './NewProjectPage';
 
 // ---- Model provider ------------------------------------------------------------------
 
@@ -69,10 +71,12 @@ function fromProviderPreview(p: ProviderPreview): ProviderFieldValue {
   };
 }
 
-type Tab = 'folder' | 'origin';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'folder', label: 'Folder' },
-  { id: 'origin', label: 'Git origin' },
+export type AddWay = 'folder' | 'origin' | 'new';
+/** The three ways to add a project. The Add project page and the setup screen share them. */
+export const ADD_WAYS: { id: AddWay; label: string; note: string }[] = [
+  { id: 'folder', label: 'Local', note: 'You already have the folder in your workspace. ACC works in it where it is.' },
+  { id: 'origin', label: 'Repo', note: 'The code is on GitHub, Bitbucket, or the NAS. ACC clones its own copy and leaves your folders alone.' },
+  { id: 'new', label: 'New', note: 'Nothing exists yet. ACC creates the folder, the first files, and the repo.' },
 ];
 
 /** The two accounts of the form. A preview narrows the version-control account to the remote (Phase 8 spec section 5.4). */
@@ -344,7 +348,7 @@ export function FolderTab({ status, onUseOrigin, onFinish }: { status: AddProjec
         <p className="hint">Add the project by its git origin instead. ACC then keeps it in its own Docker volume.</p>
         <div className="actions">
           <button type="button" className="btn" onClick={onUseOrigin}>
-            Use the Git origin tab
+            Use the Repo tab
           </button>
         </div>
       </section>
@@ -860,19 +864,19 @@ export function OriginTab({ status, onFinish }: { status: AddProjectStatus; onFi
 
 // ---- The page ------------------------------------------------------------------------
 
-export function AddProjectPage() {
+export function AddProjectPage({ tab: fixed }: { tab?: AddWay }) {
   const search = useSearch();
-  const initial: Tab = new URLSearchParams(search).get('tab') === 'origin' ? 'origin' : 'folder';
-  const [tab, setTab] = useState<Tab>(initial);
+  const asked = fixed ?? new URLSearchParams(search).get('tab');
+  const [tab, setTab] = useState<AddWay>(ADD_WAYS.find((w) => w.id === asked)?.id ?? 'folder');
   const [status, setStatus] = useState<AddProjectStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     addApi.status().then(setStatus, (e: Error) => setError(e.message));
   }, []);
 
-  const choose = (t: Tab) => {
+  const choose = (t: AddWay) => {
     setTab(t);
-    navigate(`/projects/add${t === 'origin' ? '?tab=origin' : ''}`, { replace: true });
+    navigate(`/projects/add${t === 'folder' ? '' : `?tab=${t}`}`, { replace: true });
   };
 
   return (
@@ -890,17 +894,16 @@ export function AddProjectPage() {
           <h1>Add project</h1>
         </div>
         <p className="page-desc">
-          ACC works only with the projects that you add. Point it at a folder in your workspace, or give it a git origin to clone into its own volume.
-          Nothing happens until you confirm the preview.
+          ACC works only with the projects that you add. Pick where this one comes from. Nothing happens until you confirm the preview.
         </p>
       </header>
-      <Tabs tabs={TABS} value={tab} onChange={choose} label="How to add the project" className="add-tabs" idBase="add">
+      <Tabs tabs={ADD_WAYS} value={tab} onChange={choose} label="How to add the project" className="way-tabs" idBase="add">
         {error && (
           <p role="alert" className="error">
             {error}
           </p>
         )}
-        {!status && !error && <p className="muted">Loading…</p>}
+        {!status && !error && tab !== 'new' && <p className="muted">Loading…</p>}
         {status && tab === 'folder' && (
           <FolderTab
             status={status}
@@ -911,6 +914,7 @@ export function AddProjectPage() {
           />
         )}
         {status && tab === 'origin' && <OriginTab status={status} />}
+        {tab === 'new' && <NewProjectFlow />}
       </Tabs>
     </div>
   );

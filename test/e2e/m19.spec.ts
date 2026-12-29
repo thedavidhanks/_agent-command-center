@@ -64,11 +64,11 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
-test('Projects offers Add project and New project and never offers a rescan', async ({ page }) => {
+test('Projects offers only Add project, which explains its three ways, and never offers a rescan', async ({ page }) => {
   await page.goto('/projects');
   const panel = page.locator('.projects-panel');
   await expect(panel.getByRole('link', { name: 'Add project' })).toBeVisible();
-  await expect(panel.getByRole('link', { name: 'New project' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New project' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Re-index|Rescan/ })).toHaveCount(0);
   await expect(page.getByRole('main')).not.toContainText(/scan|discover/i);
   // The un-added fixture folder never shows up on its own.
@@ -76,12 +76,21 @@ test('Projects offers Add project and New project and never offers a rescan', as
   await panel.getByRole('link', { name: 'Add project' }).click();
   await expect(page).toHaveURL(/\/projects\/add$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Add project' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Local.*already have the folder/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /^Repo.*clones its own copy/ })).toBeVisible();
+  await page.getByRole('tab', { name: /^New.*Nothing exists yet/ }).click();
+  await expect(page).toHaveURL(/tab=new$/);
+  await expect(page.getByRole('form', { name: 'New project form' })).toBeVisible();
+  await expectAccessible(page, 'The New tab');
+  // The old address opens the same tab.
+  await page.goto('/projects/new');
+  await expect(page.getByRole('tab', { name: /^New/ })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('The Add project tabs work from the keyboard', async ({ page }) => {
   await page.goto('/projects/add');
-  const folder = page.getByRole('tab', { name: 'Folder' });
-  const origin = page.getByRole('tab', { name: 'Git origin' });
+  const folder = page.getByRole('tab', { name: /^Local/ });
+  const origin = page.getByRole('tab', { name: /^Repo/ });
   await expect(folder).toHaveAttribute('aria-selected', 'true');
   await folder.focus();
   await page.keyboard.press('ArrowRight');
@@ -93,7 +102,7 @@ test('The Add project tabs work from the keyboard', async ({ page }) => {
   await expect(folder).toBeFocused();
   await expect(page.getByRole('tabpanel')).toContainText('Add a folder');
   await page.keyboard.press('End');
-  await expect(origin).toBeFocused();
+  await expect(page.getByRole('tab', { name: /^New/ })).toBeFocused();
   await page.keyboard.press('Home');
   await expect(folder).toBeFocused();
   // Tab moves from the selected tab into the panel, not to the other tab.
@@ -345,7 +354,7 @@ test('The Add project page fits a 390px screen, with the details closed and open
   await expectNoSideScroll(page, 'The folder tab, details open');
   await expectAccessible(page, 'The Add project folder tab at 390px, details open');
 
-  await page.getByRole('tab', { name: 'Git origin' }).click();
+  await page.getByRole('tab', { name: /^Repo/ }).click();
   await page.getByLabel('Clone URL').fill('https://github.com/octo-home/seed-notes.git');
   await page.getByTestId('clone-preview').click();
   await expectNoSideScroll(page, 'The origin tab, summary only');

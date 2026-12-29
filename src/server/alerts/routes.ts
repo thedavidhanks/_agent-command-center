@@ -56,7 +56,7 @@ export const alertRoutes: FastifyPluginAsync<AlertRoutesOptions> = async (app, {
     const existing = alerts.get(req.params.id);
     if (!existing) return reply.code(404).send({ error: 'Alert not found' });
     if (existing.status !== 'open') return reply.code(409).send({ error: 'The alert is already resolved' });
-    if ((existing.kind === 'question' || existing.kind === 'permission') && req.query.force !== '1') {
+    if ((existing.kind === 'question' || existing.kind === 'permission') && !existing.meta.closingQuestion && req.query.force !== '1') {
       return reply.code(409).send({ error: 'Answer the prompt to resolve this alert, or add ?force=1 to dismiss it' });
     }
     const result = alerts.resolve(req.params.id)!;

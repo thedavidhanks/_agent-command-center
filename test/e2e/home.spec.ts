@@ -70,7 +70,7 @@ test('A long conversation opens with its last reply, and its row shows the whole
 test('A working agent shows under Active, and Dave can add an instruction while it works', async ({ page, request }) => {
   const pid = await projectId(request, 'demo-app');
   await seedAlert(request, { kind: 'signin', title: 'Google sign-in expired' });
-  const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: later' });
+  const later = await seedAlert(request, { kind: 'container_choice', title: 'A container choice' });
   await request.post(`/api/alerts/${later}/later`);
   const steps = Array.from({ length: 80 }, (_, i) => `Working on part ${i + 1}.`);
   const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Move the forms', message: 'Move every form.', steps } });
@@ -99,6 +99,54 @@ test('A working agent shows under Active, and Dave can add an instruction while 
   await box.press('Enter');
   await expect(row).toHaveCount(0);
   await expect(page.getByTestId('home-group').locator(`[data-key="c${id}"]`)).toBeVisible();
+});
+
+test('A finished reply waits under Ready to review, outside the count, until Dave goes on', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Review me');
+  const id = await seedConversation(request, pid, task.id);
+  await page.goto('/');
+  const row = page.getByTestId('review-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Ready to review');
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
+  await expect(page.getByTestId('header-count')).toHaveText('0 need you');
+  await expect(page.getByText('Finished', { exact: true })).toHaveCount(0);
+  await row.getByRole('link').click();
+  const card = page.getByTestId('alert-card');
+  await expect(card).toContainText('nothing is blocked');
+  await expect(card.getByRole('button', { name: /^Later/ })).toHaveCount(0);
+  await expectAccessible(page, 'Home with a finished reply');
+  await card.getByRole('button', { name: /Mark reviewed/ }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('home-group').locator(`[data-key="c${id}"]`)).toBeVisible();
+  // A new message brings a new result. Closing the task clears it.
+  const box = page.getByLabel('Message to the lead agent');
+  await box.fill('One more change.');
+  await box.press('Enter');
+  await expect(row).toBeVisible();
+  await request.post(`/api/tasks/${task.id}/done`);
+  await expect(page.getByTestId('review-list')).toHaveCount(0);
+});
+
+test('A reply that ends with a question needs Dave, with or without a task', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Tidy the forms', message: 'Tidy the forms.', steps: ['All forms are tidy.\n\nShould I commit this?'], everyMs: 50 } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.getByTestId('needs-you-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Question');
+  await expect(row).toContainText('Should I commit this?');
+  await expect(page.getByTestId('header-count')).toHaveText('1 needs you');
+  await row.getByRole('link').click();
+  const card = page.getByTestId('alert-card');
+  await expect(card).toContainText('The agent waits for your reply.');
+  await expect(card.getByRole('button', { name: /No reply needed/ })).toBeVisible();
+  await expectAccessible(page, 'Home with a closing question');
+  const box = page.getByLabel('Message to the lead agent');
+  await box.fill('Yes, commit it.');
+  await box.press('Enter');
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('header-count')).toHaveText('0 need you');
 });
 
 test('Unsent text stays with its conversation', async ({ page, request }) => {
@@ -153,7 +201,7 @@ test('Dave changes the model from the menu and with /model, and a refused model 
 test('The mode menu flies out of its button, and its keys stay in it', async ({ page, request }) => {
   const pid = await projectId(request, 'demo-app');
   const id = await seedConversation(request, pid);
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: a key must not close this' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: a key must not close this' });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/?conversation=${id}`);

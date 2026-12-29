@@ -230,7 +230,8 @@ for that project include words such as "booking," "trip," and "itinerary."
     2. A needed sign-in or a sign-in reminder.
     3. A failed runtime or a conversation stopped by an error.
     4. A container choice, when a repo gains its own dev container.
-    5. A finished task.
+    5. A finished reply, which is ready to review. It needs no action, so it
+       stays out of the "needs you" list (section 6.9, item 7a).
 
     Section 6.9 sets their order.
 11. **Outside session.** A Claude Code session that Dave started in VS Code or
@@ -798,13 +799,13 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
    1. A needed sign-in or a sign-in reminder comes first, because one sign-in
       can unblock every conversation.
    2. A question from `AskUserQuestion` comes next. The agent has stopped
-      until Dave answers.
+      until Dave answers. A reply that ends with a question to Dave counts as
+      a question too, with or without a task. Dave answers it with a message.
    3. A permission prompt comes next when its conversation has no helper
       still working. The whole conversation is blocked.
    4. Any other permission prompt follows. Its helpers are still working.
    5. A failed runtime or a conversation stopped by an error follows.
    6. A container choice follows.
-   7. A finished task comes last.
 6. Within one kind, the alert that has waited longest comes first.
 7. After Dave answers a prompt, its conversation stays open, so Dave sees what
    the agent does with the answer. A **Next** button names how many more items
@@ -813,9 +814,20 @@ the cause. On one night, a single missed sign-in left ten sessions dead for
    after every answer. **Later** and **Done** still open the next item, because
    they leave nothing to watch.
 
+7a. A finished reply is not in the "needs you" list. Dave decided on
+    2026-12-29 that the list holds only items that need an action from him,
+    and that "Finished" did not say what to do.
+    1. Home lists a finished reply in a "Ready to review" group. No count
+       includes it, and the app never opens it by itself.
+    2. "Mark reviewed" clears it. A new message to the agent and closing the
+       task clear it too.
+    3. A closing question clears when Dave replies, when he takes the
+       conversation to VS Code, when he closes the task, or when he presses
+       "No reply needed".
+
 #### Later
 
-8. Every alert has a **Later** button.
+8. Every alert in the "needs you" list has a **Later** button.
 9. A postponed alert moves to a "Later" group at the bottom of the list. The
    app does not open it automatically.
 10. The header count and the tab title leave out postponed alerts. The header
@@ -833,7 +845,7 @@ hosted `https://ntfy.sh`. The settings page lets Dave point it at a
 self-hosted server instead.
 
 13. ACC pushes a notification to Dave's phone only for a "needs you" alert
-    that is still open once a delay has passed. The push does not happen at
+    or a finished reply (section 12, item 150) that is still open once a delay has passed. The push does not happen at
     the moment the alert is raised. The delay defaults to 2 minutes. The
     settings page's "Push after" field lets Dave change it, including to 0
     for an immediate push.
@@ -1216,7 +1228,8 @@ builder runs that skill when building the front end.
       An "Active" group follows, with every conversation whose agent works
       now, in any project. Dave asked for it on 2026-12-29. He can open one,
       watch its messages arrive, and send an instruction while the agent
-      works. The "Later" group follows. The other open conversations follow in
+      works. The "Ready to review" group follows (section 6.9, item 7a), and
+      then the "Later" group. The other open conversations follow in
       groups by project. A conversation shows only once.
    2. A row's header shows the topic and the project, as `{topic} -
       {project}`. The topic is the task's name, or the conversation's title
@@ -1251,7 +1264,7 @@ builder runs that skill when building the front end.
 
    **Projects.** Shows every project with its description, its tags, and its
    open tasks. It holds the search results, the filter for open tasks, and the
-   "Add project" and "New project" buttons. Dave decided on 2026-12-29 to move
+   "Add project" button. Dave decided on 2026-12-29 to move
    the project list from Home to this page. The search bar on every page opens
    its results here.
 2. **Project.** Shows the tasks, the conversations without a task, and the
@@ -1259,7 +1272,12 @@ builder runs that skill when building the front end.
 3. **Task.** Shows the lead agent chat, the pending prompts, the helper agent
    and usage panel, and the branch's files and diff.
 4. **Project settings.** Described in section 6.12.
-5. **New project.** The form described in section 6.11.
+5. **Add project.** Dave decided on 2026-12-29 that this page is the only way
+   to a new project, and that the header has no "New project" link. The page
+   has three tabs, and each tab says in one sentence when to pick it:
+   1. **Local** adds a folder that Dave already has in his workspace.
+   2. **Repo** clones a git origin into the project's own volume.
+   3. **New** creates a project with the form described in section 6.11.
 6. **Catalog.** Described in section 6.12.
 7. **Settings.** Its **Accounts** section groups the accounts by kind and
    shows each one's display name, identifier, check status, and number of
@@ -2223,7 +2241,7 @@ which names the work that added it.
 
 75. `task.done` fires when the agent finishes a reply and no conversation of
     the task still runs or waits. The dedupe key keeps that to one open
-    "Finished" alert per task. Marking a task done by hand raises no alert.
+    "Ready to review" alert per task. Marking a task done by hand raises no alert.
 76. A failed sign-in check does not block a conversation. The check raises
     its alert, and the conversation still starts.
 77. `main` and `master` are protected base branches in every repo. ACC reads
@@ -2600,3 +2618,10 @@ which names the work that added it.
      newest conversation comes first in it, so rows do not trade places while
      agents work. A postponed conversation stays under "Later" while its agent
      works. These are the builder's calls. Dave has not decided on them.
+150. Section 6.9, item 7a, still sends a phone push for a finished reply. Its
+     text now says "Result ready to review". Dave turned that push on for
+     each project himself, so ACC keeps it. This is the builder's call. Dave
+     has not decided on it.
+151. The setup screen's first project step uses the same three tabs as
+     section 6.16, item 5, and it starts on **New**. This is the builder's
+     call. Dave has not decided on it.

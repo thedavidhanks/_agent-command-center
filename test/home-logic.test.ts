@@ -44,6 +44,14 @@ describe('buildHome', () => {
     expect(home.groups.flatMap((g) => g.items.map((i) => i.key))).toEqual(['c4']);
   });
 
+  it('puts a finished reply under review, unless its agent works again', () => {
+    const list = [conv(1, { taskId: 7 }), conv(2, { taskId: 8, state: 'running' })];
+    const home = buildHome({ needYou: [], later: [], review: [alert(1, { kind: 'task_done', taskId: 7 }), alert(2, { kind: 'task_done', taskId: 8 })] }, list);
+    expect(home.review.map((i) => i.key)).toEqual(['c1']);
+    expect(home.active.map((i) => i.key)).toEqual(['c2']);
+    expect(home.groups).toEqual([]);
+  });
+
   it('sorts projects by name and conversations by the latest activity', () => {
     const home = buildHome({ needYou: [], later: [] }, [conv(1), conv(2), conv(3, { projectId: 2, projectName: 'Alpha' })], { '1': 4, '9': 1 }, new Map([[9, 'gamma']]));
     expect(home.groups.map((g) => [g.name, g.items.map((i) => i.key), g.finished])).toEqual([

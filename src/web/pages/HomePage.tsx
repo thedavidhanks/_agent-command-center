@@ -2,7 +2,7 @@
 // what needs Dave first, and the selected one in full on the right. The
 // address holds the selection, so Back and a shared link both work.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { countsLabel, type Alert } from '../../shared/alerts';
+import { countsLabel, needsAction, type Alert } from '../../shared/alerts';
 import type { ConversationSummaries, ConversationSummary } from '../../shared/sessions';
 import type { Task } from '../../shared/tasks';
 import type { Project } from '../../shared/types';
@@ -256,7 +256,7 @@ export function HomePage() {
   const conversations = useMemo(() => data?.conversations ?? [], [data]);
   const home = useMemo(() => buildHome(list, conversations, data?.finishedCounts, names), [list, conversations, data, names]);
   const ready = loaded && data !== null;
-  const allAlerts = useMemo(() => [...list.needYou, ...list.later], [list]);
+  const allAlerts = useMemo(() => [...list.needYou, ...list.later, ...list.review], [list]);
 
   // ---- The selection -----------------------------------------------------------
   const picked = useMemo(() => parseSelection(search), [search]);
@@ -308,11 +308,12 @@ export function HomePage() {
   const visible: HomeItem[] = [
     ...home.needsYou,
     ...home.active,
+    ...home.review,
     ...home.later,
     ...home.groups.flatMap((g) => [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])]),
   ];
   function finishedItems(projectId: number): HomeItem[] {
-    const up = new Set([...home.needsYou, ...home.active, ...home.later].map((i) => i.key));
+    const up = new Set([...home.needsYou, ...home.active, ...home.review, ...home.later].map((i) => i.key));
     return (finished.get(projectId) ?? [])
       .map((c): HomeItem => ({ key: conversationKey(c.id), type: 'conversation', conversation: c, alerts: [] }))
       .filter((i) => !up.has(i.key));
@@ -383,9 +384,11 @@ export function HomePage() {
         if (!leaving || !fresh) return;
         // Another alert of the same conversation keeps it open.
         if (openAlerts.some((a) => a.id !== alert.id && fresh.needYou.some((x) => x.id === a.id))) return;
-        const next = buildHome(fresh, conversations).needsYou.find((i) => i.key !== openKey);
+        const rest = buildHome(fresh, conversations);
+        // Reading results is its own round, so it never jumps to an item that needs an answer.
+        const next = (needsAction(alert) ? rest.needsYou : rest.review).find((i) => i.key !== openKey);
         if (next) open(next);
-        else if (alert.kind !== 'task_done') {
+        else if (needsAction(alert)) {
           setAuto(null);
           navigate('/');
         }
@@ -452,7 +455,7 @@ export function HomePage() {
           if (item) open(item);
           break;
         case 'later':
-          if (alert && !alert.postponed) later(alert);
+          if (alert && !alert.postponed && needsAction(alert)) later(alert);
           break;
         case 'resolve':
           if (alert && (!isPrompt(alert) || dismissable(alert))) resolve(alert);
@@ -684,7 +687,7 @@ export function HomePage() {
         ) : home.needsYou.length === 0 ? (
           <div className="bay-empty">
             <p className="bay-empty-title">Nothing needs you right now.</p>
-            <p className="hint">Questions, permission prompts, sign-in problems, and finished tasks appear here as soon as they happen.</p>
+            <p className="hint">Questions, permission prompts, and sign-in problems appear here as soon as they happen.</p>
           </div>
         ) : (
           <ul className="home-rows" aria-label="Items that need you" data-testid="needs-you-list">
@@ -698,6 +701,17 @@ export function HomePage() {
             </h2>
             <ul className="home-rows" aria-label="Conversations whose agent works now" data-testid="active-list">
               {home.active.map(row)}
+            </ul>
+          </div>
+        )}
+        {home.review.length > 0 && (
+          <div className="home-group">
+            <h2 className="home-group-title home-group-title--count">
+              Ready to review <span className="bay-count">{home.review.length}</span>
+            </h2>
+            <p className="hint">These agents finished a reply. Nothing is blocked, so read them when you like.</p>
+            <ul className="home-rows" aria-label="Finished replies" data-testid="review-list">
+              {home.review.map(row)}
             </ul>
           </div>
         )}
@@ -745,19 +759,16 @@ export function HomePage() {
               </div>
             );
           })}
-        {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.active.length === 0 && home.later.length === 0 && (
+        {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.active.length === 0 && home.review.length === 0 && home.later.length === 0 && (
           <p className="hint home-none">No conversation is open. Start one with New conversation.</p>
         )}
         {noProjects && (
           <div className="bay-empty">
             <p className="bay-empty-title">You haven't added a project yet.</p>
-            <p className="hint">ACC works only with the projects that you add.</p>
+            <p className="hint">ACC works only with the projects that you add. You can also create a new one there.</p>
             <div className="actions">
               <Link to="/projects/add" className="btn btn-primary">
                 Add project
-              </Link>
-              <Link to="/projects/new" className="btn">
-                New project
               </Link>
             </div>
           </div>

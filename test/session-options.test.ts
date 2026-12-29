@@ -176,10 +176,13 @@ describe('session options and summaries', () => {
     let row = (await summaries()).conversations[0]!;
     expect(row.question).toBe(question);
     expect(row.latest!.text).toMatch(/^I changed the pins\..*…$/);
+    // The question needs Dave, although the conversation has no task. Done needs no force.
+    expect(ctx.alerts.list().needYou).toMatchObject([{ kind: 'question', conversationId: id, body: question }]);
     // A model change adds a note, and the question stays.
     await put(id, 'sonnet');
     expect((await summaries()).conversations[0]!.question).toBe(question);
     ctx.sessions.send(id, 'Yes, commit it.');
+    expect(ctx.alerts.list().needYou).toEqual([]);
     row = (await summaries()).conversations[0]!;
     expect(row).toMatchObject({ question: null, latest: { who: 'dave', text: 'Yes, commit it.' } });
   });

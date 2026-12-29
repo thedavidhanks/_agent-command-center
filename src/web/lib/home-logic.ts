@@ -12,6 +12,8 @@ export interface HomeList {
   needsYou: HomeItem[];
   /** Conversations whose agent works now, in every project. */
   active: HomeItem[];
+  /** Finished replies that Dave may read when he likes. */
+  review: HomeItem[];
   later: HomeItem[];
   /** `finished` counts the conversations of finished tasks, which the group folds away. */
   groups: { projectId: number; name: string; items: HomeItem[]; finished: number }[];
@@ -43,10 +45,10 @@ export function conversationOf(alert: Alert, conversations: ConversationSummary[
 /**
  * Builds the list. Alerts keep the server's order (spec section 6.9, item 5).
  * A conversation shows once: under "Needs you", else under "Later", else under
- * "Active" while its agent works, else in its project's group.
+ * "Active" while its agent works or "Ready to review" after its reply, else in its project's group.
  */
 export function buildHome(
-  alerts: Pick<AlertList, 'needYou' | 'later'>,
+  alerts: Pick<AlertList, 'needYou' | 'later'> & Partial<Pick<AlertList, 'review'>>,
   conversations: ConversationSummary[],
   finishedCounts: Record<string, number> = {},
   projectNames: ReadonlyMap<number, string> = new Map(),
@@ -72,6 +74,8 @@ export function buildHome(
   };
   const needsYou = place(alerts.needYou);
   const later = place(alerts.later);
+  // A new reply is on its way, so the old result can wait.
+  const review = place((alerts.review ?? []).filter((a) => conversationOf(a, conversations)?.state !== 'running'));
 
   const active: HomeItem[] = [];
   const groups = new Map<number, HomeList['groups'][number]>();
@@ -95,6 +99,7 @@ export function buildHome(
     needsYou,
     // A stable order. The latest activity changes every few seconds while agents work.
     active: active.sort((a, b) => (a.type === 'conversation' && b.type === 'conversation' ? b.conversation.id - a.conversation.id : 0)),
+    review,
     later,
     groups: [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.projectId - b.projectId),
   };

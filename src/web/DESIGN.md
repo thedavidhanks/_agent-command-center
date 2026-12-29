@@ -146,7 +146,7 @@ The palette is restrained, with tinted cool neutrals, one blue accent, and six h
 - **Blue** (`--h-permission-*`): Permission prompts and modified files.
 - **Brick** (`--h-failure-*`): Failed runtimes, conversation errors, and deleted files.
 - **Violet** (`--h-container-*`): Container choices and renamed files.
-- **Green** (`--h-done-*`): Finished tasks, active tasks, added files, and approved catalog items.
+- **Green** (`--h-done-*`): Replies that are ready to review, finished tasks, active tasks, added files, and approved catalog items.
 
 ### Named Rules
 
@@ -380,7 +380,7 @@ Every interactive element shows a 2px focus ring with a 2px offset. Inside a str
 
 ### Do:
 
-- **Do** put a word in every holder, such as "Question" or "Finished".
+- **Do** put a word in every holder, such as "Question" or "Ready to review".
 - **Do** show the waiting time and every count in tabular numerals.
 - **Do** keep standard controls: native radios, checkboxes, selects, and buttons.
 - **Do** name the change on every button that changes a file, such as "Start: create branch x in .claude/worktrees/x".

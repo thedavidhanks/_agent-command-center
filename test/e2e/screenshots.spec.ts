@@ -84,7 +84,7 @@ test('capture every page', async ({ page, request, baseURL }) => {
   });
   await seedAlert(request, { kind: 'runtime_failed', title: 'The demo-app dev container failed to start', projectId: portal, body: 'The config uses Docker Compose. Open it once in VS Code, and ACC attaches to it after that.' });
   await seedAlert(request, { kind: 'container_choice', title: 'demo-app now has its own dev container', projectId: portal });
-  const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: tidy the README', projectId: travel });
+  const later = await seedAlert(request, { kind: 'container_choice', title: 'trip-assistant now has its own dev container', projectId: travel });
   await request.post(`/api/alerts/${later}/later`);
   await seedAlert(request, { kind: 'task_done', title: 'Finished: print the Chicago itinerary', projectId: travel });
 
@@ -138,7 +138,7 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await shoot(page, 'catalog-bundle-editor');
 
   const reader = await homeAccount(request);
-  await page.goto('/projects/new');
+  await page.goto('/projects/add?tab=new');
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read, with a short note on each one.');
   await page.getByRole('combobox', { name: 'Version control account' }).selectOption(reader.id);

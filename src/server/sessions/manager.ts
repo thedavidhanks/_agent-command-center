@@ -1087,7 +1087,20 @@ export class SessionManager {
     this.setState(id, 'idle', result ? null : undefined);
     this.armIdleTimer(live);
     // A local command such as /context takes no turn, so the agent finished no work.
-    if (result && !result.is_error && result.num_turns !== 0) this.maybeTaskDone(live);
+    if (result && !result.is_error && result.num_turns !== 0) this.replyEnded(live);
+  }
+
+  /**
+   * Tells Dave that a reply ended. A reply that ends with a question needs his
+   * answer, with or without a task (spec section 6.9, item 5). Any other reply
+   * only counts as a finished one.
+   */
+  private replyEnded(live: Live): void {
+    const id = live.conversationId;
+    const row = live.helpers.activeCount > 0 ? undefined : this.summaries({ id }).conversations[0];
+    if (!row?.question || row.finished) return this.maybeTaskDone(live);
+    this.o.bus.publish('conversation.question', { conversationId: id, projectId: row.projectId, taskId: row.taskId, question: row.question });
+    if (live.taskId !== null && this.store.busyInTask(live.taskId) === 0 && this.store.task(live.taskId)?.status === 'active') this.o.tasks?.setStatus?.(live.taskId, 'waiting');
   }
 
   /**

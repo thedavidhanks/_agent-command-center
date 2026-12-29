@@ -7,7 +7,6 @@ import { SetupBanner } from './components/SetupBanner';
 import { routeMode } from './lib/setup-logic';
 import { HomePage } from './pages/HomePage';
 import { CatalogPage } from './pages/CatalogPage';
-import { NewProjectPage } from './pages/NewProjectPage';
 import { AddProjectPage } from './pages/AddProjectPage';
 import { ConversationsPage } from './pages/ConversationsPage';
 import { NotFoundPage } from './pages/PlaceholderPage';
@@ -28,7 +27,8 @@ import { TerminalProvider } from './terminal-store';
 function Page({ pathname }: { pathname: string }) {
   if (pathname === '/' || pathname === '') return <HomePage />;
   if (/^\/projects\/?$/.test(pathname)) return <ProjectsPage />;
-  if (/^\/projects\/new\/?$/.test(pathname)) return <NewProjectPage />;
+  // New project is a tab of Add project. Its old address still works.
+  if (/^\/projects\/new\/?$/.test(pathname)) return <AddProjectPage tab="new" />;
   if (/^\/projects\/add\/?$/.test(pathname)) return <AddProjectPage />;
   const project = /^\/projects\/(\d+)\/?$/.exec(pathname);
   if (project) return <ProjectPage key={project[1]} id={Number(project[1])} />;

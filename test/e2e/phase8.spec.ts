@@ -211,7 +211,7 @@ test('The first project step clones a repo with the suggested account and lands 
     }),
   );
   await page.goto('/setup?step=first-project');
-  await page.getByRole('tab', { name: 'Git origin' }).click();
+  await page.getByRole('tab', { name: /^Repo/ }).click();
   const picker = page.getByRole('combobox', { name: 'Version control account' });
   await expect(picker.locator('option')).toHaveText(['None', 'Personal (GitHub)', 'Volunteer (GitHub)', 'octo-bb (Bitbucket)']);
   await page.getByLabel('Clone URL').fill('https://github.com/octo-club/trip-notes.git');

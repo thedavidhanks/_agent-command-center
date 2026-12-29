@@ -375,7 +375,10 @@ The command keeps running in the container.
 
 ### When a task counts as finished
 
-Spec section 5, item 10.5, lists "a finished task" as an alert.
+Spec section 5, item 10.5, lists a finished reply as an alert.
+When the reply ends with a question, ACC publishes `conversation.question` instead, also for a conversation without a task.
+`closingQuestion()` in `src/server/sessions/summaries.ts` finds the question. The alert has the kind `question` and `meta.closingQuestion`, and it has no prompt.
+`GET /api/alerts` returns finished replies in `review`, apart from `needYou` and `later`, and no count includes them (spec section 6.9, item 7a).
 ACC publishes `task.done` when the agent ends its work in a task.
 
 1. A reply in one of the task's conversations ended without an error.
@@ -471,7 +474,7 @@ They were designed with the impeccable skill.
 4. `api.ts` calls the main API. Its `subscribeEvents()` shares one WebSocket to `/ws` across the page and reconnects after a drop.
 5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and Home read it.
 6. `tasks-api.ts` calls the task, branch, and file API.
-7. `pages/` holds Home, Projects, Project, Task, Settings, Catalog, New project, Project settings, Review, and Conversations.
+7. `pages/` holds Home, Projects, Project, Task, Settings, Catalog, Add project, Project settings, Review, and Conversations.
    `PlaceholderPage.tsx` holds the page for unknown paths.
    The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
    The section "Review, hook, and history pages (milestone M15)" describes the Review and Conversations pages.
@@ -1652,7 +1655,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    4. The Rescan button calls `POST /api/catalog/scan` and reports the counts in a sentence.
    5. The bundles panel lists, creates, edits, and deletes permission bundles. The editor checks the rules with `POST /api/bundles/validate` after each pause in typing.
    6. A built-in bundle, such as "trial-safe", is read-only on this page. The page shows its rules but offers no Edit and no Delete.
-2. `pages/NewProjectPage.tsx` is the new project page at `/projects/new` (spec sections 6.11 and 6.16, item 5).
+2. `pages/NewProjectPage.tsx` is the New tab of `/projects/add`, and `/projects/new` opens that tab (spec sections 6.11 and 6.16, item 5).
    1. The form has no remote choice. The version control account's kind decides the remote, so the picker lists every version control account, grouped by kind, and has no "None" (Phase 8 spec section 2, item 15). The server reads the remote from the account. Any project can pick the Salesforce template.
    2. The form offers approved plugins and approved user-level MCP servers. It does not offer single skills or agents, because Claude Code turns on whole plugins.
    3. The preview step shows every file with its contents, every git command, the remote and its commands, the first push, and the container definition.
@@ -1674,7 +1677,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    2. Picking a task fills the name and the description and sends `asanaTaskGid` with the preview. The preview's first-message seed then carries the task's notes and link.
    3. A project without an Asana account gets a note with a link to its settings, and the page makes no request.
    4. The GitHub issue picker stays. A 503 answer says that the runtime must be ready first.
-6. The rail has a "New project" link, and the Projects page has a "New project" button.
+6. The Projects page has one "Add project" button. The rail has no link to a new project.
 7. `phase3-api.ts` calls the Phase 3 routes. Its `HttpError` keeps the status and the body, so a page can read the fresh preview from a 409 answer.
 8. `lib/phase3-logic.ts` holds the pure logic: the catalog grouping and filter, the account rules, the button labels, the settings draft, and the sentences for database-only changes.
    `test/web-phase3.test.ts` covers it.
@@ -2553,9 +2556,9 @@ No project's container mounts `~/workspace` or another project's volume.
 
 ### Pages
 
-1. The Projects page has "Add project" and "New project" actions. The empty state points to both. The "Re-index" button is gone.
+1. The Projects page has an "Add project" action. The empty state points to it. The "Re-index" button is gone.
 2. The Projects page groups volume projects under "ACC volumes" and labels each row by the project's name.
-3. `/projects/add` has two tabs, "Folder" and "Git origin". The arrow keys, Home, and End move between them.
+3. `/projects/add` has three tabs, "Local", "Repo", and "New". Their IDs are `folder`, `origin`, and `new`. Older text calls the first two the Folder tab and the Git origin tab. `ADD_WAYS` holds their names and explanations, and the setup screen shares it. The arrow keys, Home, and End move between them.
    Each tab shows a preview first and a confirm button that names the change.
 4. The project page has a "Remove project" panel with its own preview.
 5. Settings lists Bitbucket accounts in its Accounts section. The token field clears after every save.

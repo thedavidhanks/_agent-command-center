@@ -51,12 +51,12 @@ test('A seeded alert appears in the list, the header count, and the tab title', 
 });
 
 test('Later moves an alert to the Later group and out of the count and the tab title', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: add grade filters' });
-  await seedAlert(request, { kind: 'container_choice', title: 'demo-app has its own dev container now' });
+  await seedAlert(request, { kind: 'container_choice', title: 'Finished: add grade filters' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'demo-app has its own dev container now' });
   await page.goto('/');
   await expect(page).toHaveTitle('(2) Agent Command Center');
   const list = page.getByTestId('needs-you-list');
-  // The order follows spec section 6.9: a container choice comes before a finished task.
+  // The order follows spec section 6.9: a failed container comes before a container choice.
   await expect(list.getByTestId('home-row').first()).toContainText('demo-app has its own dev container now');
   // The first alert is open, so its Later button is visible.
   await page.getByTestId('alert-card').getByRole('button', { name: /^Later/ }).click();
@@ -70,9 +70,9 @@ test('Later moves an alert to the Later group and out of the count and the tab t
 });
 
 test('Dave can clear the queue from the keyboard', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: first' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: second' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: third' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: first' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: second' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: third' });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
   await expect(list.getByTestId('home-row')).toHaveCount(3);
@@ -94,8 +94,8 @@ test('Dave can clear the queue from the keyboard', async ({ page, request }) => 
 });
 
 test('A held key clears only one alert', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: one' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: two' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: one' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: two' });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
   await expect(list.getByTestId('home-row')).toHaveCount(2);
@@ -205,7 +205,7 @@ test('Every page passes the accessibility check in dark mode', async ({ page, re
   await seedAlert(request, { kind: 'question', title: 'Question from climbing-log', projectId: pid });
   await seedAlert(request, { kind: 'runtime_failed', title: 'A container failed', projectId: pid });
   await seedAlert(request, { kind: 'container_choice', title: 'A container choice', projectId: pid });
-  const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: something', projectId: pid });
+  const later = await seedAlert(request, { kind: 'container_choice', title: 'Finished: something', projectId: pid });
   await request.post(`/api/alerts/${later}/later`);
   const task = await startTask(request, pid, 'Dark check');
   for (const url of ['/', '/projects', `/projects/${pid}`, `/tasks/${task.id}`, '/settings', '/review']) {

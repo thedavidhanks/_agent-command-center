@@ -200,9 +200,6 @@ export function ProjectsPage() {
             <Link to="/projects/add" className="btn btn-sm" data-testid="add-project">
               Add project
             </Link>
-            <Link to="/projects/new" className="btn btn-sm">
-              New project
-            </Link>
           </div>
         </div>
         {error && (
@@ -239,15 +236,11 @@ export function ProjectsPage() {
               <>
                 <p>You haven't added a project yet.</p>
                 <p className="hint">
-                  ACC works only with the projects that you add. Use Add project to point ACC at a folder or a git origin. Use New project to start a
-                  new one.
+                  ACC works only with the projects that you add. Add a folder that you have, clone a repo, or create a new project.
                 </p>
                 <div className="actions">
                   <Link to="/projects/add" className="btn btn-primary">
                     Add project
-                  </Link>
-                  <Link to="/projects/new" className="btn">
-                    New project
                   </Link>
                 </div>
               </>

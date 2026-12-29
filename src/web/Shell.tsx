@@ -10,8 +10,7 @@ import { Link, navigate, usePathname, useSearch } from './router';
 
 const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
   { to: '/', label: 'Home', match: (p) => p === '/' },
-  { to: '/projects', label: 'Projects', match: (p) => (p.startsWith('/projects') && !p.startsWith('/projects/new')) || p.startsWith('/tasks') },
-  { to: '/projects/new', label: 'New project', match: (p) => p.startsWith('/projects/new') },
+  { to: '/projects', label: 'Projects', match: (p) => p.startsWith('/projects') || p.startsWith('/tasks') },
   { to: '/catalog', label: 'Catalog', match: (p) => p.startsWith('/catalog') },
   { to: '/conversations', label: 'Conversations', match: (p) => p.startsWith('/conversations') },
   { to: '/review', label: 'Review', match: (p) => p.startsWith('/review') },

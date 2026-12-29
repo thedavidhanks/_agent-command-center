@@ -40,7 +40,7 @@ import {
 import { Link, navigate, useSearch } from '../router';
 import { useSetup } from '../setup-store';
 import { useTerminal } from '../terminal-store';
-import { FolderTab, OriginTab } from './AddProjectPage';
+import { ADD_WAYS, FolderTab, OriginTab, type AddWay } from './AddProjectPage';
 import { NewProjectFlow } from './NewProjectPage';
 import { PushSection } from './PushSettings';
 
@@ -438,16 +438,9 @@ function OptionalStep({ status, facts, setFacts }: { status: SetupStatus; facts:
 
 // ---- Step 4: First project ---------------------------------------------------------------------
 
-type Way = 'new' | 'origin' | 'folder';
-const WAYS: { id: Way; label: string }[] = [
-  { id: 'new', label: 'New project' },
-  { id: 'origin', label: 'Git origin' },
-  { id: 'folder', label: 'Local folder' },
-];
-
 function FirstProjectStep({ status, facts }: { status: SetupStatus; facts: SetupFacts }) {
   const { complete } = useSetup();
-  const [way, setWay] = useState<Way>('new');
+  const [way, setWay] = useState<AddWay>('new');
   const [add, setAdd] = useState<AddProjectStatus | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
@@ -473,9 +466,9 @@ function FirstProjectStep({ status, facts }: { status: SetupStatus; facts: Setup
   return (
     <>
       <p className="page-desc">
-        {has ? 'ACC already has a project. You can add another one here, or finish now.' : 'Create a project, clone one from a git origin, or point ACC at a folder that you already have.'}
+        {has ? 'ACC already has a project. You can add another one here, or finish now.' : 'Pick where your first project comes from.'}
       </p>
-      <Tabs tabs={WAYS} value={way} onChange={setWay} label="How to add the project">
+      <Tabs tabs={ADD_WAYS} value={way} onChange={setWay} label="How to add the project" className="way-tabs">
         {way === 'new' ? (
           <NewProjectFlow onFinish={onFinish} />
         ) : !add ? (

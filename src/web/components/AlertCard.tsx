@@ -1,7 +1,7 @@
 // One alert in Home's right panel (spec section 6.9). It names what waits,
 // shows how to fix or answer it, and offers Later and Done.
 import { useState } from 'react';
-import type { Alert } from '../../shared/alerts';
+import { needsAction, type Alert } from '../../shared/alerts';
 import type { Prompt } from '../../shared/sessions';
 import { alertTerminalSignin } from '../../shared/terminal';
 import { waited } from '../lib/format';
@@ -18,7 +18,7 @@ export const KIND_LABEL: Record<Alert['kind'], string> = {
   runtime_failed: 'Runtime',
   conversation_error: 'Error',
   container_choice: 'Container',
-  task_done: 'Finished',
+  task_done: 'Ready to review',
 };
 
 /** The holder colour of a strip. */
@@ -33,7 +33,8 @@ export const KIND_TONE: Record<Alert['kind'], string> = {
   task_done: 'done',
 };
 
-export const isPrompt = (a: Alert) => a.kind === 'question' || a.kind === 'permission';
+/** True for an alert that a prompt form answers. A closing question takes a message instead. */
+export const isPrompt = (a: Alert) => (a.kind === 'question' || a.kind === 'permission') && !a.meta.closingQuestion;
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -105,7 +106,8 @@ export function AlertCard(props: Props) {
       </span>
       <div className="strip-body">
         {/* The question form below repeats a question's text. */}
-        {alert.body && (alert.kind !== 'question' || alert.promptId === null || props.dismissable) && <p className="strip-text">{alert.body}</p>}
+        {alert.body && (!isPrompt(alert) || alert.kind !== 'question' || alert.promptId === null || props.dismissable) && <p className="strip-text">{alert.body}</p>}
+        {alert.meta.closingQuestion && <p className="hint">The agent waits for your reply. Write it in the message box below.</p>}
         {alert.meta.error && alert.meta.error !== alert.body && <pre className="code-block">{alert.meta.error}</pre>}
         {signin && (
           <div className="actions fix-terminal">
@@ -141,14 +143,14 @@ export function AlertCard(props: Props) {
           <p className="notice">ACC no longer holds this prompt. Answer it where the agent runs, or mark it done.</p>
         )}
         <div className="actions strip-actions">
-          {!alert.postponed && (
+          {!alert.postponed && needsAction(alert) && (
             <button type="button" className="btn" onClick={props.onLater}>
               Later <kbd>l</kbd>
             </button>
           )}
           {(!isPrompt(alert) || props.dismissable) && (
-            <button type="button" className="btn btn-primary" onClick={props.onResolve}>
-              Done <kbd>d</kbd>
+            <button type="button" className={`btn${alert.meta.closingQuestion ? '' : ' btn-primary'}`} onClick={props.onResolve}>
+              {alert.meta.closingQuestion ? 'No reply needed' : needsAction(alert) ? 'Done' : 'Mark reviewed'} <kbd>d</kbd>
             </button>
           )}
           {props.links}
