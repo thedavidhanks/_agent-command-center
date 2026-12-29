@@ -19,6 +19,8 @@ async function fakeCalls(request: APIRequestContext): Promise<FakeCall[]> {
 }
 
 async function bothSchemes(page: Page, label: string): Promise<void> {
+  // Axe counts a target that the sticky rail overlaps as too small, so the check runs from the top, as in m16.spec.ts.
+  await page.evaluate(() => window.scrollTo(0, 0));
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     // Buttons ease their colours for 160 ms. Axe must read the settled colours.
@@ -95,10 +97,11 @@ test('Dave creates, validates, and deletes a permission bundle', async ({ page }
 
 test('The new project page previews everything and creates a GitHub project after the repo confirm', async ({ page, request }) => {
   const home = await homeAccount(request);
-  await page.goto('/');
-  await page.getByRole('main').getByRole('link', { name: 'New project' }).click();
-  await expect(page).toHaveURL(/\/projects\/new$/);
-  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'New project' })).toHaveAttribute('aria-current', 'page');
+  await page.goto('/projects');
+  await page.getByTestId('add-project').click();
+  await page.getByRole('tab', { name: /^New/ }).click();
+  await expect(page).toHaveURL(/\/projects\/add\?tab=new$/);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
 
   await page.getByLabel('Name', { exact: true }).fill('Reading list');
   await page.getByLabel('Description').fill('Books to read and notes on each one.');

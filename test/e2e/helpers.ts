@@ -85,8 +85,8 @@ export async function setAccounts(request: APIRequestContext, pid: number, patch
 /** Resolves every open alert, so a test starts with an empty "needs you" list. */
 export async function clearAlerts(request: APIRequestContext): Promise<void> {
   const r = await request.get('/api/alerts');
-  const list = (await r.json()) as { needYou: { id: number }[]; later: { id: number }[] };
-  for (const a of [...list.needYou, ...list.later]) {
+  const list = (await r.json()) as { needYou: { id: number }[]; later: { id: number }[]; review: { id: number }[] };
+  for (const a of [...list.needYou, ...list.later, ...list.review]) {
     await request.post(`/api/alerts/${a.id}/resolve?force=1`);
   }
 }

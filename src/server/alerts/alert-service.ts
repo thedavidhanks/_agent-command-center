@@ -361,8 +361,8 @@ export class AlertService {
 
   /** The "needs you" list and the Later group, each in order. */
   list(): AlertList {
-    const { needYou, later } = groupAlerts(this.openAlerts());
-    return { needYou, later, counts: { needYou: needYou.length, later: later.length, openFindings: this.openFindings() } };
+    const { needYou, later, review } = groupAlerts(this.openAlerts());
+    return { needYou, later, review, counts: { needYou: needYou.length, later: later.length, openFindings: this.openFindings() } };
   }
 
   /** The first alert in the "needs you" list. Postponed alerts never come next. */
@@ -375,7 +375,7 @@ export class AlertService {
       .prepare(
         `SELECT COALESCE(SUM(CASE WHEN postponed = 0 THEN 1 ELSE 0 END), 0) AS needYou,
                 COALESCE(SUM(CASE WHEN postponed = 1 THEN 1 ELSE 0 END), 0) AS later
-         FROM alerts WHERE status = 'open'`,
+         FROM alerts WHERE status = 'open' AND kind <> 'task_done'`,
       )
       .get() as { needYou: number; later: number };
     return { needYou: row.needYou, later: row.later, openFindings: this.openFindings() };

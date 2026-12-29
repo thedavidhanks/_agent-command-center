@@ -20,7 +20,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   runtime_failed: 'Runtime failed',
   conversation_error: 'Conversation stopped with an error',
   container_choice: 'Container choice needed',
-  task_done: 'Task finished',
+  task_done: 'Result ready to review',
 };
 
 const KIND_PRIORITY: Record<AlertKind, PushPriority> = {

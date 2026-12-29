@@ -863,6 +863,43 @@ pre.code-inline {
   color: var(--accent);
 }
 
+/* Tabs that explain themselves: each holds its name and one sentence about when to pick it. */
+.way-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+.way-tabs [role='tab'] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: var(--s-2) var(--s-3);
+  border-color: var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: left;
+}
+.way-tabs [role='tab'][aria-selected='true'] {
+  border-color: var(--accent);
+}
+.tab-label {
+  color: var(--ink);
+  font-weight: 650;
+}
+.way-tabs [aria-selected='true'] .tab-label {
+  color: var(--accent);
+}
+.tab-note {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+@media (max-width: 720px) {
+  .way-tabs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---- Phase 3 shared parts (milestone M13) -------------------------------- */
 .plain-list {
   list-style: none;

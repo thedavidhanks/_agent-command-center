@@ -19,9 +19,13 @@ import type {
   Conversation,
   ConversationMessage,
   ConversationState,
+  ConversationSummaries,
   ConversationTotals,
+  ModelChoice,
   ModelUsageTotals,
   PermissionMode,
+  SessionOptions,
+  SlashCommandInfo,
 } from '../../shared/sessions.js';
 import { isPermissionMode, modelHasAutoMode, PERMISSION_MODE_LABEL, PERMISSION_MODES } from '../../shared/sessions.js';
 import { AccountsStore, displayNameOf } from '../accounts/store.js';
@@ -40,6 +44,8 @@ import { dockerRepoStateReader, EMPTY_REPO_STATE, type RepoState, type RepoState
 import type { RuntimeHandle, RuntimeProvider } from './runtime-port.js';
 import { createDockerSpawner, type DockerSpawner } from './spawn.js';
 import { ConversationsStore, emptyTotals, type ProjectFacts, type TaskFacts } from './store.js';
+import { commandInfos, commandsFromInit, isLocalCommandEcho, mergeModels, modelChoices, withAccCommands, type ListedCommand } from './session-options.js';
+import { listSummaries, type SummaryFilter } from './summaries.js';
 import { buildSystemPromptAppend, DEFAULT_MODEL_GUIDANCE } from './system-prompt.js';
 import { DockerSkillPluginWriter, type SessionSkill, type SkillPluginWriter } from './skills-plugin.js';
 
@@ -48,6 +54,10 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
   /** Resolves with the mode now in effect, and rejects when Claude Code refuses the mode. */
   setPermissionMode(mode: PermissionMode): Promise<{ mode?: string } | undefined>;
+  /** Changes the model of the running session, and rejects an unknown model. */
+  setModel(model?: string): Promise<void>;
+  supportedModels?(): Promise<Array<{ value: string; resolvedModel?: string; displayName: string }>>;
+  supportedCommands?(): Promise<ListedCommand[]>;
   close(): void;
 }
 
@@ -127,6 +137,9 @@ export const SIGN_IN_ERRORS = new Set(['authentication_failed', 'cloud_credentia
  */
 export const ACC_RUN_ORIGINS: ReadonlySet<string> = new Set(['acc', 'imported']);
 
+/** A model ID, which may end in a context size such as [1m]. */
+const MODEL_ID = /^[A-Za-z0-9._@:/-]{1,100}(?:\[[0-9a-z]{1,8}\])?$/;
+
 /** A process that is still starting answers only once it is ready. */
 const MODE_CHANGE_TIMEOUT_MS = 30_000;
 
@@ -167,6 +180,8 @@ export class SessionManager {
   private readonly live = new Map<number, Live>();
   /** Models for which Claude Code refused auto mode since ACC started. */
   private readonly noAutoModels = new Set<string>();
+  /** What the latest session of each project listed (spec section 6.6, item 10). */
+  private readonly listed = new Map<number, { models: ModelChoice[]; commands: SlashCommandInfo[] }>();
   private readonly starting = new Map<number, Promise<Live>>();
   private readonly deliveries = new Map<number, Promise<void>>();
   private readonly docker: DockerClient;
@@ -214,6 +229,11 @@ export class SessionManager {
     return this.store.list(filter, (id) => this.isLive(id)).map((c) => this.withModes(c));
   }
 
+  /** The rows of Home's conversation list. */
+  summaries(filter: SummaryFilter = {}): ConversationSummaries {
+    return listSummaries(this.o.db, filter);
+  }
+
   /** The permission modes for a conversation that Dave has not started yet. */
   modesFor(projectId: number, taskId: number | null): PermissionMode[] {
     const project = this.store.project(projectId);
@@ -221,6 +241,77 @@ export class SessionManager {
     const task = taskId === null ? null : this.store.task(taskId);
     if (taskId !== null && task?.projectId !== projectId) throw new SessionError(404, 'Task not found in this project');
     return this.modesOfModel(this.expectedModel(project, task));
+  }
+
+  /** The modes, models, and slash commands for a project's conversations (spec sections 6.6, item 10, and 6.20, item 11a). */
+  optionsFor(projectId: number, taskId: number | null): SessionOptions {
+    const permissionModes = this.modesFor(projectId, taskId);
+    const defaultModel = this.expectedModel(this.store.project(projectId)!, taskId === null ? null : this.store.task(taskId));
+    const ids = this.modelIds();
+    const known = this.listed.get(projectId);
+    const models = mergeModels(
+      [
+        { value: ids.opus, label: 'Opus' },
+        { value: ids.sonnet, label: 'Sonnet' },
+        { value: ids.haiku, label: 'Haiku' },
+      ],
+      known?.models ?? [],
+      defaultModel ? [{ value: defaultModel, label: defaultModel }] : [],
+    );
+    // After a restart, the last session's own start message still names its commands.
+    const commands = known?.commands ?? commandsFromInit(this.store.latestInit(projectId));
+    return { permissionModes, models, defaultModel, commands: withAccCommands(commands ?? []), commandsKnown: commands !== null };
+  }
+
+  /** Reads the models and commands that a new session offers. A failure only leaves the lists shorter. */
+  private readListed(live: Live): void {
+    void Promise.all([live.q.supportedModels?.() ?? [], live.q.supportedCommands?.() ?? []]).then(
+      ([models, commands]) => {
+        this.listed.set(live.projectId, { models: modelChoices(models), commands: commandInfos(commands) });
+        this.o.bus.publish('session.options', { projectId: live.projectId });
+      },
+      (err: unknown) => this.log('could not read the session options', { conversationId: live.conversationId, error: errorText(err) }),
+    );
+  }
+
+  /**
+   * Changes the conversation's model (spec section 6.20, item 11a). A running
+   * Claude process takes it for the next reply, and otherwise the next process
+   * starts with it. The task's and the project's pins stay as they are.
+   * Returns a notice when the new model has no auto mode.
+   */
+  async setModel(id: number, model: string): Promise<string | null> {
+    const row = this.store.row(id);
+    if (!row) throw new SessionError(404, 'Conversation not found');
+    if (!ACC_RUN_ORIGINS.has(row.origin)) throw new SessionError(409, 'Only conversations that ACC runs have a model here');
+    if (row.state === 'in_vscode') throw new SessionError(409, 'The conversation is open in VS Code. Bring it back first.');
+    const wanted = resolveModelAlias(model, this.modelIds());
+    if (!MODEL_ID.test(wanted)) throw new SessionError(400, 'The model has a character that is not allowed.');
+    // A process that is starting has read the old model already.
+    const live = this.live.get(id) ?? (await this.starting.get(id)?.catch(() => undefined));
+    if (live && !live.closing) {
+      try {
+        await withTimeout(live.q.setModel(wanted), MODE_CHANGE_TIMEOUT_MS);
+      } catch (err) {
+        // The process ended meanwhile, so the next one starts with this model.
+        if (this.live.get(id) === live) throw new SessionError(409, `Claude Code did not change the model to ${wanted}: ${errorText(err)}`);
+      }
+    }
+    if (this.store.row(id)?.model === wanted) return null;
+    this.store.update(id, { model: wanted });
+    this.note(id, `Dave changed the model to ${wanted}.`);
+    let notice: string | null = null;
+    if (this.store.row(id)!.permission_mode === 'auto' && !this.modesOfModel(wanted).includes('auto')) {
+      await this.setPermissionMode(id, 'acceptEdits');
+      notice = this.autoRefusedText(id);
+    }
+    this.publishModel(id);
+    return notice;
+  }
+
+  private publishModel(id: number): void {
+    const { model, permissionMode, permissionModes } = this.get(id)!;
+    this.o.bus.publish('conversation.model', { conversationId: id, model, permissionMode, permissionModes });
   }
 
   private modesOfModel(model: string | null): PermissionMode[] {
@@ -825,6 +916,7 @@ export class SessionManager {
     };
     live.done = this.pump(live);
     this.live.set(id, live);
+    this.readListed(live);
     return live;
   }
 
@@ -870,10 +962,20 @@ export class SessionManager {
 
     if (m.type === 'system' && m.subtype === 'init') {
       const init = m as { model?: string };
-      if (init.model) this.store.update(id, { model: init.model });
+      if (init.model && init.model !== row.model) {
+        this.store.update(id, { model: init.model });
+        this.publishModel(id);
+      }
       if (!live.initSeen) {
         live.initSeen = true;
         this.syncMode(live, (m as { permissionMode?: unknown }).permissionMode, true);
+      }
+    }
+    if (m.type === 'system' && m.subtype === 'commands_changed') {
+      const commands = (m as { commands?: ListedCommand[] }).commands;
+      if (Array.isArray(commands)) {
+        this.listed.set(live.projectId, { models: this.listed.get(live.projectId)?.models ?? [], commands: commandInfos(commands) });
+        this.o.bus.publish('session.options', { projectId: live.projectId });
       }
     }
     if (m.type === 'system' && m.subtype === 'status') this.syncMode(live, (m as { permissionMode?: unknown }).permissionMode, false);
@@ -890,7 +992,8 @@ export class SessionManager {
     }
 
     // Any reply after a turn ended, as from a background helper, means work again.
-    if ((m.type === 'assistant' || m.type === 'user') && row.state === 'idle' && !live.needsSignIn) {
+    // Claude Code's echo of a local command, such as a model change, is no reply.
+    if ((m.type === 'assistant' || (m.type === 'user' && !isLocalCommandEcho(msg))) && row.state === 'idle' && !live.needsSignIn) {
       this.setState(id, 'running');
     }
 
@@ -983,7 +1086,21 @@ export class SessionManager {
     if (row && row.state === 'error' && !result) return;
     this.setState(id, 'idle', result ? null : undefined);
     this.armIdleTimer(live);
-    if (result && !result.is_error) this.maybeTaskDone(live);
+    // A local command such as /context takes no turn, so the agent finished no work.
+    if (result && !result.is_error && result.num_turns !== 0) this.replyEnded(live);
+  }
+
+  /**
+   * Tells Dave that a reply ended. A reply that ends with a question needs his
+   * answer, with or without a task (spec section 6.9, item 5). Any other reply
+   * only counts as a finished one.
+   */
+  private replyEnded(live: Live): void {
+    const id = live.conversationId;
+    const row = live.helpers.activeCount > 0 ? undefined : this.summaries({ id }).conversations[0];
+    if (!row?.question || row.finished) return this.maybeTaskDone(live);
+    this.o.bus.publish('conversation.question', { conversationId: id, projectId: row.projectId, taskId: row.taskId, question: row.question });
+    if (live.taskId !== null && this.store.busyInTask(live.taskId) === 0 && this.store.task(live.taskId)?.status === 'active') this.o.tasks?.setStatus?.(live.taskId, 'waiting');
   }
 
   /**

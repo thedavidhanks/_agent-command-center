@@ -31,7 +31,7 @@ const QUESTION = {
   ],
 };
 
-test('A permission prompt can be allowed once from the needs-you list, and the next alert opens', async ({ page, request }) => {
+test('A permission prompt can be allowed once on Home. Dave stays in the conversation, and g opens the next one', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
   const first = await seedPrompt(request, {
     projectId: pid,
@@ -44,11 +44,18 @@ test('A permission prompt can be allowed once from the needs-you list, and the n
   await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'Edit', input: { file_path: 'src/routes.ts' }, summary: 'Edit src/routes.ts' });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(2);
-  await expect(list.locator('pre.code-block').first()).toHaveText('npm test -- routes');
+  await expect(list.getByTestId('home-row')).toHaveCount(2);
+  const card = page.getByTestId('alert-card');
+  await expect(card.locator('pre.code-block').first()).toHaveText('npm test -- routes');
   await page.keyboard.press('y');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
-  await expect(list.getByRole('button', { name: /Edit/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
+  // The answered conversation stays open, and the agent's reply arrives in it (spec section 6.9, item 7).
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('chat-panel')).toContainText('Thanks. I will go ahead.');
+  await expect(page.getByTestId('next-need')).toContainText('1 more needs you');
+  await page.keyboard.press('g');
+  await expect(card).toContainText('src/routes.ts');
+  await expect(list.getByTestId('home-row')).toHaveClass(/is-current/);
   const r = await request.get(`/api/prompts/${first.promptId}`);
   expect(((await r.json()) as { prompt: { answer: unknown } }).prompt.answer).toEqual({ decision: 'allow_once' });
   await expectAccessible(page, 'Home with a permission prompt');
@@ -66,17 +73,20 @@ test('Allow always sends the suggested rule, and deny needs a reason', async ({ 
   const b = await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'Bash', input: { command: 'git push --force' } });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await list.getByRole('button', { name: /Allow always/ }).click();
-  await expect(list.getByLabel('Rule to store for this project')).toHaveValue('Bash(npm test:*)');
-  await list.getByRole('button', { name: 'Allow always', exact: true }).click();
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  const card = page.getByTestId('alert-card');
+  await card.getByRole('button', { name: /Allow always/ }).click();
+  await expect(card.getByLabel('Rule to store for this project')).toHaveValue('Bash(npm test:*)');
+  await card.getByRole('button', { name: 'Allow always', exact: true }).click();
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
   const ra = await request.get(`/api/prompts/${a.promptId}`);
   expect(((await ra.json()) as { prompt: { answer: unknown } }).prompt.answer).toEqual({ decision: 'allow_always', rule: 'Bash(npm test:*)' });
 
+  await page.getByTestId('next-need').click();
+  await expect(card).toContainText('git push --force');
   await page.keyboard.press('n');
-  const reason = list.getByLabel('Why deny it? The agent reads this reason.');
+  const reason = card.getByLabel('Why deny it? The agent reads this reason.');
   await expect(reason).toBeFocused();
-  await expect(list.getByRole('button', { name: 'Deny with this reason' })).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Deny with this reason' })).toBeDisabled();
   await reason.fill('Never force-push from a task.');
   await reason.press('Enter');
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
@@ -88,21 +98,21 @@ test('A question shows its options, marks the recommended one, and accepts an Ot
   const pid = await projectId(request, 'climbing-log');
   const q = await seedPrompt(request, { projectId: pid, kind: 'question', toolName: 'AskUserQuestion', input: QUESTION, summary: QUESTION.questions[0]!.question });
   await page.goto('/');
-  const list = page.getByTestId('needs-you-list');
-  await expect(list.getByText('Which grade scale should the filter use?', { exact: true })).toBeVisible();
-  const recommended = list.locator('.option.is-recommended');
+  const card = page.getByTestId('alert-card');
+  await expect(card.getByText('Which grade scale should the filter use?', { exact: true })).toBeVisible();
+  const recommended = card.locator('.option.is-recommended');
   await expect(recommended).toContainText('V scale');
   await expect(recommended).toContainText('Recommended');
-  const send = list.getByRole('button', { name: 'Send answers' });
+  const send = card.getByRole('button', { name: 'Send answers' });
   await expect(send).toBeDisabled();
   await page.keyboard.press('1');
-  await expect(list.getByRole('radio', { name: /V scale/ })).toBeChecked();
+  await expect(card.getByRole('radio', { name: /V scale/ })).toBeChecked();
   // A single choice makes the next question active, so the next number key answers it.
   await page.keyboard.press('1');
-  await expect(list.getByRole('checkbox', { name: /Route list/ })).toBeChecked();
-  await expect(list.getByRole('radio', { name: /V scale/ })).toBeChecked();
-  await list.getByRole('group', { name: /Which pages need the filter/ }).getByRole('checkbox', { name: /Other/ }).check();
-  await list.getByLabel('Your own answer to: Which pages need the filter?').fill('The leaderboard');
+  await expect(card.getByRole('checkbox', { name: /Route list/ })).toBeChecked();
+  await expect(card.getByRole('radio', { name: /V scale/ })).toBeChecked();
+  await card.getByRole('group', { name: /Which pages need the filter/ }).getByRole('checkbox', { name: /Other/ }).check();
+  await card.getByLabel('Your own answer to: Which pages need the filter?').fill('The leaderboard');
   await expect(send).toBeEnabled();
   await send.click();
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
@@ -206,32 +216,32 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await page.goto(`/tasks/${task.id}`);
   const chat = page.getByTestId('chat-panel');
   const box = chat.getByLabel('Message to the lead agent');
-  const mode = chat.getByLabel('Mode', { exact: true });
+  const mode = chat.getByTestId('mode-picker');
   const stored = async () => {
     const r = await request.get(`/api/conversations?taskId=${task.id}`);
     return ((await r.json()) as { conversations: { permissionMode: string }[] }).conversations.map((c) => c.permissionMode);
   };
 
   // The choice before the first message starts the conversation in that mode.
-  await expect(mode).toHaveValue('acceptEdits');
+  await expect(mode).toHaveText('Accept edits');
   await box.fill('Plan the filter.');
   await box.press('Shift+Tab');
-  await expect(mode).toHaveValue('plan');
+  await expect(mode).toHaveText('Plan');
   await expect(box).toBeFocused();
   await expect(box).toHaveValue('Plan the filter.');
   await box.press('Enter');
   await expect(chat).toContainText('Fake agent received: Plan the filter.');
   expect(await stored()).toEqual(['plan']);
-  await expect(mode).toHaveValue('plan');
+  await expect(mode).toHaveText('Plan');
 
   // Two presses go through Manual to Auto. The mode survives a reload.
   await box.press('Shift+Tab');
   await box.press('Shift+Tab');
-  await expect(mode).toHaveValue('auto');
+  await expect(mode).toHaveText('Auto');
   await expect(chat.getByTestId('permission-mode').getByRole('status')).toContainText('without asking');
   await expect.poll(stored).toEqual(['auto']);
   await page.reload();
-  await expect(mode).toHaveValue('auto');
+  await expect(mode).toHaveText('Auto');
 
   // A message right after the shortcut leaves in the new mode.
   await box.fill('Go on.');
@@ -240,11 +250,12 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await expect(chat).toContainText('Fake agent received: Go on.');
   expect(await stored()).toEqual(['acceptEdits']);
 
-  // The message list takes the shortcut too, and the select works with a mouse.
+  // The message list takes the shortcut too, and the menu works with a mouse.
   await chat.getByRole('list', { name: 'Conversation' }).focus();
   await page.keyboard.press('Shift+Tab');
-  await expect(mode).toHaveValue('plan');
-  await mode.selectOption({ label: 'Manual' });
+  await expect(mode).toHaveText('Plan');
+  await mode.click();
+  await page.getByRole('menuitemradio', { name: /^Manual/ }).click();
   await expect.poll(stored).toEqual(['default']);
 
   // Tab leaves the box, and other controls keep Shift+Tab.
@@ -253,11 +264,11 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await expect(mode).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(box).toBeFocused();
-  await expect(mode).toHaveValue('default');
+  await expect(mode).toHaveText('Manual');
 
   // A new conversation starts in the default mode, and the old one keeps its own.
   await chat.getByRole('button', { name: 'New conversation' }).click();
-  await expect(mode).toHaveValue('acceptEdits');
+  await expect(mode).toHaveText('Accept edits');
   expect(await stored()).toEqual(['default']);
   await expectAccessible(page, 'Task page with a permission mode');
 });
@@ -266,7 +277,7 @@ test('A plan prompt shows the plan, and offers approval or more planning', async
   const pid = await projectId(request, 'climbing-log');
   await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'ExitPlanMode', input: { plan: '1. Add the filter.' } });
   await page.goto('/');
-  const list = page.getByTestId('needs-you-list');
+  const list = page.getByTestId('alert-card');
   await expect(list.locator('pre.code-block')).toHaveText('1. Add the filter.');
   await expect(list.getByRole('button', { name: /Keep planning/ })).toBeVisible();
   await expect(list.getByRole('button', { name: /Allow always/ })).toHaveCount(0);
@@ -279,7 +290,7 @@ test('A model without auto mode does not show Auto, and Shift+Tab skips it', asy
   const task = await startTask(request, pid, 'Haiku modes');
   await page.goto(`/tasks/${task.id}`);
   const chat = page.getByTestId('chat-panel');
-  const options = chat.getByLabel('Mode', { exact: true }).locator('option');
+  const options = page.locator('.flyout-menu').first().locator('.flyout-option-label');
   await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual', 'Auto']);
 
   // The menu follows a new model pin without a reload.
@@ -288,7 +299,7 @@ test('A model without auto mode does not show Auto, and Shift+Tab skips it', asy
   const box = chat.getByLabel('Message to the lead agent');
   await box.fill('Go.');
   for (let i = 0; i < 3; i++) await box.press('Shift+Tab');
-  await expect(chat.getByLabel('Mode', { exact: true })).toHaveValue('acceptEdits');
+  await expect(chat.getByTestId('mode-picker')).toHaveText('Accept edits');
   await box.press('Enter');
   await expect(chat).toContainText('Fake agent received: Go.');
   await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual']);

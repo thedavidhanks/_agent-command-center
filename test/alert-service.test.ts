@@ -26,8 +26,8 @@ describe('AlertService', () => {
   });
 
   it('raises, lists, and counts alerts, and publishes events', () => {
-    const a = ctx.alerts.raise({ kind: 'task_done', title: 'Done' });
-    expect(a).toMatchObject({ kind: 'task_done', status: 'open', postponed: false, createdAt: '2026-12-23T15:00:00.000Z' });
+    const a = ctx.alerts.raise({ kind: 'container_choice', title: 'Done' });
+    expect(a).toMatchObject({ kind: 'container_choice', status: 'open', postponed: false, createdAt: '2026-12-23T15:00:00.000Z' });
     expect(ctx.alerts.counts()).toEqual({ needYou: 1, later: 0, openFindings: 0 });
     expect(events.map((e) => e.type)).toEqual(['alert.raised', 'alerts.counts']);
     expect(events[1]!.data).toEqual({ needYou: 1, later: 0, openFindings: 0 });
@@ -54,7 +54,7 @@ describe('AlertService', () => {
 
   it('postpones an alert into Later until Dave opens it', () => {
     const a = ctx.alerts.raise({ kind: 'question', title: 'Q' });
-    const b = ctx.alerts.raise({ kind: 'task_done', title: 'T' });
+    const b = ctx.alerts.raise({ kind: 'container_choice', title: 'T' });
     ctx.alerts.postpone(a.id);
     let list = ctx.alerts.list();
     expect(list.needYou.map((x) => x.id)).toEqual([b.id]);
@@ -92,7 +92,7 @@ describe('AlertService', () => {
   });
 
   it('resolve returns the next alert in order', () => {
-    const task = ctx.alerts.raise({ kind: 'task_done', title: 'T' });
+    const task = ctx.alerts.raise({ kind: 'container_choice', title: 'T' });
     const question = ctx.alerts.raise({ kind: 'question', title: 'Q' });
     const perm = ctx.alerts.raise({ kind: 'permission', title: 'P' });
     expect(ctx.alerts.resolve(question.id)).toMatchObject({ nextAlertId: perm.id });
@@ -192,6 +192,28 @@ describe('alert wiring', () => {
     expect(open[0]!.meta.conversations).toEqual([1, 2]);
   });
 
+  it('keeps a finished reply out of "needs you" and every count, and clears it when Dave goes on', () => {
+    ctx.bus.publish('task.done', { taskId: 4, projectId: 1, title: 'Fix login' });
+    const list = ctx.alerts.list();
+    expect(list.needYou).toEqual([]);
+    expect(list.review.map((a) => a.title)).toEqual(['Ready to review: Fix login']);
+    expect(ctx.alerts.counts()).toMatchObject({ needYou: 0, later: 0 });
+    expect(ctx.alerts.next()).toBeNull();
+    ctx.bus.publish('task.updated', { taskId: 4, projectId: 1, status: 'waiting' });
+    expect(ctx.alerts.list().review).toHaveLength(1);
+    ctx.bus.publish('task.updated', { taskId: 4, projectId: 1, status: 'active' });
+    expect(ctx.alerts.list().review).toEqual([]);
+  });
+
+  it('raises a closing question until Dave replies', () => {
+    ctx.bus.publish('conversation.question', { conversationId: 3, projectId: 1, taskId: null, question: 'Should I commit this?' });
+    expect(ctx.alerts.list().needYou).toMatchObject([{ kind: 'question', body: 'Should I commit this?', promptId: null, meta: { closingQuestion: true } }]);
+    ctx.bus.publish('conversation.state', { conversationId: 3, state: 'idle' });
+    expect(ctx.alerts.counts().needYou).toBe(1);
+    ctx.bus.publish('conversation.state', { conversationId: 3, state: 'running' });
+    expect(ctx.alerts.counts().needYou).toBe(0);
+  });
+
   it('raises and resolves runtime failures, finished tasks, and container choices', () => {
     ctx.bus.publish('runtime.failed', { runtimeId: 'acc-alpha', error: 'docker start failed' });
     expect(ctx.alerts.findOpen('runtime-failed:acc-alpha')).toMatchObject({ kind: 'runtime_failed', runtimeId: 'acc-alpha' });
@@ -199,7 +221,7 @@ describe('alert wiring', () => {
     expect(ctx.alerts.findOpen('runtime-failed:acc-alpha')).toBeNull();
 
     ctx.bus.publish('task.done', { taskId: 4, projectId: 1, title: 'Fix login' });
-    expect(ctx.alerts.findOpen('task-done:4')).toMatchObject({ kind: 'task_done', title: 'Task finished: Fix login' });
+    expect(ctx.alerts.findOpen('task-done:4')).toMatchObject({ kind: 'task_done', title: 'Ready to review: Fix login' });
 
     const projectId = insertProject(ctx.db, 'demo-app');
     ctx.db.prepare('UPDATE projects SET container_choice_pending = 1 WHERE id = ?').run(projectId);

@@ -326,6 +326,17 @@ export class ConversationsStore {
     }));
   }
 
+  /** The newest session start message in a project, which names the session's slash commands. */
+  latestInit(projectId: number): unknown {
+    const row = this.db
+      .prepare(
+        `SELECT m.content_json FROM conversations c JOIN messages m ON m.conversation_id = c.id
+         WHERE c.project_id = ? AND m.type = 'system' AND m.subtype = 'init' ORDER BY m.id DESC LIMIT 1`,
+      )
+      .get(projectId) as { content_json: string } | undefined;
+    return row ? (JSON.parse(row.content_json) as unknown) : null;
+  }
+
   /** Marks conversations that were mid-reply as interrupted (spec section 6.6, item 9). Returns their IDs. */
   markInterrupted(): number[] {
     const ids = (

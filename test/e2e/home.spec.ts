@@ -1,0 +1,336 @@
+// Browser tests for Home: the conversation list, the selected conversation,
+// the model, and the slash commands (spec sections 6.6, item 10, 6.9, item 7,
+// 6.16, item 1, and 6.20, item 11a).
+import { expect, test, type APIRequestContext } from '@playwright/test';
+import { clearAlerts, expectAccessible, projectId, seedAlert, seedPrompt, startTask } from './helpers.js';
+
+test.beforeEach(async ({ request }) => {
+  await clearAlerts(request);
+});
+
+const seedConversation = async (request: APIRequestContext, pid: number, taskId?: number) => {
+  const r = await request.post('/__e2e/conversation', { data: { projectId: pid, taskId } });
+  return ((await r.json()) as { conversation: { id: number } }).conversation.id;
+};
+
+test('The list shows what needs Dave first, then each project, and a conversation only once', async ({ page, request }) => {
+  const climbing = await projectId(request, 'climbing-log');
+  const demo = await projectId(request, 'demo-app');
+  const task = await startTask(request, climbing, 'Sort by setter');
+  const idle = await seedConversation(request, demo);
+  const { conversationId } = await seedPrompt(request, { projectId: climbing, taskId: task.id, kind: 'permission', toolName: 'Bash', input: { command: 'npm run lint' } });
+  await seedAlert(request, { kind: 'signin', title: 'Google sign-in expired', fixCommand: 'gcloud auth login' });
+  await page.goto('/');
+
+  const rows = page.getByTestId('needs-you-list').getByTestId('home-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Google sign-in expired');
+  await expect(rows.nth(1)).toContainText(/Sort by setter .* - climbing-log/);
+  await expect(rows.nth(1)).toContainText('Bash: npm run lint');
+  await expect(page.locator(`[data-key="c${conversationId}"]`)).toHaveCount(1);
+  const row = page.getByTestId('home-group').filter({ has: page.getByRole('link', { name: 'demo-app', exact: true }) }).locator(`[data-key="c${idle}"]`);
+  await expect(row).toContainText('Add grade filters to the route list - demo-app');
+  await expect(row).toContainText('Next I will run the tests.');
+
+  // The full conversation opens on the right, at its end, with the model and the mode.
+  await row.getByRole('link').click();
+  await expect(page).toHaveURL(new RegExp(`\\?conversation=${idle}$`));
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat.getByRole('heading', { level: 2 })).toHaveText('Add grade filters to the route list - demo-app');
+  await expect(chat).toContainText('I will read the route list first');
+  await expect(chat.getByText('The reply finished')).toBeInViewport();
+  await expect(chat.getByTestId('mode-picker')).toHaveText('Accept edits');
+  await expect(chat.getByTestId('model-picker')).toHaveText('Opus 5.5');
+  await chat.getByTestId('usage-row').locator('summary').first().click();
+  await expect(chat.getByTestId('usage-row')).toContainText('Explore');
+  await expectAccessible(page, 'Home with a conversation');
+
+  await chat.getByLabel('Message to the lead agent').fill('Rename the helper.');
+  await page.keyboard.press('Enter');
+  await expect(chat).toContainText('Fake agent received: Rename the helper.');
+  await expect(row).toContainText('Fake agent received: Rename the helper.');
+});
+
+test('A long conversation opens with its last reply, and its row shows the whole closing question', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const question = `Should I commit this ${'with every file that changed '.repeat(15)}and open a pull request against master?`;
+  const r = await request.post('/__e2e/long-conversation', { data: { projectId: pid, count: 1200, last: `${'I moved the pins. '.repeat(60)}\n\n${question}` } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.locator(`[data-key="c${id}"]`);
+  const shown = row.locator('.home-row-question');
+  await expect(shown).toHaveText(question);
+  expect(await shown.evaluate((el) => getComputedStyle(el).webkitLineClamp)).toBe('none');
+  await row.getByRole('link').click();
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat.getByText(question)).toBeInViewport({ timeout: 15_000 });
+  await expect(chat.getByText('Step 1 is done.', { exact: true })).toHaveCount(1);
+});
+
+test('A working agent shows under Active, and Dave can add an instruction while it works', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  await seedAlert(request, { kind: 'signin', title: 'Google sign-in expired' });
+  const later = await seedAlert(request, { kind: 'container_choice', title: 'A container choice' });
+  await request.post(`/api/alerts/${later}/later`);
+  await seedAlert(request, { kind: 'task_done', title: 'A finished reply' });
+  const steps = Array.from({ length: 80 }, (_, i) => `Working on part ${i + 1}.`);
+  const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Move the forms', message: 'Move every form.', steps } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.getByTestId('active-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Move the forms - demo-app');
+  await expect(row).toContainText('Running');
+  await expect(page.locator(`[data-key="c${id}"]`)).toHaveCount(1);
+  // The order that Dave chose: Needs you, Ready to review, Active, Later.
+  const top = async (testId: string) => (await page.getByTestId(testId).boundingBox())!.y;
+  expect(await top('needs-you-list')).toBeLessThan(await top('review-list'));
+  expect(await top('review-list')).toBeLessThan(await top('active-list'));
+  expect(await top('active-list')).toBeLessThan(await top('later-list'));
+
+  await row.getByRole('link').click();
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat).toContainText('Working on part 5.');
+  await expectAccessible(page, 'Home with an active conversation');
+  const box = chat.getByLabel('Message to the lead agent');
+  await box.fill('Keep the old labels.');
+  await box.press('Enter');
+  await expect(chat).toContainText('I read your new instruction: Keep the old labels.');
+  await expect(row).toBeVisible();
+  // The row leaves Active once the agent stops.
+  await box.fill('Finish now.');
+  await box.press('Enter');
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('home-group').locator(`[data-key="c${id}"]`)).toBeVisible();
+});
+
+test('A finished reply waits under Ready to review, outside the count, until Dave goes on', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Review me');
+  const id = await seedConversation(request, pid, task.id);
+  await page.goto('/');
+  const row = page.getByTestId('review-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Ready to review');
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
+  await expect(page.getByTestId('header-count')).toHaveText('0 need you');
+  await expect(page.getByText('Finished', { exact: true })).toHaveCount(0);
+  await row.getByRole('link').click();
+  const card = page.getByTestId('alert-card');
+  await expect(card).toContainText('nothing is blocked');
+  await expect(card.getByRole('button', { name: /^Later/ })).toHaveCount(0);
+  await expectAccessible(page, 'Home with a finished reply');
+  await card.getByRole('button', { name: /Mark reviewed/ }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('home-group').locator(`[data-key="c${id}"]`)).toBeVisible();
+  // A new message brings a new result. Closing the task clears it.
+  const box = page.getByLabel('Message to the lead agent');
+  await box.fill('One more change.');
+  await box.press('Enter');
+  await expect(row).toBeVisible();
+  await request.post(`/api/tasks/${task.id}/done`);
+  await expect(page.getByTestId('review-list')).toHaveCount(0);
+});
+
+test('A reply that ends with a question needs Dave, with or without a task', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Tidy the forms', message: 'Tidy the forms.', steps: ['All forms are tidy.\n\nShould I commit this?'], everyMs: 50 } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.getByTestId('needs-you-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Question');
+  await expect(row).toContainText('Should I commit this?');
+  await expect(page.getByTestId('header-count')).toHaveText('1 needs you');
+  await row.getByRole('link').click();
+  const card = page.getByTestId('alert-card');
+  await expect(card).toContainText('The agent waits for your reply.');
+  await expect(card.getByRole('button', { name: /No reply needed/ })).toBeVisible();
+  await expectAccessible(page, 'Home with a closing question');
+  const box = page.getByLabel('Message to the lead agent');
+  await box.fill('Yes, commit it.');
+  await box.press('Enter');
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('header-count')).toHaveText('0 need you');
+});
+
+test('Unsent text stays with its conversation', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const a = await seedConversation(request, pid);
+  const b = await seedConversation(request, pid);
+  await page.goto(`/?conversation=${a}`);
+  const box = page.getByLabel('Message to the lead agent');
+  await box.fill('Half a sentence');
+  await page.locator(`[data-key="c${b}"]`).getByRole('link').click();
+  await expect(box).toHaveValue('');
+  await page.goBack();
+  await expect(box).toHaveValue('Half a sentence');
+});
+
+test('Dave changes the model from the menu and with /model, and a refused model says so', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const id = await seedConversation(request, pid);
+  const stored = async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { model: string } }).conversation.model;
+  await page.goto(`/?conversation=${id}`);
+  const chat = page.getByTestId('chat-panel');
+  const model = chat.getByTestId('model-picker');
+  const menu = page.getByRole('menu', { name: 'Model' });
+  const box = chat.getByLabel('Message to the lead agent');
+  await model.click();
+  await menu.getByRole('menuitemradio', { name: /Sonnet 5.6/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(model).toHaveText('Sonnet 5.6');
+  await expect.poll(stored).toBe('claude-sonnet-5-6');
+  await expect(chat).toContainText('Dave changed the model to claude-sonnet-5-6.');
+  // The change is no reply, so the agent stays idle.
+  await expect(chat.getByText('Idle', { exact: true })).toBeVisible();
+
+  await box.fill('/model claude-fable-5-2');
+  await box.press('Enter');
+  await expect(model).toHaveText('Fable 5.2');
+  await expect(box).toHaveValue('');
+  await box.fill('/model claude-nonsense-9');
+  await box.press('Enter');
+  await expect(chat.getByTestId('permission-mode').getByRole('status')).toContainText('not found');
+  await expect(model).toHaveText('Fable 5.2');
+  await box.fill('/model');
+  await box.press('Escape');
+  await box.press('Enter');
+  // /model without a name opens the menu at the current model.
+  await expect(menu.getByRole('menuitemradio', { checked: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(model).toBeFocused();
+});
+
+test('The mode menu flies out of its button, and its keys stay in it', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const id = await seedConversation(request, pid);
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: a key must not close this' });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/?conversation=${id}`);
+    const mode = page.getByTestId('mode-picker');
+    const menu = page.getByRole('menu', { name: 'Mode' });
+    await expect(page.getByTestId('permission-mode').locator('select, label')).toHaveCount(0);
+    await mode.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(menu.getByRole('menuitemradio', { name: /Accept edits/ })).toBeFocused();
+    await expectAccessible(page, `The mode menu at ${width}px`);
+    await page.waitForTimeout(250);
+    const box = (await page.locator('.flyout-menu:popover-open').boundingBox())!;
+    const button = (await mode.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(button.y);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // On the page, d closes an alert. Here it does nothing, and p moves to Plan.
+    await page.keyboard.press('d');
+    await page.keyboard.press('p');
+    await expect(menu.getByRole('menuitemradio', { name: /Plan/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(mode).toHaveText('Plan');
+    await expect(mode).toBeFocused();
+    // A second click on the button, and a click elsewhere, both close the menu.
+    await mode.click();
+    await expect(menu).toBeVisible();
+    await mode.click();
+    await expect(menu).toBeHidden();
+    await mode.click();
+    await page.getByTestId('chat-panel').getByRole('heading', { level: 2 }).click({ force: true });
+    await expect(menu).toBeHidden();
+    await mode.click();
+    await menu.getByRole('menuitemradio', { name: /Accept edits/ }).click();
+    await expect(mode).toHaveText('Accept edits');
+    await expect.poll(async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { permissionMode: string } }).conversation.permissionMode).toBe('acceptEdits');
+  }
+  const { needYou } = (await (await request.get('/api/alerts')).json()) as { needYou: { title: string }[] };
+  expect(needYou.map((a) => a.title)).toContain('Finished: a key must not close this');
+});
+
+test('A slash lists the commands, and /clear starts a new conversation beside the old one', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const id = await seedConversation(request, pid);
+  await page.goto(`/?conversation=${id}`);
+  const chat = page.getByTestId('chat-panel');
+  const box = chat.getByLabel('Message to the lead agent');
+  await box.fill('/');
+  const menu = page.getByRole('listbox', { name: 'Commands' });
+  await expect(menu.getByRole('option', { name: /next-issue/ })).toBeVisible();
+  // A command that acts on a terminal does not show.
+  await expect(menu.getByRole('option', { name: /color/ })).toHaveCount(0);
+  await expectAccessible(page, 'Home with the command menu');
+  await box.fill('/con');
+  await box.press('Tab');
+  await expect(box).toHaveValue('/context ');
+  await box.press('Enter');
+  await expect(chat).toContainText('Fake agent received: /context');
+  // A path is no command.
+  await box.fill('/src/app.ts');
+  await expect(menu).toHaveCount(0);
+
+  await box.fill('/clear');
+  await box.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`\\?new=1&project=${pid}&task=none$`));
+  await box.fill('Start over.');
+  await box.press('Enter');
+  await expect(chat).toContainText('Fake agent received: Start over.');
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  expect(page.url()).not.toContain(`conversation=${id}`);
+  await expect(page.locator(`[data-key="c${id}"]`)).toBeVisible();
+});
+
+test('New conversation starts a task with its own branch, and the chat follows', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await page.goto('/');
+  await page.getByRole('link', { name: 'New conversation' }).click();
+  const form = page.getByTestId('new-conversation');
+  await form.getByLabel('Project').selectOption({ label: 'climbing-log' });
+  const name = `Home task ${Date.now() % 100000}`;
+  await form.getByLabel('Name').fill(name);
+  await expect(form.getByTestId('start-task')).toContainText('Start: create branch home-task-');
+  await form.getByTestId('start-task').click();
+  await expect(page).toHaveURL(new RegExp(`project=${pid}&task=\\d+$`));
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`New conversation: ${name} - climbing-log`);
+  await expect(chat.getByLabel('Message to the lead agent')).toHaveValue(new RegExp(name));
+  await chat.getByRole('button', { name: 'Start the conversation' }).click();
+  await expect(chat).toContainText('Fake agent received');
+  await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`${name} - climbing-log`);
+});
+
+test('Finished conversations fold away, and still open', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const task = await startTask(request, pid, 'Done work');
+  const id = await seedConversation(request, pid, task.id);
+  await request.post(`/api/tasks/${task.id}/done`);
+  await clearAlerts(request);
+  await page.goto('/');
+  const row = page.locator(`[data-key="c${id}"]`);
+  const show = page.getByRole('button', { name: /Show \d+ finished in climbing-log/ });
+  await expect(show).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await show.click();
+  await row.getByRole('link').click();
+  await expect(page.getByTestId('chat-panel')).toContainText('Next I will run the tests.');
+  // The address opens it without the list.
+  await page.reload();
+  await expect(page.getByTestId('chat-panel')).toContainText('Next I will run the tests.');
+  await expect(row).toHaveCount(0);
+});
+
+test('A narrow window shows the list or the conversation, and a hidden prompt takes no key', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const { promptId } = await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'Bash', input: { command: 'npm run lint' } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const row = page.getByTestId('needs-you-list').getByTestId('home-row');
+  await expect(row).toBeVisible();
+  await expect(page.getByTestId('alert-card')).toBeHidden();
+  await page.keyboard.press('y');
+  expect(((await (await request.get(`/api/prompts/${promptId}`)).json()) as { prompt: { status: string } }).prompt.status).toBe('open');
+  await row.getByRole('link').click();
+  await expect(page.getByTestId('alert-card')).toBeVisible();
+  await expect(row).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await expectAccessible(page, 'Home on a phone');
+  await page.getByRole('link', { name: 'Back to the list' }).click();
+  await expect(row).toBeVisible();
+});

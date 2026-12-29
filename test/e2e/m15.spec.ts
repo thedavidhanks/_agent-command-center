@@ -213,10 +213,9 @@ test('An outside prompt says where it came from, and its rule applies to the ses
   const promptId = await open('npm run build');
 
   await page.goto('/');
-  const strip = page.getByTestId('alert-strip').first();
+  const strip = page.getByTestId('alert-card').first();
   await expect(strip.getByText('started in VS Code')).toBeVisible();
   // The first alert opens by itself.
-  await expect(strip.locator('.strip-main')).toHaveAttribute('aria-expanded', 'true');
   await expect(strip.getByTestId('outside-note')).toContainText('started in VS Code');
   await expect(strip.getByTestId('outside-note')).toContainText(HOST_CLIMBING);
   await strip.getByRole('button', { name: /Allow always in this session…/ }).click();
@@ -227,7 +226,7 @@ test('An outside prompt says where it came from, and its rule applies to the ses
   // The hook gives up waiting, so the alert says to answer in VS Code.
   const released = await request.post(`/api/hook/v1/prompts/${promptId}/release`, { headers: { 'x-acc-hook-secret': secret }, data: { reason: 'time_limit' } });
   expect(released.ok()).toBeTruthy();
-  await expect(page.getByTestId('alert-strip').first().getByText('answer in VS Code')).toBeVisible();
+  await expect(page.getByTestId('alert-card').first().getByText('answer in VS Code')).toBeVisible();
   await expect(page.getByTestId('answer-in-vscode')).toBeVisible();
 });
 

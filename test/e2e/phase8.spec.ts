@@ -96,9 +96,9 @@ test('A fresh instance shows only the setup screen, and Dave finishes it with on
 
   await press(page, 'Later');
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
   await expect(page.getByTestId('setup-banner')).toHaveCount(0);
 });
 
@@ -211,7 +211,7 @@ test('The first project step clones a repo with the suggested account and lands 
     }),
   );
   await page.goto('/setup?step=first-project');
-  await page.getByRole('tab', { name: 'Git origin' }).click();
+  await page.getByRole('tab', { name: /^Repo/ }).click();
   const picker = page.getByRole('combobox', { name: 'Version control account' });
   await expect(picker.locator('option')).toHaveText(['None', 'Personal (GitHub)', 'Volunteer (GitHub)', 'octo-bb (Bitbucket)']);
   await page.getByLabel('Clone URL').fill('https://github.com/octo-club/trip-notes.git');
@@ -222,6 +222,8 @@ test('The first project step clones a repo with the suggested account and lands 
   await look(page, 'setup-14-clone');
   await page.getByTestId('clone-confirm').click();
   await page.getByTestId('finish-setup').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Needs you');
+  await page.goto('/projects');
   await expect(page.getByTestId('project-row')).toContainText('Volunteer (GitHub)');
   expect(s.writes.find((w) => w.path === '/api/projects/add/clone')?.body).toMatchObject({ vcAccountId: 'gh2', asanaAccountId: null });
   expect(s.complete).toBe(true);
@@ -299,8 +301,10 @@ test('A check that fails later shows a banner on every page, and a blocked add l
   const banner = page.getByTestId('setup-banner');
   await expect(banner).toContainText('Setup needs attention');
   await expect(banner).toContainText('The Google sign-in does not work.');
-  await expect(page.getByTestId('project-row')).toContainText('Personal (GitHub)');
   await look(page, 'banner-home');
+  await page.goto('/projects');
+  await expect(banner).toBeVisible();
+  await expect(page.getByTestId('project-row')).toContainText('Personal (GitHub)');
   await page.goto('/projects/add?tab=origin');
   await expect(banner).toBeVisible();
   await page.getByLabel('Clone URL').fill('https://github.com/octo-club/trip-notes.git');
@@ -323,7 +327,7 @@ test('"Run setup again" opens the setup screen without a write, and Close setup 
   await look(page, 'setup-15-again');
   expect(s.writes).toEqual([]);
   await page.getByRole('link', { name: 'Close setup' }).click();
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
 });
 
 test('During setup, Settings shows only the sections that a step links to', async ({ page }) => {

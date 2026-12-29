@@ -7,18 +7,18 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
-test('Home lists the fixture projects grouped by folder', async ({ page }) => {
-  await page.goto('/');
+test('Projects lists the fixture projects grouped by folder', async ({ page }) => {
+  await page.goto('/projects');
   const rows = page.getByTestId('project-row');
   await expect(rows).toHaveCount(6);
-  await expect(page.getByRole('link', { name: 'climbing-log' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: 'climbing-log' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'trip-assistant' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /sample-notes/ })).toBeVisible();
   await expect(page.getByText('A small web app that tracks climbing routes')).toBeVisible();
 });
 
 test('Search narrows the projects', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/projects');
   await expect(page.getByTestId('project-row')).toHaveCount(6);
   await page.getByRole('searchbox', { name: 'Search projects' }).fill('itinerary');
   const results = page.getByTestId('search-results').getByTestId('project-row');
@@ -28,6 +28,14 @@ test('Search narrows the projects', async ({ page }) => {
   // "/" focuses the search bar, and Escape clears it.
   await page.getByRole('searchbox', { name: 'Search projects' }).press('Escape');
   await expect(page.getByTestId('project-row')).toHaveCount(6);
+  // From Home, Enter opens the results. An old search link still works.
+  await page.goto('/');
+  await page.getByRole('searchbox', { name: 'Search projects' }).fill('itinerary');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/projects\?q=itinerary$/);
+  await page.goto('/?q=climbing');
+  await expect(page).toHaveURL(/\/projects\?q=climbing$/);
+  await expect(results.first()).toContainText('climbing-log');
 });
 
 test('A seeded alert appears in the list, the header count, and the tab title', async ({ page, request }) => {
@@ -36,68 +44,69 @@ test('A seeded alert appears in the list, the header count, and the tab title', 
   const pid = await projectId(request, 'climbing-log');
   await seedAlert(request, { kind: 'runtime_failed', title: 'The climbing-log container failed to start', projectId: pid, body: 'docker start returned an error.' });
   const list = page.getByTestId('needs-you-list');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
   await expect(list).toContainText('The climbing-log container failed to start');
   await expect(page.getByTestId('header-count')).toHaveText('1 needs you');
   await expect(page).toHaveTitle('(1) Agent Command Center');
 });
 
 test('Later moves an alert to the Later group and out of the count and the tab title', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: add grade filters' });
-  await seedAlert(request, { kind: 'container_choice', title: 'demo-app has its own dev container now' });
+  await seedAlert(request, { kind: 'container_choice', title: 'Finished: add grade filters' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'demo-app has its own dev container now' });
   await page.goto('/');
   await expect(page).toHaveTitle('(2) Agent Command Center');
   const list = page.getByTestId('needs-you-list');
-  // The order follows spec section 6.9: a container choice comes before a finished task.
-  await expect(list.getByTestId('alert-strip').first()).toContainText('demo-app has its own dev container now');
+  // The order follows spec section 6.9: a failed container comes before a container choice.
+  await expect(list.getByTestId('home-row').first()).toContainText('demo-app has its own dev container now');
   // The first alert is open, so its Later button is visible.
-  await list.getByRole('button', { name: /^Later/ }).click();
+  await page.getByTestId('alert-card').getByRole('button', { name: /^Later/ }).click();
   await expect(page.getByTestId('later-list')).toContainText('demo-app has its own dev container now');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
   await expect(page.getByTestId('header-count')).toHaveText('1 needs you, 1 later');
   await expect(page).toHaveTitle('(1) Agent Command Center');
   // The next alert opened by itself (spec section 6.9, item 7).
-  await expect(list.getByRole('button', { name: /Finished: add grade filters/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('link', { name: /Finished: add grade filters/ })).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByTestId('alert-card')).toContainText('Finished: add grade filters');
 });
 
 test('Dave can clear the queue from the keyboard', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: first' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: second' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: third' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: first' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: second' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: third' });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(3);
+  await expect(list.getByTestId('home-row')).toHaveCount(3);
   await page.keyboard.press('d');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(2);
+  await expect(list.getByTestId('home-row')).toHaveCount(2);
   await page.keyboard.press('l');
-  await expect(page.getByTestId('later-list').getByTestId('alert-strip')).toHaveCount(1);
+  await expect(page.getByTestId('later-list').getByTestId('home-row')).toHaveCount(1);
   await page.keyboard.press('d');
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
   await expect(page).toHaveTitle('Agent Command Center');
   // j selects the postponed alert, and o opens it. Opening it moves it out of Later (spec section 6.9, item 11).
   await page.keyboard.press('j');
   await page.keyboard.press('o');
-  const reopened = page.getByTestId('needs-you-list').getByRole('button', { name: /Finished/ });
-  await expect(reopened).toHaveAttribute('aria-expanded', 'true');
+  const reopened = page.getByTestId('needs-you-list').getByRole('link', { name: /Finished/ });
+  await expect(reopened).toHaveAttribute('aria-current', 'true');
   await expect(page).toHaveTitle('(1) Agent Command Center');
-  // The strip moved lists, and focus followed it.
+  // The row moved lists, and focus followed it.
   await expect(reopened).toBeFocused();
 });
 
 test('A held key clears only one alert', async ({ page, request }) => {
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: one' });
-  await seedAlert(request, { kind: 'task_done', title: 'Finished: two' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: one' });
+  await seedAlert(request, { kind: 'runtime_failed', title: 'Finished: two' });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(2);
+  await expect(list.getByTestId('home-row')).toHaveCount(2);
   await page.keyboard.down('d');
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
   // A second keydown without a keyup is a browser repeat.
   await page.keyboard.down('d');
   await page.keyboard.down('d');
   await page.keyboard.up('d');
   await page.waitForTimeout(300);
-  await expect(list.getByTestId('alert-strip')).toHaveCount(1);
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
 });
 
 test('Done dismisses a prompt alert that ACC cannot answer', async ({ page, request }) => {
@@ -105,7 +114,8 @@ test('Done dismisses a prompt alert that ACC cannot answer', async ({ page, requ
   await seedAlert(request, { kind: 'permission', title: 'Allow Bash: npm test', projectId: pid });
   await page.goto('/');
   const list = page.getByTestId('needs-you-list');
-  await expect(list).toContainText('ACC no longer holds this prompt.');
+  await expect(list.getByTestId('home-row')).toHaveCount(1);
+  await expect(page.getByTestId('alert-card')).toContainText('ACC no longer holds this prompt.');
   await page.keyboard.press('d');
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
 });
@@ -178,7 +188,7 @@ test('Every page passes the accessibility check', async ({ page, request }) => {
   const pid = await projectId(request, 'acme-link-shortener');
   await seedAlert(request, { kind: 'signin', title: 'Google sign-in failed in acc-dev-climbing-log', fixCommand: 'gcloud auth login --update-adc', runtimeId: 'acc-dev-climbing-log' });
   await seedAlert(request, { kind: 'task_done', title: 'Finished: tidy the README', projectId: pid });
-  for (const url of ['/', '/?q=links', '/catalog', '/review', `/projects/${pid}/settings`, '/nowhere']) {
+  for (const url of ['/', '/?new=1', `/?new=1&project=${pid}`, '/projects', '/projects?q=links', '/catalog', '/review', `/projects/${pid}/settings`, '/nowhere']) {
     await page.goto(url);
     await expect(page.locator('main h1').first()).toBeVisible();
     await expectAccessible(page, url);
@@ -195,10 +205,10 @@ test('Every page passes the accessibility check in dark mode', async ({ page, re
   await seedAlert(request, { kind: 'question', title: 'Question from climbing-log', projectId: pid });
   await seedAlert(request, { kind: 'runtime_failed', title: 'A container failed', projectId: pid });
   await seedAlert(request, { kind: 'container_choice', title: 'A container choice', projectId: pid });
-  const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: something', projectId: pid });
+  const later = await seedAlert(request, { kind: 'container_choice', title: 'Finished: something', projectId: pid });
   await request.post(`/api/alerts/${later}/later`);
   const task = await startTask(request, pid, 'Dark check');
-  for (const url of ['/', `/projects/${pid}`, `/tasks/${task.id}`, '/settings', '/review']) {
+  for (const url of ['/', '/projects', `/projects/${pid}`, `/tasks/${task.id}`, '/settings', '/review']) {
     await page.goto(url);
     await expect(page.locator('main h1').first()).toBeVisible();
     await expectAccessible(page, `${url} in dark mode`);

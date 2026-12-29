@@ -2,7 +2,7 @@
 // sections 6.6 and 6.7). Every chat, prompt, and usage panel goes through this
 // module. The routes and their bodies are described in docs/build/DEVELOPING.md,
 // section "Conversation and prompt API".
-import type { Conversation, ConversationMessage, HelperUsage, PermissionMode, Prompt, PromptAnswer } from '../../shared/sessions';
+import type { Conversation, ConversationMessage, ConversationSummaries, HelperUsage, PermissionMode, Prompt, PromptAnswer, SessionOptions } from '../../shared/sessions';
 
 /** A failed call. `status` is the HTTP status, and the message is the server's own error text. */
 export class SessionsApiError extends Error {
@@ -32,6 +32,8 @@ const qs = (params: Record<string, string | number | undefined>) => {
   return parts.length ? `?${parts.join('&')}` : '';
 };
 
+const PAGE = 1000;
+
 export const sessionsApi = {
   /** `taskId: 'none'` lists the project's conversations without a task (spec section 6.16, item 2). */
   conversations: (filter: { projectId?: number; taskId?: number | 'none'; limit?: number }) =>
@@ -39,13 +41,25 @@ export const sessionsApi = {
   conversation: (id: number) => call<{ conversation: Conversation; helpers: HelperUsage[] }>('GET', `/api/conversations/${id}`),
   create: (projectId: number, input: { taskId?: number; title?: string; model?: string; permissionMode?: PermissionMode; message?: string }) =>
     call<{ conversation: Conversation; message: ConversationMessage | null }>('POST', `/api/projects/${projectId}/conversations`, input),
-  messages: (id: number, after = 0) =>
-    call<{ messages: ConversationMessage[] }>('GET', `/api/conversations/${id}/messages${qs({ after })}`).then((r) => r.messages),
+  /** Every message after `after`. The server answers in pages, and a long conversation needs several. */
+  messages: async (id: number, after = 0) => {
+    const all: ConversationMessage[] = [];
+    for (;;) {
+      const { messages } = await call<{ messages: ConversationMessage[] }>('GET', `/api/conversations/${id}/messages${qs({ after, limit: PAGE })}`);
+      all.push(...messages);
+      if (messages.length < PAGE) return all;
+      after = messages[messages.length - 1]!.seq;
+    }
+  },
+  /** The rows of Home's list. `finishedIn` lists one project's finished conversations, and `id` lists one conversation. */
+  summaries: (filter: { finishedIn?: number; id?: number } = {}) => call<ConversationSummaries>('GET', `/api/conversation-summaries${qs(filter)}`),
   send: (id: number, text: string) =>
     call<{ message: ConversationMessage }>('POST', `/api/conversations/${id}/messages`, { text }).then((r) => r.message),
-  /** The permission modes that a new conversation can start in. */
-  permissionModes: (projectId: number, taskId: number | null) =>
-    call<{ permissionModes: PermissionMode[] }>('GET', `/api/projects/${projectId}/permission-modes${qs({ taskId: taskId ?? undefined })}`).then((r) => r.permissionModes),
+  /** The modes, models, and slash commands of a project's conversations. */
+  options: (projectId: number, taskId: number | null) =>
+    call<SessionOptions>('GET', `/api/projects/${projectId}/session-options${qs({ taskId: taskId ?? undefined })}`),
+  /** `notice` says what else changed, such as a permission mode that the new model does not have. */
+  setModel: (id: number, model: string) => call<{ conversation: Conversation; notice: string | null }>('PUT', `/api/conversations/${id}/model`, { model }),
   /** `notice` says why ACC chose another mode, such as when the model has no auto mode. */
   setPermissionMode: (id: number, permissionMode: PermissionMode) =>
     call<{ conversation: Conversation; notice: string | null }>('PUT', `/api/conversations/${id}/permission-mode`, { permissionMode }),

@@ -64,11 +64,11 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
-test('Home offers Add project and New project and never offers a rescan', async ({ page }) => {
-  await page.goto('/');
+test('Projects offers only Add project, which explains its three ways, and never offers a rescan', async ({ page }) => {
+  await page.goto('/projects');
   const panel = page.locator('.projects-panel');
   await expect(panel.getByRole('link', { name: 'Add project' })).toBeVisible();
-  await expect(panel.getByRole('link', { name: 'New project' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New project' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Re-index|Rescan/ })).toHaveCount(0);
   await expect(page.getByRole('main')).not.toContainText(/scan|discover/i);
   // The un-added fixture folder never shows up on its own.
@@ -76,12 +76,21 @@ test('Home offers Add project and New project and never offers a rescan', async 
   await panel.getByRole('link', { name: 'Add project' }).click();
   await expect(page).toHaveURL(/\/projects\/add$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Add project' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Local.*already have the folder/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /^Repo.*clones its own copy/ })).toBeVisible();
+  await page.getByRole('tab', { name: /^New.*Nothing exists yet/ }).click();
+  await expect(page).toHaveURL(/tab=new$/);
+  await expect(page.getByRole('form', { name: 'New project form' })).toBeVisible();
+  await expectAccessible(page, 'The New tab');
+  // The old address opens the same tab.
+  await page.goto('/projects/new');
+  await expect(page.getByRole('tab', { name: /^New/ })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('The Add project tabs work from the keyboard', async ({ page }) => {
   await page.goto('/projects/add');
-  const folder = page.getByRole('tab', { name: 'Folder' });
-  const origin = page.getByRole('tab', { name: 'Git origin' });
+  const folder = page.getByRole('tab', { name: /^Local/ });
+  const origin = page.getByRole('tab', { name: /^Repo/ });
   await expect(folder).toHaveAttribute('aria-selected', 'true');
   await folder.focus();
   await page.keyboard.press('ArrowRight');
@@ -93,7 +102,7 @@ test('The Add project tabs work from the keyboard', async ({ page }) => {
   await expect(folder).toBeFocused();
   await expect(page.getByRole('tabpanel')).toContainText('Add a folder');
   await page.keyboard.press('End');
-  await expect(origin).toBeFocused();
+  await expect(page.getByRole('tab', { name: /^New/ })).toBeFocused();
   await page.keyboard.press('Home');
   await expect(folder).toBeFocused();
   // Tab moves from the selected tab into the panel, not to the other tab.
@@ -174,7 +183,7 @@ test('Dave adds a folder after its preview, a stale plan shows the new preview, 
   await remove.getByTestId('remove-preview').click();
   await expect(remove).toContainText('ACC deletes no file');
   await remove.getByTestId('remove-confirm').click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/projects$/);
   expect((await projects(request)).some((p) => p.relPath === 'garden-planner')).toBe(false);
   expect(readdirSync(folderPath).sort()).toEqual(before);
 });
@@ -305,8 +314,8 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   await expect(page.getByTestId('project-place')).toHaveText(/Stored in ACC volume acc-dev-project-seed-notes/);
   await expect(page.getByTestId('volume-open-hint')).toContainText('Attach to Running Container');
 
-  // Home groups the project under ACC volumes, by its name.
-  await page.goto('/');
+  // Projects groups the project under ACC volumes, by its name.
+  await page.goto('/projects');
   const group = page.locator('.proj-group').filter({ has: page.getByRole('heading', { name: /ACC volumes/ }) });
   await expect(group.getByTestId('project-row')).toHaveCount(1);
   await expect(group.getByRole('link', { name: 'seed-notes' })).toBeVisible();
@@ -328,7 +337,7 @@ test('Dave clones a git origin into its own ACC volume and removes it with a typ
   await bothSchemes(page, 'The remove project panel');
   await shoot(page, remove, 'm19-remove-volume');
   await go.click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/projects$/);
   expect((await volumeState(request)).volumes.some((v) => v.name === 'acc-dev-project-seed-notes')).toBe(false);
   expect((await projects(request)).some((p) => p.name === 'seed-notes')).toBe(false);
 });
@@ -345,7 +354,7 @@ test('The Add project page fits a 390px screen, with the details closed and open
   await expectNoSideScroll(page, 'The folder tab, details open');
   await expectAccessible(page, 'The Add project folder tab at 390px, details open');
 
-  await page.getByRole('tab', { name: 'Git origin' }).click();
+  await page.getByRole('tab', { name: /^Repo/ }).click();
   await page.getByLabel('Clone URL').fill('https://github.com/octo-home/seed-notes.git');
   await page.getByTestId('clone-preview').click();
   await expectNoSideScroll(page, 'The origin tab, summary only');

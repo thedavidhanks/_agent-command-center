@@ -10,7 +10,8 @@
 //   2. conversation-error:<conversationId> for a conversation stopped by an error.
 //   3. signin:gcloud:<share> for a Google sign-in. Runtimes that share the
 //      gcloud-config volume share one key (spec section 6.8, item 4).
-//   4. runtime-failed:<runtimeId>, task-done:<taskId>, and
+//   4. closing-question:<conversationId> for a reply that ended with a question.
+//   5. runtime-failed:<runtimeId>, task-done:<taskId>, and
 //      container-choice:<projectId> for the other kinds.
 import type { EventBus, ServerEvent } from '../../shared/events.js';
 import type { ProjectsStore } from '../projects-store.js';
@@ -34,6 +35,7 @@ export interface AlertWiringDeps {
 export const promptKey = (promptId: number) => `prompt:${promptId}`;
 export const conversationErrorKey = (conversationId: number) => `conversation-error:${conversationId}`;
 export const runtimeFailedKey = (runtimeId: string) => `runtime-failed:${runtimeId}`;
+export const closingQuestionKey = (conversationId: number) => `closing-question:${conversationId}`;
 export const taskDoneKey = (taskId: number) => `task-done:${taskId}`;
 export const containerChoiceKey = (projectId: number) => `container-choice:${projectId}`;
 
@@ -128,6 +130,8 @@ export function connectAlertEvents(deps: AlertWiringDeps): () => void {
           alerts.resolveByKey(conversationErrorKey(e.conversationId));
           alerts.resolveByKey(`signin:conversation:${e.conversationId}`);
         }
+        // Dave replied here, or he took the conversation to VS Code.
+        if (e.state === 'running' || e.state === 'in_vscode') alerts.resolveByKey(closingQuestionKey(e.conversationId));
         break;
       }
       case 'runtime.failed': {
@@ -152,12 +156,34 @@ export function connectAlertEvents(deps: AlertWiringDeps): () => void {
         const e = event.data;
         alerts.raise({
           kind: 'task_done',
-          title: `Task finished: ${e.title}`,
-          body: `The task in ${projectName(e.projectId)} is done.`,
+          title: `Ready to review: ${e.title}`,
+          body: 'The agent finished its reply, and nothing is blocked. Read the result, then send a new instruction or mark it reviewed.',
           projectId: e.projectId,
           taskId: e.taskId,
           dedupeKey: taskDoneKey(e.taskId),
         });
+        break;
+      }
+      case 'conversation.question': {
+        const e = event.data;
+        alerts.raise({
+          kind: 'question',
+          title: `Question from ${projectName(e.projectId)}`,
+          body: e.question,
+          projectId: e.projectId,
+          conversationId: e.conversationId,
+          taskId: e.taskId,
+          dedupeKey: closingQuestionKey(e.conversationId),
+          meta: { source: 'acc', closingQuestion: true },
+        });
+        break;
+      }
+      case 'task.updated': {
+        const e = event.data;
+        // Dave sent a new message, or he closed the task, so its result needs no review.
+        if (e.status !== 'waiting') alerts.resolveByKey(taskDoneKey(e.taskId));
+        if (e.status !== 'done') break;
+        for (const a of alerts.openWhere({ kind: 'question', dedupePrefix: 'closing-question:' })) if (a.taskId === e.taskId) alerts.resolve(a.id);
         break;
       }
       case 'project.updated':

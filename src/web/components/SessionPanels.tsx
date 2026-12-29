@@ -1,15 +1,18 @@
 // The task page's chat, pending prompts, and helper and usage panels (spec
 // sections 3 goal 3, 6.6, 6.7, and 6.16 item 3). They read the session
 // manager's API through sessions/api.ts.
-import { useEffect, useId, useRef, useState } from 'react';
-import { formatCost, formatDuration, formatTokens, localTime } from '../lib/format';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { formatCost, formatDuration, formatTokens, localTime, modelName, plural } from '../lib/format';
 import { entryKeyForMessage, splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
 import { isModeKey, MODE_HELP } from '../lib/permission-mode';
+import { accCommand, matchCommands, slashQuery } from '../lib/slash-logic';
+import { useDraftText } from '../sessions/useDraftText';
 import { reviewApi } from '../review-api';
 import type { TaskSessions } from '../sessions/useTaskSessions';
 import type { VscodeHandoff } from '../../shared/history';
-import { PERMISSION_MODE_LABEL, type Conversation, type PermissionMode } from '../../shared/sessions';
+import { PERMISSION_MODE_LABEL, type Conversation, type PermissionMode, type SlashCommandInfo } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
+import { PickerMenu } from './PickerMenu';
 import { PromptAnswer } from './PromptAnswer';
 import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
 
@@ -204,33 +207,97 @@ function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean;
   }
 }
 
-/** The permission mode under the message box (spec section 6.7, item 16). */
-function ModePicker({ mode }: { mode: TaskSessions['mode'] }) {
-  const id = useId();
+/** The permission mode and the model under the message box (spec sections 6.7, item 16, and 6.20, item 11a). */
+function SessionPickers({ s, modelRef }: { s: TaskSessions; modelRef: React.RefObject<HTMLButtonElement | null> }) {
+  const { mode, model } = s;
+  const notice = mode.notice ?? model.notice;
+  const models = s.options.models.some((m) => m.value === model.model) || model.model === null ? s.options.models : [...s.options.models, { value: model.model, label: model.model }];
   return (
     <div className="composer-mode" data-testid="permission-mode">
-      <span className="inline-select">
-        <label htmlFor={id}>Mode</label>
-        <select id={id} value={mode.mode} aria-keyshortcuts="Shift+Tab" onChange={(e) => mode.choose(e.target.value as PermissionMode)}>
-          {mode.modes.map((m) => (
-            <option key={m} value={m}>
-              {PERMISSION_MODE_LABEL[m]}
-            </option>
-          ))}
-        </select>
-      </span>
-      <span className="composer-keys">
-        <kbd>Shift</kbd>
-        <kbd>Tab</kbd>
-      </span>
-      <p className={`hint composer-mode-text${mode.notice ? ' is-warn' : ''}`} role="status">
-        {mode.notice ?? (
+      <PickerMenu
+        name="Mode"
+        value={mode.mode}
+        text={PERMISSION_MODE_LABEL[mode.mode]}
+        options={mode.modes.map((m) => ({ value: m, label: PERMISSION_MODE_LABEL[m], detail: MODE_HELP[m] }))}
+        onChoose={(m) => {
+          // Only Shift+Tab waits, because it passes over modes on its way.
+          mode.choose(m as PermissionMode);
+          void mode.flush();
+        }}
+        shortcut="Shift+Tab"
+        note={
+          <>
+            <kbd>Shift</kbd> <kbd>Tab</kbd> in the message box goes to the next mode.
+          </>
+        }
+        testId="mode-picker"
+      />
+      <PickerMenu
+        name="Model"
+        value={model.model}
+        text={model.model === null ? 'The container decides' : modelName(model.model)}
+        options={models.map((m) => {
+          const label = modelName(m.value);
+          return label === m.value ? { value: m.value, label } : { value: m.value, label, detail: m.value, code: true };
+        })}
+        onChoose={model.choose}
+        busy={model.busy}
+        title={model.model ?? undefined}
+        testId="model-picker"
+        buttonRef={modelRef}
+      />
+      <p className={`hint composer-mode-text${notice ? ' is-warn' : ''}`} role="status">
+        {notice ?? (
           <>
             <span className="visually-hidden">{PERMISSION_MODE_LABEL[mode.mode]}. </span>
             {MODE_HELP[mode.mode]}
           </>
         )}
       </p>
+    </div>
+  );
+}
+
+/** The slash commands that match what Dave types (spec section 6.6, item 10). It sits in the flow above the message box, so nothing clips it. */
+function CommandMenu({
+  id,
+  commands,
+  active,
+  known,
+  onPick,
+}: {
+  id: string;
+  commands: SlashCommandInfo[];
+  active: number;
+  known: boolean;
+  onPick: (c: SlashCommandInfo) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+  return (
+    <div className="commands" data-testid="command-menu">
+      <ul id={id} ref={list} role="listbox" aria-label="Commands">
+        {commands.map((c, i) => (
+          <li
+            key={c.name}
+            id={`${id}-${i}`}
+            role="option"
+            aria-selected={i === active}
+            className="command"
+            // The message box keeps the focus.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPick(c)}
+          >
+            <span className="command-name">
+              /{c.name} {c.argumentHint && <span className="command-hint">{c.argumentHint}</span>}
+            </span>
+            {c.description && <span className="command-desc">{c.description}</span>}
+          </li>
+        ))}
+      </ul>
+      {!known && <p className="hint">The project&rsquo;s other commands appear here once its first session starts.</p>}
     </div>
   );
 }
@@ -242,6 +309,10 @@ export function ChatPanel({
   focusMessageId = null,
   title = 'Lead agent',
   tools = null,
+  single = false,
+  onStartNew,
+  usage = null,
+  alerts = null,
 }: {
   s: TaskSessions;
   /** Pre-fills the composer while the task has no conversation yet (spec section 6.13, item 1.2). */
@@ -249,11 +320,19 @@ export function ChatPanel({
   onFirstSent?: () => void;
   /** A message to scroll to and mark, such as the one that a Review link names (spec section 6.19, item 22). */
   focusMessageId?: number | null;
-  title?: string;
+  title?: React.ReactNode;
   /** Extra controls for the panel head, such as a link that closes the conversation. */
   tools?: React.ReactNode;
+  /** Home lists the conversations itself, so the panel shows one without a picker. */
+  single?: boolean;
+  /** Opens a new conversation beside this one. The default opens it in this panel. */
+  onStartNew?: () => void;
+  /** A row between the head and the messages. */
+  usage?: React.ReactNode;
+  /** What waits on Dave, between the messages and the message box. */
+  alerts?: React.ReactNode;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraftText(s.draftKey);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoff, setHandoff] = useState<VscodeHandoff | null>(null);
   const seeded = useRef(false);
@@ -262,11 +341,33 @@ export function ChatPanel({
   const log = useRef<HTMLOListElement>(null);
   const entries = toEntries(s.messages);
 
-  // Keep the newest entry in view while Dave is at the bottom.
-  useEffect(() => {
+  const startNew = onStartNew ?? s.startNew;
+  const modelRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const [command, setCommand] = useState(0);
+  const [menuClosed, setMenuClosed] = useState(false);
+  const query = slashQuery(text);
+  const commands = query === null || menuClosed ? [] : matchCommands(s.options.commands, query);
+  const active = Math.min(command, commands.length - 1);
+
+  // The newest entry shows first, and stays in view until Dave scrolls up.
+  const atEnd = useRef(true);
+  const shownId = s.selected?.id ?? null;
+  useLayoutEffect(() => {
+    atEnd.current = true;
+  }, [shownId]);
+  useLayoutEffect(() => {
     const el = log.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) el.scrollTop = el.scrollHeight;
-  }, [entries.length]);
+    if (!el) return;
+    const follow = () => {
+      if (atEnd.current) el.scrollTop = el.scrollHeight;
+    };
+    follow();
+    // A prompt above the message box makes the list shorter.
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shownId, s.state, entries.length]);
 
   const run = (p: Promise<unknown>, clear = false) => {
     setBusy(true);
@@ -289,6 +390,7 @@ export function ChatPanel({
     const el = log.current?.querySelector<HTMLElement>(`[data-entry-key="${targetKey}"]`);
     if (!el) return;
     scrolledTo.current = targetKey;
+    atEnd.current = false;
     el.scrollIntoView({ block: 'center' });
   }, [targetKey, entries.length]);
 
@@ -309,6 +411,15 @@ export function ChatPanel({
 
   const send = () => {
     if (!text.trim()) return;
+    // ACC runs /model and /clear itself. The agent gets every other command.
+    const own = accCommand(text);
+    if (own) {
+      setText('');
+      if (own.run === 'clear') startNew();
+      else if (own.model) s.model.choose(own.model);
+      else modelRef.current?.click();
+      return;
+    }
     const first = !c;
     run(
       s.send(text.trim()).then(() => {
@@ -316,6 +427,27 @@ export function ChatPanel({
       }),
       true,
     );
+  };
+
+  const pick = (cmd: SlashCommandInfo) => {
+    setText(`/${cmd.name} `);
+    setCommand(0);
+  };
+
+  /** Handles a key while the command menu is open. Returns true when the menu took it. */
+  const onMenuKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (commands.length === 0 || e.nativeEvent.isComposing) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      setCommand((active + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length);
+    } else if (e.key === 'Escape') setMenuClosed(true);
+    else if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) {
+      const chosen = commands[active]!;
+      // A full name sends at once, so /context needs only one Enter.
+      if (e.key === 'Enter' && query === chosen.name) return false;
+      pick(chosen);
+    } else return false;
+    e.preventDefault();
+    return true;
   };
 
   // Shift+Tab changes the mode while the message box or the message list has
@@ -329,11 +461,13 @@ export function ChatPanel({
   return (
     <section className="panel chat" aria-labelledby="chat-title" data-testid="chat-panel">
       <div className="panel-head">
-        <h2 id="chat-title">{title}</h2>
+        <h2 id="chat-title" tabIndex={-1}>
+          {title}
+        </h2>
         {c && <span className={`tag tag--conv-${c.state}`}>{STATE_LABEL[c.state]}</span>}
         {s.state === 'ready' && (
           <div className="panel-tools">
-            {s.conversations.length > 0 && (
+            {!single && s.conversations.length > 0 && (
               <label className="inline-select">
                 <span className="visually-hidden">Conversation</span>
                 <select value={c?.id ?? ''} onChange={(e) => (e.target.value ? s.select(Number(e.target.value)) : s.startNew())}>
@@ -347,7 +481,7 @@ export function ChatPanel({
               </label>
             )}
             {c && (
-              <button type="button" className="btn btn-sm btn-quiet" onClick={s.startNew}>
+              <button type="button" className="btn btn-sm btn-quiet" onClick={startNew}>
                 New conversation
               </button>
             )}
@@ -365,9 +499,14 @@ export function ChatPanel({
               {s.messagesError}
             </p>
           )}
+          {usage}
           <ol
             className="chat-log"
             ref={log}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+            }}
             tabIndex={0}
             onKeyDown={(e) => e.target === e.currentTarget && onModeKey(e)}
             aria-label="Conversation" aria-live="polite" aria-relevant="additions">
@@ -383,6 +522,7 @@ export function ChatPanel({
             ))}
           </ol>
           {c?.lastError && <p className="error">{c.lastError}</p>}
+          {alerts}
           {c && handoffOpen && c.state !== 'in_vscode' && (
             <HandoffConfirm
               conversation={c}
@@ -407,13 +547,22 @@ export function ChatPanel({
               <label htmlFor="composer-text" className="visually-hidden">
                 Message to the lead agent
               </label>
+              {commands.length > 0 && <CommandMenu id={menuId} commands={commands} active={active} known={s.options.commandsKnown} onPick={pick} />}
               <textarea
                 id="composer-text"
+                aria-autocomplete="list"
+                aria-controls={commands.length > 0 ? menuId : undefined}
+                aria-activedescendant={commands.length > 0 ? `${menuId}-${active}` : undefined}
                 rows={3}
                 value={text}
-                placeholder={c ? 'Message the lead agent. Enter sends, Shift+Enter adds a line.' : 'Describe what the agent should do first.'}
-                onChange={(e) => setText(e.target.value)}
+                placeholder={c?.state === 'running' ? 'The agent is working. Add an instruction, and it reads it between steps.' : c ? 'Message the lead agent. Enter sends, Shift+Enter adds a line, / lists commands.' : 'Describe what the agent should do first.'}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setCommand(0);
+                  setMenuClosed(false);
+                }}
                 onKeyDown={(e) => {
+                  if (onMenuKey(e)) return;
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     send();
@@ -422,7 +571,7 @@ export function ChatPanel({
                   onModeKey(e);
                 }}
               />
-              <ModePicker mode={s.mode} />
+              <SessionPickers s={s} modelRef={modelRef} />
               <div className="actions">
                 <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
                   {c ? 'Send' : 'Start the conversation'}
@@ -493,13 +642,44 @@ export function PromptsPanel({ s }: { s: TaskSessions }) {
 }
 
 export function UsagePanel({ s }: { s: TaskSessions }) {
-  const c = s.selected;
-  const t = c?.totals;
   return (
     <section className="panel" aria-labelledby="usage-title" data-testid="usage-panel">
       <div className="panel-head">
         <h2 id="usage-title">Helpers and usage</h2>
       </div>
+      <UsageBody s={s} />
+    </section>
+  );
+}
+
+/** The same facts in one closed row, for Home (spec section 6.16, item 1). */
+export function UsageRow({ s }: { s: TaskSessions }) {
+  const c = s.selected;
+  if (!c) return null;
+  const facts = [
+    c.activeHelpers > 0 ? plural(c.activeHelpers, 'helper working', 'helpers working') : null,
+    `${formatTokens(c.totals.inputTokens + c.totals.outputTokens + c.totals.cacheReadTokens + c.totals.cacheCreationTokens)} tokens`,
+    formatCost(c.totals.costUsd),
+  ];
+  return (
+    <details className="usage-row" data-testid="usage-row">
+      <summary>
+        <ChevronIcon />
+        <span>Helpers and usage</span>
+        <span className="usage-row-facts">{facts.filter(Boolean).join(', ')}</span>
+      </summary>
+      <div className="usage-row-body" tabIndex={0} role="group" aria-label="Helpers and usage">
+        <UsageBody s={s} />
+      </div>
+    </details>
+  );
+}
+
+function UsageBody({ s }: { s: TaskSessions }) {
+  const c = s.selected;
+  const t = c?.totals;
+  return (
+    <>
       {s.state === 'error' && <p className="error">{s.error}</p>}
       {s.state === 'ready' && !c && <p className="hint">Usage appears once a conversation starts.</p>}
       {s.state === 'ready' && c && t && (
@@ -583,6 +763,6 @@ export function UsagePanel({ s }: { s: TaskSessions }) {
           )}
         </>
       )}
-    </section>
+    </>
   );
 }

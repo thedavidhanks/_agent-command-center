@@ -33,36 +33,283 @@
   gap: var(--s-2);
 }
 
-/* ---- Home -------------------------------------------------------------- */
+/* ---- Home --------------------------------------------------------------
+   Two panes that fill the window below the rail. Each one scrolls by itself. */
 .page-home {
   display: grid;
-  grid-template-columns: minmax(24rem, 5fr) minmax(0, 7fr);
-  align-items: start;
+  grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr);
   gap: var(--s-4);
+  height: calc(100dvh - var(--rail-live, var(--rail-h)));
+  min-height: 30rem;
+  padding-bottom: var(--s-4);
 }
-
-.bay {
-  position: sticky;
-  top: calc(var(--rail-h) + var(--s-4));
-  max-height: calc(100vh - var(--rail-h) - var(--s-6));
-  overflow-y: auto;
+.home-list {
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--s-3);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel-3);
-  border: 1px solid var(--line);
 }
-.bay-head {
+/* A long list scrolls. Its parts never shrink to fit. */
+.home-list > * {
+  flex: none;
+}
+.home-list-head {
   display: flex;
-  align-items: baseline;
-  gap: var(--s-3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
   padding: 0 var(--s-1);
 }
-.bay-head h1 {
+.home-list-head h1 {
   font-size: var(--fs-lg);
 }
+.home-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.home-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-height: 1.75rem;
+  padding: 0 var(--s-1);
+  font-size: var(--fs-base);
+}
+.home-group-title > a {
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.home-group-title > a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.home-group--later {
+  padding: var(--s-2) 0;
+  border-block: 1px dashed var(--line-strong);
+}
+.home-group-title--count,
+.home-group--later .home-group-title {
+  justify-content: flex-start;
+}
+.home-group > .hint,
+.home-none {
+  padding: 0 var(--s-1);
+}
+.home-rows {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.home-row {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.home-row:hover {
+  border-color: var(--line-strong);
+}
+.home-row.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.home-group--later .home-row:not(.is-current),
+.home-rows--finished .home-row:not(.is-current) {
+  background: var(--panel-2);
+}
+.home-row-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: var(--s-2) var(--s-3);
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+.home-row-link:focus-visible {
+  outline-offset: -2px;
+}
+.home-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.home-row-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.home-row-project {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.home-row-time {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.home-row-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+/* The question that the agent ended on. It never clamps, because Dave must see all of it. */
+.home-row-question {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+/* A small holder: the tint sits behind a word that names the kind or the state. */
+.kind {
+  --h-bg: var(--h-neutral-bg);
+  --h-ink: var(--h-neutral-ink);
+  padding: 0 0.35rem;
+  border-radius: var(--radius-sm);
+  background: var(--h-bg);
+  color: var(--h-ink);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.kind--signin {
+  --h-bg: var(--h-signin-bg);
+  --h-ink: var(--h-signin-ink);
+}
+.kind--question {
+  --h-bg: var(--h-question-bg);
+  --h-ink: var(--h-question-ink);
+}
+.kind--permission {
+  --h-bg: var(--h-permission-bg);
+  --h-ink: var(--h-permission-ink);
+}
+.kind--failure {
+  --h-bg: var(--h-failure-bg);
+  --h-ink: var(--h-failure-ink);
+}
+.kind--container {
+  --h-bg: var(--h-container-bg);
+  --h-ink: var(--h-container-ink);
+}
+.kind--done {
+  --h-bg: var(--h-done-bg);
+  --h-ink: var(--h-done-ink);
+}
+
+.home-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.home-main > .chat {
+  flex: 1;
+  min-height: 0;
+}
+.home-main .panel-head h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-main .chat-log {
+  /* The log gives up its height before a prompt does. */
+  flex: 1 1000 12rem;
+  min-height: 8rem;
+  max-height: none;
+}
+.home-main .composer textarea {
+  min-height: 3.25rem;
+  height: 3.25rem;
+}
+.home-main .panel-head,
+.home-main .composer,
+.home-main .usage-row {
+  flex: none;
+}
+.home-main #chat-title:focus-visible {
+  outline-offset: 2px;
+}
+.chat-alerts {
+  flex: 0 1 auto;
+  min-height: 8rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.alert-card {
+  flex: none;
+  box-shadow: none;
+}
+.alert-card .strip-title {
+  font-size: var(--fs-base);
+}
+.home-empty {
+  margin: auto;
+  max-width: 34rem;
+  gap: var(--s-2);
+}
+.home-back {
+  display: none;
+}
+.new-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.usage-row {
+  border-block: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.usage-row > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 1.75rem;
+  cursor: pointer;
+}
+.usage-row > summary::-webkit-details-marker {
+  display: none;
+}
+.usage-row > summary > svg {
+  flex: none;
+  transition: transform var(--dur) var(--ease);
+}
+.usage-row[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.usage-row-facts {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.usage-row-body {
+  display: grid;
+  gap: var(--s-3);
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: var(--s-2) 0 var(--s-3);
+}
+
 .bay-count {
   font-size: var(--fs-sm);
   color: var(--ink-2);
@@ -82,24 +329,6 @@
 }
 .bay-empty-title {
   font-weight: 600;
-}
-.bay-later {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding-top: var(--s-3);
-  border-top: 1px dashed var(--line-strong);
-}
-.bay-later-title {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-2);
-  font-size: var(--fs-base);
-  padding: 0 var(--s-1);
-}
-.bay-later > .hint {
-  padding: 0 var(--s-1);
-  margin-top: calc(-1 * var(--s-1));
 }
 .shortcuts {
   padding: var(--s-3);
@@ -462,15 +691,110 @@
   align-items: center;
   gap: var(--s-1) var(--s-2);
 }
-.composer-mode .inline-select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  font-size: var(--fs-sm);
+/* A picker reads as text until Dave points at it. Its first letter lines up with the message box. */
+.flyout {
+  margin-left: calc(-1 * var(--s-2));
+  padding-inline: var(--s-2);
+  color: var(--ink);
 }
-.composer-keys {
-  display: inline-flex;
-  gap: 0.2rem;
+.flyout + .flyout-menu + .flyout {
+  margin-left: 0;
+}
+.flyout > svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  color: var(--ink-2);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease);
+}
+.flyout[aria-expanded='true'] {
+  background: var(--panel-3);
+}
+.flyout[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.flyout[aria-busy='true'] {
+  color: var(--ink-2);
+}
+/* The menu grows out of its button. place() in PickerMenu.tsx sets the position and --from-x. */
+.flyout-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--s-1);
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-raised);
+  opacity: 0;
+  transform: translateY(0.75rem) scale(0.9, 0.7);
+  transform-origin: var(--from-x, 0) 100%;
+  transition: opacity 120ms var(--ease), transform 200ms var(--ease), overlay 200ms allow-discrete, display 200ms allow-discrete;
+}
+.flyout-menu[data-side='bottom'] {
+  transform: translateY(-0.75rem) scale(0.9, 0.7);
+  transform-origin: var(--from-x, 0) 0;
+}
+.flyout-menu:popover-open {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .flyout-menu:popover-open {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.9, 0.7);
+  }
+  .flyout-menu[data-side='bottom']:popover-open {
+    transform: translateY(-0.75rem) scale(0.9, 0.7);
+  }
+}
+.flyout-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  align-items: center;
+  column-gap: var(--s-2);
+  width: 100%;
+  padding: var(--s-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.flyout-option:hover {
+  background: var(--panel-2);
+}
+.flyout-option:focus-visible {
+  outline-offset: -2px;
+}
+.flyout-option:focus {
+  background: var(--accent-soft);
+}
+.flyout-option-label {
+  font-weight: 600;
+}
+.flyout-option-detail {
+  grid-column: 1;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.flyout-option-detail.is-code {
+  font-family: var(--font-mono);
+}
+.flyout-option > svg {
+  grid-area: 1 / 2 / span 2;
+  color: var(--accent);
+}
+.flyout-note {
+  margin-top: var(--s-1);
+  padding: var(--s-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
 }
 .composer-mode-text {
   flex: 1 1 18rem;
@@ -486,6 +810,55 @@
   padding-top: var(--s-2);
   border-top: 1px solid var(--line);
 }
+/* The slash commands that match, above the message box. */
+.commands {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.commands > ul {
+  list-style: none;
+  max-height: 13rem;
+  overflow-y: auto;
+}
+.commands > .hint {
+  padding: 0 var(--s-2) var(--s-1);
+}
+.command {
+  display: grid;
+  grid-template-columns: minmax(9rem, 16rem) minmax(0, 1fr);
+  gap: var(--s-3);
+  padding: 0.3rem var(--s-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.command:hover {
+  background: var(--panel-2);
+}
+.command[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+.command-name {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command-hint,
+.command-desc {
+  color: var(--ink-2);
+}
+.command-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .prompt-list {
   list-style: none;
   display: flex;
@@ -666,12 +1039,16 @@
 
 /* ---- Narrow screens ---------------------------------------------------- */
 @media (max-width: 1100px) {
+  /* The list and the conversation take turns. */
   .page-home {
     grid-template-columns: minmax(0, 1fr);
   }
-  .bay {
-    position: static;
-    max-height: none;
+  .page-home.is-picked .home-list,
+  .page-home:not(.is-picked) .home-main {
+    display: none;
+  }
+  .home-back {
+    display: inline-flex;
   }
   .project-grid,
   .task-grid,
@@ -682,6 +1059,21 @@
 @media (max-width: 720px) {
   .page {
     padding: var(--s-3) var(--s-2) var(--s-6);
+  }
+  /* A phone is too short for panes that scroll by themselves, so the page scrolls. */
+  .page-home {
+    height: auto;
+    min-height: 0;
+    align-items: start;
+  }
+  .home-list,
+  .home-main,
+  .chat-alerts {
+    overflow-y: visible;
+  }
+  .home-main .chat-log {
+    flex: none;
+    max-height: 50vh;
   }
   .split {
     grid-template-columns: minmax(0, 1fr);

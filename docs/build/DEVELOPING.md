@@ -327,7 +327,7 @@ The command keeps running in the container.
 2. `POST /api/projects/:id/conversations` creates a conversation.
    The body may hold `taskId`, `title`, `model`, `permissionMode`, and a first `message`.
 3. `GET /api/conversations/:id` returns one conversation and its helper usage records.
-4. `GET /api/conversations/:id/messages?after=<seq>` returns stored messages in order.
+4. `GET /api/conversations/:id/messages?after=<seq>&limit=<n>` returns stored messages in order, 500 at a time by default. The front end asks for pages until it has them all.
 5. `POST /api/conversations/:id/messages` sends Dave's message. The body is `{ "text": "..." }`.
 6. `POST /api/conversations/:id/stop` interrupts the reply in progress.
 7. `POST /api/conversations/:id/resume` resumes an interrupted or ended conversation.
@@ -339,6 +339,15 @@ The command keeps running in the container.
    Each conversation's `permissionModes` lists the modes that its model offers.
    `GET /api/projects/:id/permission-modes?taskId=<id>` lists them for a conversation that has not started. `taskId` is optional.
    The `conversation.mode` event reports every change, including one that Claude Code makes itself.
+   `PUT /api/conversations/:id/model` with `{ "model": "claude-opus-5-6" }` changes the model of that conversation only (spec section 6.20, item 11a).
+   It accepts an alias, such as `opus`. A running session switches in place, and a model that Claude Code refuses changes nothing.
+   The `conversation.model` event reports the change.
+   `GET /api/projects/:id/session-options?taskId=<id>` returns the permission modes, the models, the default model, and the slash commands for the message box.
+   `sessions/session-options.ts` builds the lists. They come from a running session, or from the project's last session, and `commandsKnown` is false when ACC has neither.
+   The `session.options` event says that a session reported new ones.
+   `GET /api/conversation-summaries` returns the rows of Home's list, with each conversation's latest words and waiting prompt. `sessions/summaries.ts` reads them.
+   Without a parameter it returns the open conversations and the number of finished ones in each project. `finishedIn=<project id>` returns a project's finished ones, and `id=<id>` returns one.
+   A row's `question` holds the question that ended the agent's last reply, uncut, while the conversation is idle.
 9. `GET /api/prompts` lists open prompts. Add `status=all` or another status to see others.
 10. `POST /api/prompts/:id/answer` answers a prompt. The body takes one of these forms:
     1. `{ "decision": "allow_once" }`.
@@ -366,7 +375,10 @@ The command keeps running in the container.
 
 ### When a task counts as finished
 
-Spec section 5, item 10.5, lists "a finished task" as an alert.
+Spec section 5, item 10.5, lists a finished reply as an alert.
+When the reply ends with a question, ACC publishes `conversation.question` instead, also for a conversation without a task.
+`closingQuestion()` in `src/server/sessions/summaries.ts` finds the question. The alert has the kind `question` and `meta.closingQuestion`, and it has no prompt.
+`GET /api/alerts` returns finished replies in `review`, apart from `needYou` and `later`, and no count includes them (spec section 6.9, item 7a).
 ACC publishes `task.done` when the agent ends its work in a task.
 
 1. A reply in one of the task's conversations ended without an error.
@@ -458,17 +470,17 @@ They were designed with the impeccable skill.
    3. `components.css` styles shared parts, such as buttons, tags, panels, strips, and prompts.
    4. `pages.css` lays out each page.
 2. `Routes.tsx` picks the page. `Shell.tsx` draws the rail with the navigation, the search bar, the counts, and the live indicator.
-3. `router.tsx` is a minimal History API router. `useSearch()` returns the query string, so Home reads `?q=`.
+3. `router.tsx` is a minimal History API router. `useSearch()` returns the query string, so Projects reads `?q=` and Home reads its selection, such as `?conversation=12`, `?alert=3`, or `?new=1`.
 4. `api.ts` calls the main API. Its `subscribeEvents()` shares one WebSocket to `/ws` across the page and reconnects after a drop.
-5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and the needs-you bay read it.
+5. `alerts-store.tsx` holds the alert list for the whole page. The header count, the tab title, and Home read it.
 6. `tasks-api.ts` calls the task, branch, and file API.
-7. `pages/` holds Home, Project, Task, Settings, Catalog, New project, Project settings, Review, and Conversations.
+7. `pages/` holds Home, Projects, Project, Task, Settings, Catalog, Add project, Project settings, Review, and Conversations.
    `PlaceholderPage.tsx` holds the page for unknown paths.
    The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
    The section "Review, hook, and history pages (milestone M15)" describes the Review and Conversations pages.
    The section "Phase 6 pages (milestone M16)" describes the trial pages, the usage page, and the Phase 6 panels of the Review page.
-8. `components/` holds the needs-you bay (`NeedsYou.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
-9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, and formatting.
+8. `components/` holds the alert card (`AlertCard.tsx`), the new conversation panel (`NewConversation.tsx`), the start-a-task form (`StartTaskForm.tsx`), the fly-out menu for the mode and the model (`PickerMenu.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
+9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, formatting, the order of Home's list (`home-logic.ts`), and slash commands (`slash-logic.ts`).
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
 
 ### Setup and accounts pages (Phase 8)
@@ -512,18 +524,18 @@ The chat, prompt, and usage panels use the routes in the section "Conversation a
 
 ### Keyboard
 
-The needs-you bay on Home answers these keys outside a text field.
+Home answers these keys outside a text field.
 
-1. `j` and `k` move between alerts. The arrow keys do the same while focus is in the bay.
-2. `o` or Enter opens or closes the selected alert.
+1. `j` and `k` move between the rows. The arrow keys do the same while focus is in the list.
+2. `o` or Enter opens the selected row. `g` opens the next item that needs Dave.
 3. `l` moves the alert to Later.
 4. `d` marks the alert done. A prompt alert offers Done only when ACC cannot answer it, and then Done dismisses it with `?force=1`.
 5. `y` allows an open permission prompt once, and `a` opens "allow always".
 6. `n` opens the deny reason. Enter in the reason field sends it.
-7. `1` to `9` pick an option in the active question. Focus must be in the bay or on nothing. A single choice makes the next question active.
+7. `1` to `9` pick an option in the active question. Focus must be on the page or on nothing. A single choice makes the next question active.
 8. `/` moves to the search bar from any page. `?` shows the key list.
 
-After Later, Done, or an answer, the next alert opens and takes focus (spec section 6.9, item 7).
+After Later or Done, the next item opens and takes focus. After an answer, the conversation stays open (spec section 6.9, item 7).
 A held key repeats only `j`, `k`, and the arrow keys. Every other key needs a fresh press, so a held key cannot act on the alert that opens next.
 Radio buttons and checkboxes do not count as text fields, so the keys keep working after Dave clicks an option.
 
@@ -1643,7 +1655,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    4. The Rescan button calls `POST /api/catalog/scan` and reports the counts in a sentence.
    5. The bundles panel lists, creates, edits, and deletes permission bundles. The editor checks the rules with `POST /api/bundles/validate` after each pause in typing.
    6. A built-in bundle, such as "trial-safe", is read-only on this page. The page shows its rules but offers no Edit and no Delete.
-2. `pages/NewProjectPage.tsx` is the new project page at `/projects/new` (spec sections 6.11 and 6.16, item 5).
+2. `pages/NewProjectPage.tsx` is the New tab of `/projects/add`, and `/projects/new` opens that tab (spec sections 6.11 and 6.16, item 5).
    1. The form has no remote choice. The version control account's kind decides the remote, so the picker lists every version control account, grouped by kind, and has no "None" (Phase 8 spec section 2, item 15). The server reads the remote from the account. Any project can pick the Salesforce template.
    2. The form offers approved plugins and approved user-level MCP servers. It does not offer single skills or agents, because Claude Code turns on whole plugins.
    3. The preview step shows every file with its contents, every git command, the remote and its commands, the first push, and the container definition.
@@ -1665,7 +1677,7 @@ They were designed with the impeccable skill and extend the "strip bay" system i
    2. Picking a task fills the name and the description and sends `asanaTaskGid` with the preview. The preview's first-message seed then carries the task's notes and link.
    3. A project without an Asana account gets a note with a link to its settings, and the page makes no request.
    4. The GitHub issue picker stays. A 503 answer says that the runtime must be ready first.
-6. The rail has a "New project" link, and Home's project panel has a "New project" button.
+6. The Projects page has one "Add project" button. The rail has no link to a new project.
 7. `phase3-api.ts` calls the Phase 3 routes. Its `HttpError` keeps the status and the body, so a page can read the fresh preview from a 409 answer.
 8. `lib/phase3-logic.ts` holds the pure logic: the catalog grouping and filter, the account rules, the button labels, the settings draft, and the sentences for database-only changes.
    `test/web-phase3.test.ts` covers it.
@@ -2544,9 +2556,9 @@ No project's container mounts `~/workspace` or another project's volume.
 
 ### Pages
 
-1. Home has "Add project" and "New project" actions. The empty state points to both. The "Re-index" button is gone.
-2. Home groups volume projects under "ACC volumes" and labels each row by the project's name.
-3. `/projects/add` has two tabs, "Folder" and "Git origin". The arrow keys, Home, and End move between them.
+1. The Projects page has an "Add project" action. The empty state points to it. The "Re-index" button is gone.
+2. The Projects page groups volume projects under "ACC volumes" and labels each row by the project's name.
+3. `/projects/add` has three tabs, "Local", "Repo", and "New". Their IDs are `folder`, `origin`, and `new`. Older text calls the first two the Folder tab and the Git origin tab. `ADD_WAYS` holds their names and explanations, and the setup screen shares it. The arrow keys, Home, and End move between them.
    Each tab shows a preview first and a confirm button that names the change.
 4. The project page has a "Remove project" panel with its own preview.
 5. Settings lists Bitbucket accounts in its Accounts section. The token field clears after every save.

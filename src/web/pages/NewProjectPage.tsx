@@ -1,12 +1,12 @@
-// The new project page (spec sections 6.11 and 6.16, item 5). Dave fills in
+// The New tab of the Add project page (spec sections 6.11 and 6.16, item 5). Dave fills in
 // the form, then sees a preview of every file with its contents, every git
 // command, the remote with its commands, the single push, and the container
 // definition. The create button names what it will do. A GitHub remote needs
 // a second confirmation: Dave types the exact owner/name of the repo. A
 // Bitbucket remote (milestone M19) needs the exact workspace/name. The form has
 // no remote choice: the version control account's kind decides the remote
-// (Phase 8 spec section 2, item 15). NewProjectFlow is the page without its header,
-// so the setup screen can embed it (Phase 8 spec section 4.3, step 4).
+// (Phase 8 spec section 2, item 15). The setup screen embeds
+// NewProjectFlow too (Phase 8 spec section 4.3, step 4).
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { CatalogItem, PermissionBundle } from '../../shared/catalog';
 import type { CreationForm, CreationPreview, CreationResult, PlannedCommand, PlannedFile } from '../../shared/creation';
@@ -259,34 +259,13 @@ function ResultView({ result, onFinish }: { result: CreationResult; onFinish?: (
                 Open the project
               </Link>
             )}
-            <Link className="btn" to="/">
-              Back to Home
+            <Link className="btn" to="/projects">
+              Back to Projects
             </Link>
           </>
         )}
       </div>
     </section>
-  );
-}
-
-export function NewProjectPage() {
-  return (
-    <div className="page page-new">
-      <nav aria-label="Breadcrumb" className="crumbs">
-        <ol>
-          <li>
-            <Link to="/">Home</Link>
-          </li>
-          <li aria-current="page">New project</li>
-        </ol>
-      </nav>
-      <header className="page-head">
-        <div className="page-title">
-          <h1>New project</h1>
-        </div>
-      </header>
-      <NewProjectFlow />
-    </div>
   );
 }
 

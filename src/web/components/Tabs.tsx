@@ -52,8 +52,8 @@ export function Tabs<T extends string>({
             tabIndex={value === t.id ? 0 : -1}
             onClick={() => onChange(t.id)}
           >
-            {t.label}
-            {t.note}
+            {typeof t.note === 'string' ? <span className="tab-label">{t.label}</span> : t.label}
+            {typeof t.note === 'string' ? <span className="tab-note">{t.note}</span> : t.note}
           </button>
         ))}
       </div>

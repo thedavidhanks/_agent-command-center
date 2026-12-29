@@ -72,6 +72,8 @@ export interface AlertMeta {
   answerInVscode?: boolean;
   /** Conversations that a shared sign-in alert covers. */
   conversations?: number[];
+  /** The agent ended its reply with this question. Dave answers with a message, so no prompt waits (spec section 6.9, item 5). */
+  closingQuestion?: boolean;
   /** The error text behind a failure alert. */
   error?: string;
   [key: string]: unknown;
@@ -92,6 +94,8 @@ export interface AlertCounts {
 export interface AlertList {
   needYou: Alert[];
   later: Alert[];
+  /** Finished replies that Dave may read when he likes. They need no action, so no count holds them (spec section 6.9, item 7a). */
+  review: Alert[];
   counts: AlertCounts;
 }
 
@@ -107,7 +111,7 @@ export type OrderableAlert = Pick<Alert, 'id' | 'kind' | 'helpersActive' | 'crea
  *   4. Any other permission prompt.
  *   5. A failed runtime or a conversation stopped by an error.
  *   6. A container choice.
- *   7. A finished task.
+ *   7. A finished reply. It has its own list, outside "needs you".
  */
 export function alertRank(alert: Pick<Alert, 'kind' | 'helpersActive'>): number {
   switch (alert.kind) {
@@ -158,15 +162,20 @@ export function sortAlerts<T extends OrderableAlert>(alerts: readonly T[]): T[] 
   return [...alerts].sort(compareAlerts);
 }
 
+/** False for a finished reply, which Dave only reads. */
+export const needsAction = (alert: Pick<Alert, 'kind'>): boolean => alert.kind !== 'task_done';
+
 /**
  * Splits open alerts into the "needs you" list and the Later group, each in
  * order (spec section 6.9, items 5 to 10). Resolved alerts are left out.
  */
 export function groupAlerts<T extends OrderableAlert & Pick<Alert, 'postponed' | 'status'>>(
   alerts: readonly T[],
-): { needYou: T[]; later: T[] } {
-  const open = alerts.filter((a) => a.status === 'open');
+): { needYou: T[]; later: T[]; review: T[] } {
+  const all = alerts.filter((a) => a.status === 'open');
+  const open = all.filter(needsAction);
   return {
+    review: sortAlerts(all.filter((a) => !needsAction(a))),
     needYou: sortAlerts(open.filter((a) => !a.postponed)),
     later: sortAlerts(open.filter((a) => a.postponed)),
   };

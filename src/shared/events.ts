@@ -39,6 +39,8 @@ export interface ServerEventMap {
   'runtime.failed': { runtimeId: string; projectId?: number | null; error: string; fixCommand?: string };
   'runtime.ready': { runtimeId: string; projectId?: number | null };
   'task.done': { taskId: number; projectId: number; title: string };
+  /** The agent ended its reply with a question to Dave. */
+  'conversation.question': { conversationId: number; projectId: number; taskId: number | null; question: string };
   // The alert service publishes these.
   'alert.raised': { alert: Alert };
   'alert.updated': { alert: Alert };

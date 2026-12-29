@@ -91,6 +91,90 @@ export interface Conversation {
   lastActivityAt: string | null;
 }
 
+/** One model that Dave can pick for a conversation (spec section 6.20, item 11a). */
+export interface ModelChoice {
+  /** The full model ID. */
+  value: string;
+  label: string;
+}
+
+/** A slash command that the message box offers (spec section 6.6, item 10). */
+export interface SlashCommandInfo {
+  /** The name without the slash. */
+  name: string;
+  description: string;
+  argumentHint: string;
+  aliases: string[];
+}
+
+/** What a conversation in a project can use, before and after it starts. */
+export interface SessionOptions {
+  permissionModes: PermissionMode[];
+  models: ModelChoice[];
+  /** The model that a new conversation starts with. Null when only the project's container can tell. */
+  defaultModel: string | null;
+  commands: SlashCommandInfo[];
+  /** False until a session in the project has listed its commands. */
+  commandsKnown: boolean;
+}
+
+/** A question or permission request that waits, in one line. */
+export interface WaitingPrompt {
+  id: number;
+  kind: PromptKind;
+  text: string;
+}
+
+/** One row of the conversation list on Home (spec section 6.16, item 1). */
+export interface ConversationSummary {
+  id: number;
+  projectId: number;
+  projectName: string;
+  taskId: number | null;
+  taskName: string | null;
+  finished: boolean;
+  title: string | null;
+  state: ConversationState;
+  activeHelpers: number;
+  lastActivityAt: string;
+  /** The latest words in the conversation, exactly as written, cut to a few lines. */
+  latest: { who: 'agent' | 'dave' | 'acc'; text: string } | null;
+  /**
+   * The question that ends the agent's last reply, in full, while the
+   * conversation waits for Dave. `latest.text` then holds the words before it.
+   */
+  question: string | null;
+  prompt: WaitingPrompt | null;
+}
+
+export interface ConversationSummaries {
+  conversations: ConversationSummary[];
+  /** How many conversations of finished tasks each project has, by project ID. */
+  finishedCounts: Record<string, number>;
+}
+
+/** A short one-line summary of a tool call, such as the command it runs. */
+export function toolSummary(name: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const pick = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : null);
+  if (name === 'AskUserQuestion') {
+    const q = (i.questions as { question?: string }[] | undefined)?.[0]?.question;
+    return q ?? 'asked a question';
+  }
+  const value =
+    pick('command') ??
+    pick('file_path') ??
+    pick('notebook_path') ??
+    pick('pattern') ??
+    pick('url') ??
+    pick('query') ??
+    pick('description') ??
+    pick('prompt') ??
+    pick('path');
+  const line = (value ?? '').split('\n')[0]!.trim();
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+}
+
 /** Where a stored message came from. */
 export type MessageOrigin = 'sdk' | 'dave' | 'acc';
 
@@ -241,6 +325,10 @@ declare module './events.js' {
     'conversation.message': { conversationId: number; message: ConversationMessage };
     /** The permission mode changed, by Dave or by Claude Code (spec section 6.7, item 16). */
     'conversation.mode': { conversationId: number; permissionMode: PermissionMode; permissionModes: PermissionMode[] };
+    /** The model changed, by Dave or by Claude Code (spec section 6.20, item 11a). */
+    'conversation.model': { conversationId: number; model: string | null; permissionMode: PermissionMode; permissionModes: PermissionMode[] };
+    /** A session listed its models or slash commands (spec section 6.6, item 10). */
+    'session.options': { projectId: number };
     'conversation.usage': {
       conversationId: number;
       totals: ConversationTotals;
