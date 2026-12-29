@@ -307,8 +307,8 @@ export function HomePage() {
   // ---- The visible rows, in order --------------------------------------------------
   const visible: HomeItem[] = [
     ...home.needsYou,
-    ...home.active,
     ...home.review,
+    ...home.active,
     ...home.later,
     ...home.groups.flatMap((g) => [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])]),
   ];
@@ -694,16 +694,6 @@ export function HomePage() {
             {home.needsYou.map(row)}
           </ul>
         )}
-        {home.active.length > 0 && (
-          <div className="home-group">
-            <h2 className="home-group-title home-group-title--count">
-              Active <span className="bay-count">{home.active.length}</span>
-            </h2>
-            <ul className="home-rows" aria-label="Conversations whose agent works now" data-testid="active-list">
-              {home.active.map(row)}
-            </ul>
-          </div>
-        )}
         {home.review.length > 0 && (
           <div className="home-group">
             <h2 className="home-group-title home-group-title--count">
@@ -712,6 +702,16 @@ export function HomePage() {
             <p className="hint">These agents finished a reply. Nothing is blocked, so read them when you like.</p>
             <ul className="home-rows" aria-label="Finished replies" data-testid="review-list">
               {home.review.map(row)}
+            </ul>
+          </div>
+        )}
+        {home.active.length > 0 && (
+          <div className="home-group">
+            <h2 className="home-group-title home-group-title--count">
+              Active <span className="bay-count">{home.active.length}</span>
+            </h2>
+            <ul className="home-rows" aria-label="Conversations whose agent works now" data-testid="active-list">
+              {home.active.map(row)}
             </ul>
           </div>
         )}

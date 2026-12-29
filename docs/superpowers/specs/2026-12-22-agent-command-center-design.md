@@ -1224,13 +1224,17 @@ builder runs that skill when building the front end.
 1. **Home.** Lists the conversations on the left and shows the selected one in
    full on the right. Dave asked for this layout on 2026-12-29 and approved its
    brief the same day.
-   1. The left panel lists what needs Dave first, in the order of section 6.9.
-      An "Active" group follows, with every conversation whose agent works
-      now, in any project. Dave asked for it on 2026-12-29. He can open one,
-      watch its messages arrive, and send an instruction while the agent
-      works. The "Ready to review" group follows (section 6.9, item 7a), and
-      then the "Later" group. The other open conversations follow in
-      groups by project. A conversation shows only once.
+   1. The left panel lists its groups in this order. Dave decided the order of
+      the first four groups on 2026-12-29:
+      1. "Needs you" holds what needs Dave, in the order of section 6.9.
+      2. "Ready to review" holds the finished replies (section 6.9, item 7a).
+      3. "Active" holds every conversation whose agent works now, in any
+         project. Dave can open one, watch its messages arrive, and send an
+         instruction while the agent works.
+      4. "Later" holds the postponed items.
+      5. The other open conversations follow in groups by project.
+
+      A conversation shows only once.
    2. A row's header shows the topic and the project, as `{topic} -
       {project}`. The topic is the task's name, or the conversation's title
       when it has no task. Below the header, the row shows a state word and up

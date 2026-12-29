@@ -72,6 +72,7 @@ test('A working agent shows under Active, and Dave can add an instruction while 
   await seedAlert(request, { kind: 'signin', title: 'Google sign-in expired' });
   const later = await seedAlert(request, { kind: 'container_choice', title: 'A container choice' });
   await request.post(`/api/alerts/${later}/later`);
+  await seedAlert(request, { kind: 'task_done', title: 'A finished reply' });
   const steps = Array.from({ length: 80 }, (_, i) => `Working on part ${i + 1}.`);
   const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Move the forms', message: 'Move every form.', steps } });
   const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
@@ -80,9 +81,10 @@ test('A working agent shows under Active, and Dave can add an instruction while 
   await expect(row).toContainText('Move the forms - demo-app');
   await expect(row).toContainText('Running');
   await expect(page.locator(`[data-key="c${id}"]`)).toHaveCount(1);
-  // Active sits between Needs you and Later.
+  // The order that Dave chose: Needs you, Ready to review, Active, Later.
   const top = async (testId: string) => (await page.getByTestId(testId).boundingBox())!.y;
-  expect(await top('needs-you-list')).toBeLessThan(await top('active-list'));
+  expect(await top('needs-you-list')).toBeLessThan(await top('review-list'));
+  expect(await top('review-list')).toBeLessThan(await top('active-list'));
   expect(await top('active-list')).toBeLessThan(await top('later-list'));
 
   await row.getByRole('link').click();
