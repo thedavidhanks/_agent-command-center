@@ -22,28 +22,36 @@ Docker Desktop ships `docker compose` on both machines.
 
 Do these steps once on each machine.
 
-1. Open this repo's dev container in VS Code once.
+1. Copy `.env.example` to `.env` at the repo root and fill in its values.
+   The dev container does not start without this file.
+   `.env.example` explains each value, and the [README](../../README.md) has the full setup steps.
+   This file is separate from `deploy/.env` in step 4.
+2. Open this repo's dev container in VS Code once.
    The dev container creates the four shared volumes `gcloud-config`, `gh-config`, `claude-code-config`, and `acc-ssh`.
    It also creates `CLAUDE.md`, `style-examples.md`, and `projects` under the host's `~/.claude` folder when they are missing.
-   Its `login.sh` signs in to both GitHub accounts and to gcloud.
-2. Create the daily instance's data volume with this command:
+   Its `login.sh` signs in to the GitHub accounts and the Google account that `.env` names.
+   It skips a sign-in when `.env` does not name the account.
+3. Create the daily instance's data volume with this command:
 
    ```sh
    docker volume create acc-data
    ```
 
    The command changes nothing when the volume already exists.
-3. Copy `deploy/.env.example` to `deploy/.env`.
-4. Edit `deploy/.env` for the machine.
-   1. On the Windows desktop, keep `HOST_WORKSPACE_DIR=C:\Users\example\workspace` and `HOST_USERPROFILE=C:\Users\example`.
+4. Copy `deploy/.env.example` to `deploy/.env`.
+5. Edit `deploy/.env` for the machine.
+   1. On the Windows desktop, use `HOST_WORKSPACE_DIR=C:\Users\<account>\workspace` and `HOST_USERPROFILE=C:\Users\<account>`.
    2. On the MacBook, use `HOST_WORKSPACE_DIR=/Users/<account>/workspace` and `HOST_USERPROFILE=/Users/<account>`.
    3. Set `TZ` to the zone for the sign-in reminders, such as `America/Chicago`.
-   4. Write each value without quotes or in single quotes.
+   4. Optional: set `ANTHROPIC_VERTEX_PROJECT_ID` to the Google Cloud project that runs Claude.
+      The setup screen then shows it already filled in. Without it, enter the project on that screen.
+      A project saved in ACC wins over the private defaults file in step 6, and that file wins over `deploy/.env`.
+   5. Write each value without quotes or in single quotes.
       Double quotes break Windows paths, because compose reads `\n` inside them as a line break.
 
 Git ignores `deploy/.env`, so each machine keeps its own copy.
 
-5. Optional: write a private defaults file. The setup screen then shows its
+6. Optional: write a private defaults file. The setup screen then shows its
    values already filled in, and ACC saves each one only when Dave confirms it.
    The repo's code ships only placeholders, because the repo is public.
 
