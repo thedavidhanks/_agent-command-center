@@ -48,3 +48,9 @@ export function localTime(iso: string | null | undefined): string {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** A model's short name, such as "Opus 5.5" for claude-opus-5-5. An ID of another form stays as it is, because a short name could hide a difference. */
+export function modelName(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)-(\d{1,2})$/.exec(id);
+  return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}.${m[3]}` : id;
+}

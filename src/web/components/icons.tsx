@@ -34,6 +34,12 @@ export const ChevronIcon = ({ open }: { open?: boolean }) => (
   </Svg>
 );
 
+export const CheckIcon = () => (
+  <Svg>
+    <path d="M3.25 8.5 6.5 11.75 12.75 4.75" />
+  </Svg>
+);
+
 export const RefreshIcon = () => (
   <Svg>
     <path d="M13 8a5 5 0 1 1-1.46-3.54" />

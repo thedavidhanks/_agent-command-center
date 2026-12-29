@@ -10,6 +10,8 @@ export type HomeItem =
 
 export interface HomeList {
   needsYou: HomeItem[];
+  /** Conversations whose agent works now, in every project. */
+  active: HomeItem[];
   later: HomeItem[];
   /** `finished` counts the conversations of finished tasks, which the group folds away. */
   groups: { projectId: number; name: string; items: HomeItem[]; finished: number }[];
@@ -40,8 +42,8 @@ export function conversationOf(alert: Alert, conversations: ConversationSummary[
 
 /**
  * Builds the list. Alerts keep the server's order (spec section 6.9, item 5).
- * A conversation shows once: under "Needs you", else under "Later", else in
- * its project's group.
+ * A conversation shows once: under "Needs you", else under "Later", else under
+ * "Active" while its agent works, else in its project's group.
  */
 export function buildHome(
   alerts: Pick<AlertList, 'needYou' | 'later'>,
@@ -71,9 +73,15 @@ export function buildHome(
   const needsYou = place(alerts.needYou);
   const later = place(alerts.later);
 
+  const active: HomeItem[] = [];
   const groups = new Map<number, HomeList['groups'][number]>();
   for (const c of [...conversations].sort(byRecent)) {
-    if (rows.has(c.id) || c.finished) continue;
+    if (rows.has(c.id)) continue;
+    if (c.state === 'running') {
+      active.push({ key: conversationKey(c.id), type: 'conversation', conversation: c, alerts: [] });
+      continue;
+    }
+    if (c.finished) continue;
     const group = groups.get(c.projectId) ?? { projectId: c.projectId, name: c.projectName, items: [], finished: 0 };
     group.items.push({ key: conversationKey(c.id), type: 'conversation', conversation: c, alerts: [] });
     groups.set(c.projectId, group);
@@ -85,6 +93,8 @@ export function buildHome(
   }
   return {
     needsYou,
+    // A stable order. The latest activity changes every few seconds while agents work.
+    active: active.sort((a, b) => (a.type === 'conversation' && b.type === 'conversation' ? b.conversation.id - a.conversation.id : 0)),
     later,
     groups: [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.projectId - b.projectId),
   };

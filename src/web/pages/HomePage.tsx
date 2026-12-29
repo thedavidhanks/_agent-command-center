@@ -307,11 +307,12 @@ export function HomePage() {
   // ---- The visible rows, in order --------------------------------------------------
   const visible: HomeItem[] = [
     ...home.needsYou,
+    ...home.active,
     ...home.later,
     ...home.groups.flatMap((g) => [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])]),
   ];
   function finishedItems(projectId: number): HomeItem[] {
-    const up = new Set([...home.needsYou, ...home.later].map((i) => i.key));
+    const up = new Set([...home.needsYou, ...home.active, ...home.later].map((i) => i.key));
     return (finished.get(projectId) ?? [])
       .map((c): HomeItem => ({ key: conversationKey(c.id), type: 'conversation', conversation: c, alerts: [] }))
       .filter((i) => !up.has(i.key));
@@ -690,6 +691,16 @@ export function HomePage() {
             {home.needsYou.map(row)}
           </ul>
         )}
+        {home.active.length > 0 && (
+          <div className="home-group">
+            <h2 className="home-group-title home-group-title--count">
+              Active <span className="bay-count">{home.active.length}</span>
+            </h2>
+            <ul className="home-rows" aria-label="Conversations whose agent works now" data-testid="active-list">
+              {home.active.map(row)}
+            </ul>
+          </div>
+        )}
         {home.later.length > 0 && (
           <div className="home-group home-group--later">
             <h2 className="home-group-title">
@@ -734,7 +745,7 @@ export function HomePage() {
               </div>
             );
           })}
-        {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.later.length === 0 && (
+        {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.active.length === 0 && home.later.length === 0 && (
           <p className="hint home-none">No conversation is open. Start one with New conversation.</p>
         )}
         {noProjects && (

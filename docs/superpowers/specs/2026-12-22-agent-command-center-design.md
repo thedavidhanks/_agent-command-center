@@ -557,8 +557,8 @@ to. A running container that the app did not start counts as attached.
        including the project's own skills. The list hides a command that
        works only in a terminal.
     2. ACC handles `/model` itself. With a model's name it changes the
-       conversation's model (section 6.20, item 11a). Without a name it moves
-       to the model menu.
+       conversation's model (section 6.20, item 11a). Without a name it opens
+       the model menu.
     3. ACC handles `/clear` itself. It starts a new conversation in the same
        task and keeps the old one.
     4. Every other command goes to the agent as Dave typed it.
@@ -1213,8 +1213,11 @@ builder runs that skill when building the front end.
    full on the right. Dave asked for this layout on 2026-12-29 and approved its
    brief the same day.
    1. The left panel lists what needs Dave first, in the order of section 6.9.
-      The "Later" group follows. The other open conversations follow in groups
-      by project. A conversation shows only once.
+      An "Active" group follows, with every conversation whose agent works
+      now, in any project. Dave asked for it on 2026-12-29. He can open one,
+      watch its messages arrive, and send an instruction while the agent
+      works. The "Later" group follows. The other open conversations follow in
+      groups by project. A conversation shows only once.
    2. A row's header shows the topic and the project, as `{topic} -
       {project}`. The topic is the task's name, or the conversation's title
       when it has no task. Below the header, the row shows a state word and up
@@ -1235,6 +1238,10 @@ builder runs that skill when building the front end.
       above the message box. It shows the mode and the model, and Dave can
       change both there. It also holds a folded "Helpers and usage" row and a
       link to the task's page.
+      The mode and the model are buttons that show only the current choice.
+      Each button opens a menu that flies out from it, as in Claude Code's VS
+      Code panel. Dave decided this on 2026-12-29. The menus replace two
+      dropdown lists with labels, which took more space.
    6. **New conversation** starts work from Home. Dave picks a project, and
       then a new task, an open task, or no task.
    7. For a prompt from an outside session, the right panel shows only the
@@ -2589,3 +2596,7 @@ which names the work that added it.
      one of the reply's last three paragraphs. The row then shows that
      paragraph and everything after it. This is the builder's call. Dave has
      not decided on it.
+149. Section 6.16, item 1, hides the "Active" group while no agent works. The
+     newest conversation comes first in it, so rows do not trade places while
+     agents work. A postponed conversation stays under "Later" while its agent
+     works. These are the builder's calls. Dave has not decided on them.

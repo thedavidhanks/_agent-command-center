@@ -35,6 +35,15 @@ describe('buildHome', () => {
     expect(home.groups.flatMap((g) => g.items.map((i) => i.key))).toEqual(['c1']);
   });
 
+  it('lists running conversations of every project as active, in a stable order', () => {
+    const run = { state: 'running' as const };
+    const list = [conv(1, { ...run, lastActivityAt: '2026-12-29T12:00:00.000Z' }), conv(2, run), conv(3, { ...run, projectId: 2, projectName: 'Alpha', finished: true }), conv(4), conv(5, run)];
+    const home = buildHome({ needYou: [alert(1, { conversationId: 5 })], later: [] }, list);
+    expect(home.needsYou.map((i) => i.key)).toEqual(['c5']);
+    expect(home.active.map((i) => i.key)).toEqual(['c3', 'c2', 'c1']);
+    expect(home.groups.flatMap((g) => g.items.map((i) => i.key))).toEqual(['c4']);
+  });
+
   it('sorts projects by name and conversations by the latest activity', () => {
     const home = buildHome({ needYou: [], later: [] }, [conv(1), conv(2), conv(3, { projectId: 2, projectName: 'Alpha' })], { '1': 4, '9': 1 }, new Map([[9, 'gamma']]));
     expect(home.groups.map((g) => [g.name, g.items.map((i) => i.key), g.finished])).toEqual([

@@ -216,32 +216,32 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await page.goto(`/tasks/${task.id}`);
   const chat = page.getByTestId('chat-panel');
   const box = chat.getByLabel('Message to the lead agent');
-  const mode = chat.getByLabel('Mode', { exact: true });
+  const mode = chat.getByTestId('mode-picker');
   const stored = async () => {
     const r = await request.get(`/api/conversations?taskId=${task.id}`);
     return ((await r.json()) as { conversations: { permissionMode: string }[] }).conversations.map((c) => c.permissionMode);
   };
 
   // The choice before the first message starts the conversation in that mode.
-  await expect(mode).toHaveValue('acceptEdits');
+  await expect(mode).toHaveText('Accept edits');
   await box.fill('Plan the filter.');
   await box.press('Shift+Tab');
-  await expect(mode).toHaveValue('plan');
+  await expect(mode).toHaveText('Plan');
   await expect(box).toBeFocused();
   await expect(box).toHaveValue('Plan the filter.');
   await box.press('Enter');
   await expect(chat).toContainText('Fake agent received: Plan the filter.');
   expect(await stored()).toEqual(['plan']);
-  await expect(mode).toHaveValue('plan');
+  await expect(mode).toHaveText('Plan');
 
   // Two presses go through Manual to Auto. The mode survives a reload.
   await box.press('Shift+Tab');
   await box.press('Shift+Tab');
-  await expect(mode).toHaveValue('auto');
+  await expect(mode).toHaveText('Auto');
   await expect(chat.getByTestId('permission-mode').getByRole('status')).toContainText('without asking');
   await expect.poll(stored).toEqual(['auto']);
   await page.reload();
-  await expect(mode).toHaveValue('auto');
+  await expect(mode).toHaveText('Auto');
 
   // A message right after the shortcut leaves in the new mode.
   await box.fill('Go on.');
@@ -250,11 +250,12 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await expect(chat).toContainText('Fake agent received: Go on.');
   expect(await stored()).toEqual(['acceptEdits']);
 
-  // The message list takes the shortcut too, and the select works with a mouse.
+  // The message list takes the shortcut too, and the menu works with a mouse.
   await chat.getByRole('list', { name: 'Conversation' }).focus();
   await page.keyboard.press('Shift+Tab');
-  await expect(mode).toHaveValue('plan');
-  await mode.selectOption({ label: 'Manual' });
+  await expect(mode).toHaveText('Plan');
+  await mode.click();
+  await page.getByRole('menuitemradio', { name: /^Manual/ }).click();
   await expect.poll(stored).toEqual(['default']);
 
   // Tab leaves the box, and other controls keep Shift+Tab.
@@ -263,11 +264,11 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   await expect(mode).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(box).toBeFocused();
-  await expect(mode).toHaveValue('default');
+  await expect(mode).toHaveText('Manual');
 
   // A new conversation starts in the default mode, and the old one keeps its own.
   await chat.getByRole('button', { name: 'New conversation' }).click();
-  await expect(mode).toHaveValue('acceptEdits');
+  await expect(mode).toHaveText('Accept edits');
   expect(await stored()).toEqual(['default']);
   await expectAccessible(page, 'Task page with a permission mode');
 });
@@ -289,7 +290,7 @@ test('A model without auto mode does not show Auto, and Shift+Tab skips it', asy
   const task = await startTask(request, pid, 'Haiku modes');
   await page.goto(`/tasks/${task.id}`);
   const chat = page.getByTestId('chat-panel');
-  const options = chat.getByLabel('Mode', { exact: true }).locator('option');
+  const options = page.locator('.flyout-menu').first().locator('.flyout-option-label');
   await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual', 'Auto']);
 
   // The menu follows a new model pin without a reload.
@@ -298,7 +299,7 @@ test('A model without auto mode does not show Auto, and Shift+Tab skips it', asy
   const box = chat.getByLabel('Message to the lead agent');
   await box.fill('Go.');
   for (let i = 0; i < 3; i++) await box.press('Shift+Tab');
-  await expect(chat.getByLabel('Mode', { exact: true })).toHaveValue('acceptEdits');
+  await expect(chat.getByTestId('mode-picker')).toHaveText('Accept edits');
   await box.press('Enter');
   await expect(chat).toContainText('Fake agent received: Go.');
   await expect(options).toHaveText(['Accept edits', 'Plan', 'Manual']);

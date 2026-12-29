@@ -2,7 +2,7 @@
 // sections 3 goal 3, 6.6, 6.7, and 6.16 item 3). They read the session
 // manager's API through sessions/api.ts.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { formatCost, formatDuration, formatTokens, localTime, plural } from '../lib/format';
+import { formatCost, formatDuration, formatTokens, localTime, modelName, plural } from '../lib/format';
 import { entryKeyForMessage, splitFences, toEntries, type ChatEntry } from '../lib/chat-logic';
 import { isModeKey, MODE_HELP } from '../lib/permission-mode';
 import { accCommand, matchCommands, slashQuery } from '../lib/slash-logic';
@@ -12,6 +12,7 @@ import type { TaskSessions } from '../sessions/useTaskSessions';
 import type { VscodeHandoff } from '../../shared/history';
 import { PERMISSION_MODE_LABEL, type Conversation, type PermissionMode, type SlashCommandInfo } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
+import { PickerMenu } from './PickerMenu';
 import { PromptAnswer } from './PromptAnswer';
 import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
 
@@ -207,46 +208,44 @@ function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean;
 }
 
 /** The permission mode and the model under the message box (spec sections 6.7, item 16, and 6.20, item 11a). */
-function SessionPickers({ s, modelRef }: { s: TaskSessions; modelRef: React.RefObject<HTMLSelectElement | null> }) {
-  const id = useId();
+function SessionPickers({ s, modelRef }: { s: TaskSessions; modelRef: React.RefObject<HTMLButtonElement | null> }) {
   const { mode, model } = s;
   const notice = mode.notice ?? model.notice;
   const models = s.options.models.some((m) => m.value === model.model) || model.model === null ? s.options.models : [...s.options.models, { value: model.model, label: model.model }];
   return (
     <div className="composer-mode" data-testid="permission-mode">
-      <span className="inline-select">
-        <label htmlFor={id}>Mode</label>
-        <select id={id} value={mode.mode} aria-keyshortcuts="Shift+Tab" onChange={(e) => mode.choose(e.target.value as PermissionMode)}>
-          {mode.modes.map((m) => (
-            <option key={m} value={m}>
-              {PERMISSION_MODE_LABEL[m]}
-            </option>
-          ))}
-        </select>
-      </span>
-      <span className="composer-keys">
-        <kbd>Shift</kbd>
-        <kbd>Tab</kbd>
-      </span>
-      <span className="inline-select">
-        <label htmlFor={`${id}-model`}>Model</label>
-        <select
-          id={`${id}-model`}
-          ref={modelRef}
-          data-testid="model-picker"
-          value={model.model ?? ''}
-          aria-busy={model.busy}
-          title={model.model ?? undefined}
-          onChange={(e) => e.target.value && model.choose(e.target.value)}
-        >
-          {model.model === null && <option value="">The container decides</option>}
-          {models.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label === m.value ? m.label : `${m.label} (${m.value})`}
-            </option>
-          ))}
-        </select>
-      </span>
+      <PickerMenu
+        name="Mode"
+        value={mode.mode}
+        text={PERMISSION_MODE_LABEL[mode.mode]}
+        options={mode.modes.map((m) => ({ value: m, label: PERMISSION_MODE_LABEL[m], detail: MODE_HELP[m] }))}
+        onChoose={(m) => {
+          // Only Shift+Tab waits, because it passes over modes on its way.
+          mode.choose(m as PermissionMode);
+          void mode.flush();
+        }}
+        shortcut="Shift+Tab"
+        note={
+          <>
+            <kbd>Shift</kbd> <kbd>Tab</kbd> in the message box goes to the next mode.
+          </>
+        }
+        testId="mode-picker"
+      />
+      <PickerMenu
+        name="Model"
+        value={model.model}
+        text={model.model === null ? 'The container decides' : modelName(model.model)}
+        options={models.map((m) => {
+          const label = modelName(m.value);
+          return label === m.value ? { value: m.value, label } : { value: m.value, label, detail: m.value, code: true };
+        })}
+        onChoose={model.choose}
+        busy={model.busy}
+        title={model.model ?? undefined}
+        testId="model-picker"
+        buttonRef={modelRef}
+      />
       <p className={`hint composer-mode-text${notice ? ' is-warn' : ''}`} role="status">
         {notice ?? (
           <>
@@ -343,7 +342,7 @@ export function ChatPanel({
   const entries = toEntries(s.messages);
 
   const startNew = onStartNew ?? s.startNew;
-  const modelRef = useRef<HTMLSelectElement>(null);
+  const modelRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const [command, setCommand] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
@@ -418,7 +417,7 @@ export function ChatPanel({
       setText('');
       if (own.run === 'clear') startNew();
       else if (own.model) s.model.choose(own.model);
-      else modelRef.current?.focus();
+      else modelRef.current?.click();
       return;
     }
     const first = !c;
@@ -556,7 +555,7 @@ export function ChatPanel({
                 aria-activedescendant={commands.length > 0 ? `${menuId}-${active}` : undefined}
                 rows={3}
                 value={text}
-                placeholder={c ? 'Message the lead agent. Enter sends, Shift+Enter adds a line, / lists commands.' : 'Describe what the agent should do first.'}
+                placeholder={c?.state === 'running' ? 'The agent is working. Add an instruction, and it reads it between steps.' : c ? 'Message the lead agent. Enter sends, Shift+Enter adds a line, / lists commands.' : 'Describe what the agent should do first.'}
                 onChange={(e) => {
                   setText(e.target.value);
                   setCommand(0);

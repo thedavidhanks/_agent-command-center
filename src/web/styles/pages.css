@@ -95,6 +95,7 @@
   padding: var(--s-2) 0;
   border-block: 1px dashed var(--line-strong);
 }
+.home-group-title--count,
 .home-group--later .home-group-title {
   justify-content: flex-start;
 }
@@ -690,15 +691,110 @@
   align-items: center;
   gap: var(--s-1) var(--s-2);
 }
-.composer-mode .inline-select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  font-size: var(--fs-sm);
+/* A picker reads as text until Dave points at it. Its first letter lines up with the message box. */
+.flyout {
+  margin-left: calc(-1 * var(--s-2));
+  padding-inline: var(--s-2);
+  color: var(--ink);
 }
-.composer-keys {
-  display: inline-flex;
-  gap: 0.2rem;
+.flyout + .flyout-menu + .flyout {
+  margin-left: 0;
+}
+.flyout > svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  color: var(--ink-2);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease);
+}
+.flyout[aria-expanded='true'] {
+  background: var(--panel-3);
+}
+.flyout[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.flyout[aria-busy='true'] {
+  color: var(--ink-2);
+}
+/* The menu grows out of its button. place() in PickerMenu.tsx sets the position and --from-x. */
+.flyout-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--s-1);
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-raised);
+  opacity: 0;
+  transform: translateY(0.75rem) scale(0.9, 0.7);
+  transform-origin: var(--from-x, 0) 100%;
+  transition: opacity 120ms var(--ease), transform 200ms var(--ease), overlay 200ms allow-discrete, display 200ms allow-discrete;
+}
+.flyout-menu[data-side='bottom'] {
+  transform: translateY(-0.75rem) scale(0.9, 0.7);
+  transform-origin: var(--from-x, 0) 0;
+}
+.flyout-menu:popover-open {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .flyout-menu:popover-open {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.9, 0.7);
+  }
+  .flyout-menu[data-side='bottom']:popover-open {
+    transform: translateY(-0.75rem) scale(0.9, 0.7);
+  }
+}
+.flyout-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  align-items: center;
+  column-gap: var(--s-2);
+  width: 100%;
+  padding: var(--s-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.flyout-option:hover {
+  background: var(--panel-2);
+}
+.flyout-option:focus-visible {
+  outline-offset: -2px;
+}
+.flyout-option:focus {
+  background: var(--accent-soft);
+}
+.flyout-option-label {
+  font-weight: 600;
+}
+.flyout-option-detail {
+  grid-column: 1;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.flyout-option-detail.is-code {
+  font-family: var(--font-mono);
+}
+.flyout-option > svg {
+  grid-area: 1 / 2 / span 2;
+  color: var(--accent);
+}
+.flyout-note {
+  margin-top: var(--s-1);
+  padding: var(--s-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
 }
 .composer-mode-text {
   flex: 1 1 18rem;

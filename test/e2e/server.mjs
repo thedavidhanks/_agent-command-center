@@ -1004,6 +1004,37 @@ app.post('/__e2e/conversation', async (req) => {
   return { conversation: ctx.sessions.get(c.id) };
 });
 
+/** Starts an agent that reports each step, and answers what Dave adds meanwhile. It ends after its steps, or when Dave writes "Finish now." */
+app.post('/__e2e/working', async (req) => {
+  const { projectId, title, message, steps, everyMs = 300 } = req.body;
+  const c = ctx.sessions.create({ projectId, title });
+  sdk.script(message, async (a) => {
+    const added = [];
+    const stop = ctx.bus.subscribe((e) => {
+      if (e.type !== 'conversation.message' || e.data.conversationId !== c.id || e.data.message.origin !== 'dave') return;
+      const text = e.data.message.content.message.content;
+      const words = typeof text === 'string' ? text : text.map((b) => b.text ?? '').join('');
+      if (words !== message) added.push(words);
+    });
+    try {
+      for (const step of steps) {
+        a.say(step);
+        await new Promise((r) => setTimeout(r, everyMs));
+        for (const text of added.splice(0)) {
+          a.say(`I read your new instruction: ${text}`);
+          sdk.script(text, async () => {});
+          if (text === 'Finish now.') return;
+        }
+      }
+    } finally {
+      stop();
+      a.result();
+    }
+  });
+  ctx.sessions.send(c.id, message);
+  return { conversation: ctx.sessions.get(c.id) };
+});
+
 /** Stores a long conversation at once: `count` short replies, then `last`, which ends the reply. */
 app.post('/__e2e/long-conversation', async (req) => {
   const { projectId, count, last } = req.body;

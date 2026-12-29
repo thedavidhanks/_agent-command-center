@@ -476,7 +476,7 @@ They were designed with the impeccable skill.
    The section "Phase 3 pages (milestone M13)" describes the Phase 3 pages.
    The section "Review, hook, and history pages (milestone M15)" describes the Review and Conversations pages.
    The section "Phase 6 pages (milestone M16)" describes the trial pages, the usage page, and the Phase 6 panels of the Review page.
-8. `components/` holds the alert card (`AlertCard.tsx`), the new conversation panel (`NewConversation.tsx`), the start-a-task form (`StartTaskForm.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
+8. `components/` holds the alert card (`AlertCard.tsx`), the new conversation panel (`NewConversation.tsx`), the start-a-task form (`StartTaskForm.tsx`), the fly-out menu for the mode and the model (`PickerMenu.tsx`), the prompt answer forms (`PromptAnswer.tsx`), the chat, prompts, and usage panels (`SessionPanels.tsx`), and the icons.
 9. `lib/` holds pure logic that Vitest tests without a browser: prompt answers, keyboard shortcuts, chat entries, formatting, the order of Home's list (`home-logic.ts`), and slash commands (`slash-logic.ts`).
    Its files use `.js` in relative imports, because the Node tests type-check them with NodeNext resolution.
 

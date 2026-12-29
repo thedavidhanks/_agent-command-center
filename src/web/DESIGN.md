@@ -216,7 +216,8 @@ Two shadows exist.
 
 ### Message box
 
-1. The mode and the model sit side by side under the text.
+1. The mode and the model sit side by side under the text, as quiet buttons that show the current choice without a label. A chevron points to where the menu opens.
+   The menu grows out of its button in the top layer. Each option holds a name, a line of detail, and a check on the current one.
 2. The command menu opens in the page flow above the text. The arrow keys move in it, Tab completes a name, Enter runs it, and Escape closes it.
 3. "Helpers and usage" is one folded row under the header, with the tokens and the cost on its summary line.
 

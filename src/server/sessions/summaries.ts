@@ -62,7 +62,7 @@ function read(contentJson: string): { text: string; tool: string } {
   return { text, tool: call ? `${call.name ?? 'tool'}: ${toolSummary(call.name ?? '', call.input)}` : '' };
 }
 
-/** Which rows to list. Without a filter, ACC lists open conversations and finished ones that still need Dave. */
+/** Which rows to list. Without a filter, ACC lists open conversations, and finished ones that still need Dave or still run. */
 export interface SummaryFilter {
   /** Lists the finished conversations of one project instead. */
   finishedIn?: number;
@@ -79,7 +79,7 @@ export function listSummaries(db: Db, filter: SummaryFilter = {}): ConversationS
       ? ['c.id = ?', [filter.id]]
       : filter.finishedIn !== undefined
         ? [`${finished} AND c.project_id = ?`, [filter.finishedIn]]
-        : [`(NOT (${finished}) OR ${needsDave})`, []];
+        : [`(NOT (${finished}) OR ${needsDave} OR c.state = 'running')`, []];
   const rows = db
     .prepare(
       `SELECT c.id, c.project_id, p.name AS project_name, c.task_id, t.title AS task_name, t.status AS task_status, c.title, c.first_prompt,

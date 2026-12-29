@@ -39,8 +39,8 @@ test('The list shows what needs Dave first, then each project, and a conversatio
   await expect(chat.getByRole('heading', { level: 2 })).toHaveText('Add grade filters to the route list - demo-app');
   await expect(chat).toContainText('I will read the route list first');
   await expect(chat.getByText('The reply finished')).toBeInViewport();
-  await expect(chat.getByLabel('Mode', { exact: true })).toHaveValue('acceptEdits');
-  await expect(chat.getByLabel('Model', { exact: true })).toHaveValue('claude-opus-5-5');
+  await expect(chat.getByTestId('mode-picker')).toHaveText('Accept edits');
+  await expect(chat.getByTestId('model-picker')).toHaveText('Opus 5.5');
   await chat.getByTestId('usage-row').locator('summary').first().click();
   await expect(chat.getByTestId('usage-row')).toContainText('Explore');
   await expectAccessible(page, 'Home with a conversation');
@@ -67,6 +67,40 @@ test('A long conversation opens with its last reply, and its row shows the whole
   await expect(chat.getByText('Step 1 is done.', { exact: true })).toHaveCount(1);
 });
 
+test('A working agent shows under Active, and Dave can add an instruction while it works', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  await seedAlert(request, { kind: 'signin', title: 'Google sign-in expired' });
+  const later = await seedAlert(request, { kind: 'task_done', title: 'Finished: later' });
+  await request.post(`/api/alerts/${later}/later`);
+  const steps = Array.from({ length: 80 }, (_, i) => `Working on part ${i + 1}.`);
+  const r = await request.post('/__e2e/working', { data: { projectId: pid, title: 'Move the forms', message: 'Move every form.', steps } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.getByTestId('active-list').locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Move the forms - demo-app');
+  await expect(row).toContainText('Running');
+  await expect(page.locator(`[data-key="c${id}"]`)).toHaveCount(1);
+  // Active sits between Needs you and Later.
+  const top = async (testId: string) => (await page.getByTestId(testId).boundingBox())!.y;
+  expect(await top('needs-you-list')).toBeLessThan(await top('active-list'));
+  expect(await top('active-list')).toBeLessThan(await top('later-list'));
+
+  await row.getByRole('link').click();
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat).toContainText('Working on part 5.');
+  await expectAccessible(page, 'Home with an active conversation');
+  const box = chat.getByLabel('Message to the lead agent');
+  await box.fill('Keep the old labels.');
+  await box.press('Enter');
+  await expect(chat).toContainText('I read your new instruction: Keep the old labels.');
+  await expect(row).toBeVisible();
+  // The row leaves Active once the agent stops.
+  await box.fill('Finish now.');
+  await box.press('Enter');
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('home-group').locator(`[data-key="c${id}"]`)).toBeVisible();
+});
+
 test('Unsent text stays with its conversation', async ({ page, request }) => {
   const pid = await projectId(request, 'demo-app');
   const a = await seedConversation(request, pid);
@@ -86,9 +120,13 @@ test('Dave changes the model from the menu and with /model, and a refused model 
   const stored = async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { model: string } }).conversation.model;
   await page.goto(`/?conversation=${id}`);
   const chat = page.getByTestId('chat-panel');
-  const model = chat.getByLabel('Model', { exact: true });
+  const model = chat.getByTestId('model-picker');
+  const menu = page.getByRole('menu', { name: 'Model' });
   const box = chat.getByLabel('Message to the lead agent');
-  await model.selectOption('claude-sonnet-5-6');
+  await model.click();
+  await menu.getByRole('menuitemradio', { name: /Sonnet 5.6/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(model).toHaveText('Sonnet 5.6');
   await expect.poll(stored).toBe('claude-sonnet-5-6');
   await expect(chat).toContainText('Dave changed the model to claude-sonnet-5-6.');
   // The change is no reply, so the agent stays idle.
@@ -96,16 +134,65 @@ test('Dave changes the model from the menu and with /model, and a refused model 
 
   await box.fill('/model claude-fable-5-2');
   await box.press('Enter');
-  await expect(model).toHaveValue('claude-fable-5-2');
+  await expect(model).toHaveText('Fable 5.2');
   await expect(box).toHaveValue('');
   await box.fill('/model claude-nonsense-9');
   await box.press('Enter');
   await expect(chat.getByTestId('permission-mode').getByRole('status')).toContainText('not found');
-  await expect(model).toHaveValue('claude-fable-5-2');
+  await expect(model).toHaveText('Fable 5.2');
   await box.fill('/model');
   await box.press('Escape');
   await box.press('Enter');
+  // /model without a name opens the menu at the current model.
+  await expect(menu.getByRole('menuitemradio', { checked: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   await expect(model).toBeFocused();
+});
+
+test('The mode menu flies out of its button, and its keys stay in it', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const id = await seedConversation(request, pid);
+  await seedAlert(request, { kind: 'task_done', title: 'Finished: a key must not close this' });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/?conversation=${id}`);
+    const mode = page.getByTestId('mode-picker');
+    const menu = page.getByRole('menu', { name: 'Mode' });
+    await expect(page.getByTestId('permission-mode').locator('select, label')).toHaveCount(0);
+    await mode.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(menu.getByRole('menuitemradio', { name: /Accept edits/ })).toBeFocused();
+    await expectAccessible(page, `The mode menu at ${width}px`);
+    await page.waitForTimeout(250);
+    const box = (await page.locator('.flyout-menu:popover-open').boundingBox())!;
+    const button = (await mode.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(button.y);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // On the page, d closes an alert. Here it does nothing, and p moves to Plan.
+    await page.keyboard.press('d');
+    await page.keyboard.press('p');
+    await expect(menu.getByRole('menuitemradio', { name: /Plan/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(mode).toHaveText('Plan');
+    await expect(mode).toBeFocused();
+    // A second click on the button, and a click elsewhere, both close the menu.
+    await mode.click();
+    await expect(menu).toBeVisible();
+    await mode.click();
+    await expect(menu).toBeHidden();
+    await mode.click();
+    await page.getByTestId('chat-panel').getByRole('heading', { level: 2 }).click({ force: true });
+    await expect(menu).toBeHidden();
+    await mode.click();
+    await menu.getByRole('menuitemradio', { name: /Accept edits/ }).click();
+    await expect(mode).toHaveText('Accept edits');
+    await expect.poll(async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { permissionMode: string } }).conversation.permissionMode).toBe('acceptEdits');
+  }
+  const { needYou } = (await (await request.get('/api/alerts')).json()) as { needYou: { title: string }[] };
+  expect(needYou.map((a) => a.title)).toContain('Finished: a key must not close this');
 });
 
 test('A slash lists the commands, and /clear starts a new conversation beside the old one', async ({ page, request }) => {

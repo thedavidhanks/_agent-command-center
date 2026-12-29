@@ -2,7 +2,7 @@
 // keyboard shortcuts, chat entries, and formatting.
 import { describe, expect, it } from 'vitest';
 import { mergeMessages, splitFences, toEntries, toolSummary } from '../src/web/lib/chat-logic.js';
-import { formatCost, formatDuration, formatTokens, waited } from '../src/web/lib/format.js';
+import { formatCost, formatDuration, formatTokens, modelName, waited } from '../src/web/lib/format.js';
 import { modelHasAutoMode, PERMISSION_MODES } from '../src/shared/sessions.js';
 import { isModeKey, nextMode } from '../src/web/lib/permission-mode.js';
 import { isTextEntry, optionKey, queueKey, step } from '../src/web/lib/keyboard.js';
@@ -139,6 +139,13 @@ describe('permission mode', () => {
   it('shows the text of a plan', () => {
     expect(permissionView({ toolName: 'ExitPlanMode', input: { plan: '1. Do it.' } })).toMatchObject({ primary: '1. Do it.', primaryLabel: 'Plan', details: [] });
   });
+});
+
+it('modelName shortens a plain model ID and keeps any other', () => {
+  expect(modelName('claude-opus-5-5')).toBe('Opus 5.5');
+  expect(modelName('claude-haiku-4-5')).toBe('Haiku 4.5');
+  expect(modelName('claude-opus-5-5[1m]')).toBe('claude-opus-5-5[1m]');
+  expect(modelName('claude-3-opus-20240229')).toBe('claude-3-opus-20240229');
 });
 
 describe('queueKey', () => {
