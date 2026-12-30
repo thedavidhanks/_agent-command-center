@@ -25,6 +25,7 @@ import { StructuredCaller } from './review/vertex-call.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { adaptRuntimeManager } from './sessions/runtime-port.js';
 import { CliDockerClient } from './sessions/docker.js';
+import { DevcontainerRecordMirror } from './history/devcontainer-records.js';
 import { HistoryService, type HistoryServiceOptions } from './history/service.js';
 import { ExecGitRunner, type GitRunner } from './git/exec.js';
 import { GitService } from './git/service.js';
@@ -589,6 +590,10 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     volumeRoot: config.claudeConfigProjectsDir,
     workspaceDir: config.workspaceDir,
     runtimeFolders: (projectId) => runtime.store.get(projectId),
+    // A dev container with its own Claude volume (spec section 6.15, item 3b).
+    devcontainerRecords: dockerEnabled
+      ? new DevcontainerRecordMirror({ docker: runtime.docker, cacheRoot: path.join(config.dataDir, 'devcontainer-records'), log: opts.log })
+      : null,
     log: opts.log,
     ...opts.history,
   });

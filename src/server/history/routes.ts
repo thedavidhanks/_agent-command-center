@@ -24,7 +24,7 @@ export const historyRoutes: FastifyPluginAsync<HistoryRoutesOptions> = async (ap
     { schema: { params: idParam } },
     async (req, reply) => {
       try {
-        return history.list(Number(req.params.id), { includeSdk: req.query.includeSdk === '1' });
+        return await history.list(Number(req.params.id), { includeSdk: req.query.includeSdk === '1' });
       } catch (err) {
         return fail(reply, err);
       }

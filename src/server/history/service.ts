@@ -1,8 +1,9 @@
 // Host conversations and the VS Code handoff (spec sections 6.15, 6.16,
 // item 2, and 6.19, item 2).
 //
-// 1. `list` shows a project's outside conversations from the host's records
-//    and from the shared claude-code-config volume.
+// 1. `list` shows a project's outside conversations from the host's records,
+//    from the shared claude-code-config volume, and from copies of a dev
+//    container's own Claude volume (spec section 6.15, item 3b).
 // 2. `continue` brings one of them into ACC. A host record is copied into the
 //    runtime's Claude storage. A dev container record that the runtime
 //    already sees is resumed in place. Its messages go into the messages
@@ -23,6 +24,7 @@ import { CONTAINER_BIN_DIR, readSdkManifest } from '../sessions/binary.js';
 import type { DockerClient } from '../sessions/docker.js';
 import { ACC_RUN_ORIGINS, runtimeCwd, type SessionManager } from '../sessions/manager.js';
 import type { RuntimeHandle, RuntimeProvider } from '../sessions/runtime-port.js';
+import type { DevcontainerRecordMirror } from './devcontainer-records.js';
 import { HistoryLister, defaultContainerFolders } from './listing.js';
 import { liveReasons, type LiveProbe } from './live.js';
 import { completeLines, isSessionId, recordLinesToMessages } from './records.js';
@@ -56,6 +58,8 @@ export interface HistoryServiceOptions {
   workspaceDir: string;
   /** The runtime folders that M2 recorded for a project. */
   runtimeFolders?: (projectId: number) => { projectFolder: string | null; workspaceFolder: string | null } | null;
+  /** Copies records out of dev containers that keep their own Claude volume (spec section 6.15, item 3b). */
+  devcontainerRecords?: DevcontainerRecordMirror | null;
   /** M10's hook point for sessions whose hook is waiting (spec section 6.15, item 4). */
   liveProbe?: LiveProbe;
   /** Replaces the runtime storage, for tests. */
@@ -169,10 +173,22 @@ export class HistoryService {
   // -------------------------------------------------------------------------
   // Listing (spec section 6.15, items 2 and 3a)
 
-  list(projectId: number, opts: { includeSdk?: boolean } = {}): HistoryList {
+  async list(projectId: number, opts: { includeSdk?: boolean } = {}): Promise<HistoryList> {
     const project = this.project(projectId);
-    const records = this.lister.list(project, opts);
+    const extraContainerRoots = await this.devcontainerRoots(project);
+    const records = this.lister.list(project, { ...opts, extraContainerRoots });
     return { projectId, ...this.lister.availability(), conversations: records.map((r) => r.entry) };
+  }
+
+  /** The cached copies of the project's dev container Claude volumes (spec section 6.15, item 3b). */
+  private async devcontainerRoots(project: Project, wait = false): Promise<string[]> {
+    if (!this.o.devcontainerRecords) return [];
+    try {
+      return await this.o.devcontainerRecords.refresh(project, { wait });
+    } catch (err) {
+      this.log('could not read dev container conversation records', { projectId: project.id, error: errorText(err) });
+      return [];
+    }
   }
 
 
@@ -200,7 +216,10 @@ export class HistoryService {
       throw new HistoryError(409, 'This session already belongs to a conversation in ACC.', { conversationId: existing.id });
     }
 
-    const listed = this.lister.list(project, { includeSdk: true, sessionId: input.sessionId }).find((r) => r.entry.source === input.source);
+    const extraContainerRoots = input.source === 'container' ? await this.devcontainerRoots(project, true) : [];
+    const listed = this.lister
+      .list(project, { includeSdk: true, sessionId: input.sessionId, extraContainerRoots })
+      .find((r) => r.entry.source === input.source);
     if (!listed) throw new HistoryError(404, 'ACC found no conversation record with this session ID for this project.');
     if (listed.entry.live && !input.confirmLive) throw liveError(listed.entry.liveReasons, 'continue');
 
