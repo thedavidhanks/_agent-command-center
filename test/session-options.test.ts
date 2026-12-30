@@ -188,7 +188,7 @@ describe('session options and summaries', () => {
   });
 
   it('finds a closing question before its choices, and ignores one in a link or far up', () => {
-    expect(closingQuestion('Done.\n\n**Which one?**\n\n1. Red\n2. Blue')).toEqual({ before: 'Done.', question: '**Which one?** 1. Red 2. Blue' });
+    expect(closingQuestion('Done.\n\n**Which one?**\n\n1. Red\n2. Blue')).toEqual({ before: 'Done.', question: 'Which one? 1. Red 2. Blue' });
     expect(closingQuestion('See https://example.com/?q=1 for more.')).toBeNull();
     expect(closingQuestion('Why did it fail?\n\nA.\n\nB.\n\nC.')).toBeNull();
   });

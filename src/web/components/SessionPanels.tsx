@@ -12,6 +12,7 @@ import type { TaskSessions } from '../sessions/useTaskSessions';
 import type { VscodeHandoff } from '../../shared/history';
 import { PERMISSION_MODE_LABEL, type Conversation, type PermissionMode, type SlashCommandInfo } from '../../shared/sessions';
 import { ChevronIcon } from './icons';
+import { Markdown } from './Markdown';
 import { PickerMenu } from './PickerMenu';
 import { PromptAnswer } from './PromptAnswer';
 import { HandoffConfirm, InVscodePanel } from './VscodeHandoff';
@@ -26,6 +27,7 @@ const STATE_LABEL: Record<Conversation['state'], string> = {
   in_vscode: 'In VS Code',
 };
 
+/** Dave's own message, as he typed it. Agent text goes through Markdown instead. */
 function Prose({ text }: { text: string }) {
   return (
     <>
@@ -156,7 +158,7 @@ export function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: b
         <li className={`chat-entry chat-entry--agent${entry.helper ? ' is-helper' : ''}${mark}`} {...attrs}>
           <span className="chat-who">{entry.helper ? 'Helper' : 'Agent'}</span>
           <div className="chat-body">
-            <Prose text={entry.text} />
+            <Markdown text={entry.text} />
           </div>
           {flag}
         </li>

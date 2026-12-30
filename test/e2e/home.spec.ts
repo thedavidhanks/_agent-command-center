@@ -456,3 +456,40 @@ test('A prompt from an outside conversation puts its row under Needs you', async
   await expect(panel).toContainText('Finished the work for Update the badge export.');
   await expectAccessible(page, 'An outside conversation with a prompt');
 });
+
+test('An agent\'s Markdown shows formatted, and its row shows the words without marks', async ({ page, request }) => {
+  const pid = await projectId(request, 'demo-app');
+  const last = [
+    '# Import result',
+    '**All 12 routes** moved, and `npm test` passes.\nThe second line stays apart.',
+    '## Next steps\n\n1. Check the grades.\n   - Font scale\n   - V scale\n2. Read [the guide](https://example.com/guide) or [the code](src/app.ts:4).\n\n- [x] Tests\n- [ ] Docs',
+    '| Route | Grade |\n|---|---|\n| North face | 6b |',
+    '> Nothing was deleted.',
+    '```ts\nconst grade = "**6b**";\n```',
+    'About ~5 files and ~10 tests. <b>raw</b> ![shot](https://tracker.invalid/x.png)',
+  ].join('\n\n');
+  const outside: string[] = [];
+  page.on('request', (r) => r.url().includes('tracker.invalid') && outside.push(r.url()));
+  const r = await request.post('/__e2e/long-conversation', { data: { projectId: pid, count: 1, last } });
+  const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
+  await page.goto('/');
+  const row = page.locator(`[data-key="c${id}"]`);
+  await expect(row).toContainText('Import result All 12 routes moved, and npm test passes.');
+  await row.getByRole('link').click();
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat.getByRole('heading', { name: 'Import result', level: 3 })).toBeVisible();
+  await expect(chat.locator('.md strong')).toHaveText('All 12 routes');
+  await expect(chat.locator('.md p br')).toHaveCount(1);
+  await expect(chat.locator('.md ol ul li')).toHaveText(['Font scale', 'V scale']);
+  await expect(chat.getByRole('link', { name: 'the guide' })).toHaveAttribute('target', '_blank');
+  await expect(chat.getByText('the code', { exact: true })).toHaveAttribute('title', 'src/app.ts:4');
+  await expect(chat.getByRole('link', { name: 'the code' })).toHaveCount(0);
+  await expect(chat.getByRole('img', { name: 'Not done' })).toBeVisible();
+  await expect(chat.getByRole('cell', { name: 'North face' })).toBeVisible();
+  await expect(chat.locator('.md pre')).toHaveText('const grade = "**6b**";');
+  await expect(chat.getByText('About ~5 files and ~10 tests. <b>raw</b>')).toBeVisible();
+  await expect(chat.locator('.md img, .md b, .md del')).toHaveCount(0);
+  expect(outside).toEqual([]);
+  await expectAccessible(page, 'Home with formatted Markdown');
+  if (process.env.ACC_SCREENS_DIR) await page.screenshot({ path: `${process.env.ACC_SCREENS_DIR}/markdown.png` });
+});
