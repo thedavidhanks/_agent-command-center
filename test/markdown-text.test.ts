@@ -1,4 +1,4 @@
-// Plain previews of an agent's Markdown (spec section 6.16, item 1.2).
+// Plain previews of an agent's Markdown (spec section 6.16, item 1.9).
 import { describe, expect, it } from 'vitest';
 import { markdownToText } from '../src/shared/markdown-text.js';
 import { closingQuestion } from '../src/server/sessions/summaries.js';

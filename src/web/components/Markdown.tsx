@@ -1,4 +1,4 @@
-// Shows an agent's Markdown as formatted text (spec section 6.16, items 1 to 3).
+// Shows an agent's Markdown as formatted text (spec section 6.16, item 1.9).
 //
 // Agent text can repeat words from a web page or a file, so it is not trusted:
 //

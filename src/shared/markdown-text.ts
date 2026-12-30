@@ -1,5 +1,5 @@
 // Turns Markdown into plain text for short previews, such as Home's rows and
-// the phone push, which can't show formatting (spec section 6.16, item 1.2).
+// the phone push, which can't show formatting (spec section 6.16, item 1.9).
 // It drops only the marks. Every word stays, and code keeps its exact text.
 
 // Holds the place of text that must not change, such as code. Private-use
