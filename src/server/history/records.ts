@@ -4,7 +4,7 @@
 // A record is a .jsonl file named `<sessionId>.jsonl`. Most lines are user or
 // assistant messages. Other lines hold titles, queue operations, request
 // details, and file history, which ACC skips.
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { MessageOrigin } from '../../shared/sessions.js';
 import { cleanPrompt } from '../claude-records.js';
@@ -124,6 +124,84 @@ export function summarizeLines(lines: string[]): Pick<RecordSummary, 'firstPromp
     }
   }
   return { firstPrompt, title: title ?? summaryTitle, cwd, entrypoint, startedAt };
+}
+
+/**
+ * Reads at most the last `maxBytes` of a record. When the file is longer, the
+ * first partial line is dropped, and `start` is the byte offset of the first
+ * whole line. Throws when the file can't be read.
+ */
+export function readRecordWindow(file: string, maxBytes: number): { text: string; start: number } {
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    let start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const n = readSync(fd, buf, 0, buf.length, start);
+    let data = buf.subarray(0, n);
+    if (start > 0) {
+      const nl = data.indexOf(0x0a);
+      if (nl < 0) return { text: '', start: size };
+      data = data.subarray(nl + 1);
+      start += nl + 1;
+    }
+    return { text: data.toString('utf8'), start };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const TAIL_BYTES = 256 * 1024;
+
+function readTail(file: string, maxBytes: number): string[] {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, 'r');
+    const size = statSync(file).size;
+    const start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const n = readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.subarray(0, n).toString('utf8').split('\n');
+    // The first line may start in the middle when the file is longer than maxBytes.
+    if (start > 0) lines.shift();
+    return lines;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/** The newest message and title near the end of a record. */
+export interface RecordTail {
+  latest: { who: 'dave' | 'agent'; text: string } | null;
+  /** The newest Claude Code title in the last 256 KiB. A long conversation's title may sit past the head. */
+  title: string | null;
+}
+
+/**
+ * Reads the end of a record for Home's row (spec section 6.16, item 1.7). The
+ * newest typed prompt or agent text wins. Tool calls, tool results, and helper
+ * lines are skipped.
+ */
+export function readRecordTail(file: string, maxChars = 600): RecordTail {
+  const lines = readTail(file, TAIL_BYTES);
+  let latest: RecordTail['latest'] = null;
+  let title: string | null = null;
+  for (let i = lines.length - 1; i >= 0 && (!latest || !title); i--) {
+    const rec = parseRecordLine(lines[i]!);
+    if (!rec) continue;
+    if (!title && rec.type === 'ai-title' && typeof rec.aiTitle === 'string' && rec.aiTitle.trim()) title = rec.aiTitle.trim();
+    if (latest || rec.isSidechain === true || rec.isMeta === true) continue;
+    const message = rec.message as { content?: unknown } | undefined;
+    if (isTypedPrompt(rec)) {
+      latest = { who: 'dave', text: cleanPrompt(textOf(message?.content)).slice(0, maxChars) };
+    } else if (rec.type === 'assistant') {
+      const text = textOf(message?.content).trim();
+      if (text) latest = { who: 'agent', text: text.slice(0, maxChars) };
+    }
+  }
+  return { latest, title };
 }
 
 /** True for records that the Agent SDK wrote, such as ACC's own sessions. */

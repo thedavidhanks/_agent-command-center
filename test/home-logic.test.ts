@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Alert } from '../src/shared/alerts.js';
 import type { ConversationSummary } from '../src/shared/sessions.js';
-import { buildHome, conversationOf, parseSelection, selectionHref, topicOf } from '../src/web/lib/home-logic.js';
+import type { OutsideSummary } from '../src/shared/history.js';
+import { buildHome, conversationOf, outsideOf, outsideWord, parseSelection, selectionHref, topicOf } from '../src/web/lib/home-logic.js';
 import { queueKey } from '../src/web/lib/keyboard.js';
 import { accCommand, matchCommands, parseSlash, slashQuery } from '../src/web/lib/slash-logic.js';
 
@@ -59,6 +60,77 @@ describe('buildHome', () => {
       ['beta', ['c2', 'c1'], 4],
       ['gamma', [], 1],
     ]);
+  });
+});
+
+describe('buildHome with outside conversations (spec section 6.16, item 1.7)', () => {
+  const SID = (n: number) => `0000000${n}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+  const out = (n: number, over: Partial<OutsideSummary> = {}): OutsideSummary => ({
+    key: `container:${SID(n)}`,
+    source: 'container',
+    sessionId: SID(n),
+    firstPrompt: `outside ${n}`,
+    title: null,
+    startedAt: `2026-12-28T0${n}:00:00.000Z`,
+    updatedAt: `2026-12-29T10:0${n}:30.000Z`,
+    sizeBytes: 10,
+    cwd: '/workspaces/beta',
+    entrypoint: 'claude-vscode',
+    live: false,
+    liveReasons: [],
+    continuedConversationId: null,
+    sharedPath: false,
+    projectId: 1,
+    projectName: 'beta',
+    latest: null,
+    openPromptIds: [],
+    ...over,
+  });
+  const key = (n: number, projectId = 1) => `o${projectId}:container:${SID(n)}`;
+
+  it('sorts outside conversations by time together with the project group', () => {
+    const home = buildHome({ needYou: [], later: [] }, [conv(1), conv(3)], {}, new Map(), [out(2), out(4, { projectId: 2, projectName: 'Alpha' })]);
+    expect(home.groups.map((g) => [g.name, g.items.map((i) => i.key)])).toEqual([
+      ['Alpha', [key(4, 2)]],
+      ['beta', ['c3', key(2), 'c1']],
+    ]);
+  });
+
+  it('puts a live outside conversation under Active, after ACC conversations', () => {
+    const home = buildHome({ needYou: [], later: [] }, [conv(1, { state: 'running' })], {}, new Map(), [out(2, { live: true }), out(3, { live: true })]);
+    expect(home.active.map((i) => i.key)).toEqual(['c1', key(3), key(2)]);
+    expect(home.groups).toEqual([]);
+  });
+
+  it('puts an outside conversation with an open prompt under Needs you, once', () => {
+    const home = buildHome(
+      { needYou: [alert(1, { promptId: 11 }), alert(2, { promptId: 12 }), alert(3, { promptId: 99 })], later: [] },
+      [],
+      {},
+      new Map(),
+      [out(2, { openPromptIds: [11, 12], live: true })],
+    );
+    expect(home.needsYou.map((i) => i.key)).toEqual([key(2), 'a3']);
+    expect(home.needsYou[0]).toMatchObject({ type: 'outside', alerts: [{ id: 1 }, { id: 2 }] });
+    expect(home.active).toEqual([]);
+  });
+
+  it('never attaches a sign-in or an ACC conversation alert to an outside conversation', () => {
+    const o = out(2, { openPromptIds: [11] });
+    expect(outsideOf(alert(1, { promptId: 11 }), [o])).toBe(o);
+    expect(outsideOf(alert(1, { promptId: 11, conversationId: 5 }), [o])).toBeNull();
+    const home = buildHome({ needYou: [alert(1, { kind: 'signin', promptId: 11 })], later: [] }, [], {}, new Map(), [o]);
+    expect(home.needsYou.map((i) => i.key)).toEqual(['a1']);
+  });
+
+  it('round-trips the outside selection and names where it runs', () => {
+    const href = `/?outside=${encodeURIComponent(`1:container:${SID(2)}`)}`;
+    expect(parseSelection(href.slice(1))).toEqual({ type: 'outside', projectId: 1, source: 'container', sessionId: SID(2) });
+    expect(selectionHref(parseSelection(href.slice(1)))).toBe(href);
+    expect(parseSelection('?outside=1:disk:abcdefgh12')).toBeNull();
+    expect(parseSelection('?outside=0:host:abcdefgh12')).toBeNull();
+    expect(outsideWord({ entrypoint: 'claude-vscode', live: false })).toBe('In VS Code');
+    expect(outsideWord({ entrypoint: 'cli', live: true })).toBe('Live in the terminal');
   });
 });
 

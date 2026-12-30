@@ -52,6 +52,8 @@ export interface ListOptions {
   sessionId?: string;
   /** More Claude projects folders that hold container records, such as copies of a dev container's own volume. */
   extraContainerRoots?: string[];
+  /** Skip records that last changed before this time, in milliseconds since 1970. */
+  sinceMs?: number;
 }
 
 function dirNames(root: string): string[] | null {
@@ -108,7 +110,9 @@ export class HistoryLister {
     }
 
     const wanted = opts.sessionId ? `${opts.sessionId}.jsonl` : null;
+    const since = opts.sinceMs;
     const candidates = (wanted ? files.filter((f) => path.basename(f.file) === wanted) : files)
+      .filter((f) => since === undefined || f.mtimeMs >= since)
       .sort((a, b) => b.mtimeMs - a.mtimeMs)
       .slice(0, MAX_FILES_PER_LIST);
 

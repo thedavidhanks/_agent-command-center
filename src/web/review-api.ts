@@ -10,7 +10,7 @@
 // docs/build/DEVELOPING.md lists every route. A failed call raises HttpError,
 // which keeps the status and the body, so a page can read a fresh preview or
 // a live warning from a 409 answer.
-import type { HistoryEntry, HistoryList, HistorySource, VscodeHandoff } from '../shared/history';
+import type { HistoryEntry, HistoryList, HistorySource, OutsideList, OutsideTranscript, VscodeHandoff } from '../shared/history';
 import type {
   AppliedChange,
   ApplyPreview,
@@ -186,6 +186,10 @@ export interface ContinueResult {
 
 export const historyApi = {
   list: (projectId: number) => call<HistoryList>('GET', `/api/projects/${projectId}/history`),
+  /** Recent outside conversations in every project, for Home (spec section 6.16, item 1.7). */
+  recent: () => call<OutsideList>('GET', '/api/outside-conversations'),
+  transcript: (projectId: number, source: HistorySource, sessionId: string) =>
+    call<OutsideTranscript>('GET', `/api/projects/${projectId}/history/${source}/${encodeURIComponent(sessionId)}/messages`),
   continue: (projectId: number, entry: Pick<HistoryEntry, 'source' | 'sessionId'>, opts: { confirmLive?: boolean; message?: string } = {}) =>
     call<ContinueResult>('POST', `/api/projects/${projectId}/history/continue`, {
       source: entry.source as HistorySource,

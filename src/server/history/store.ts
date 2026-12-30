@@ -141,6 +141,18 @@ export class HistoryStore {
     return r.n;
   }
 
+  /**
+   * The IDs of a session's outside prompts whose alerts may still be open, so
+   * Home can attach those alerts (spec section 6.16, item 1.7). A prompt whose
+   * hook gave up becomes `answer_in_vscode`, and its alert stays open.
+   */
+  openOutsidePromptIds(sessionId: string): number[] {
+    const rows = this.db
+      .prepare("SELECT id FROM prompts WHERE source = 'outside' AND status IN ('open', 'answer_in_vscode') AND outside_session_id = ? ORDER BY id")
+      .all(sessionId) as { id: number }[];
+    return rows.map((r) => r.id);
+  }
+
 
   /** The SDK UUIDs already stored for a conversation, so an import never stores a message twice. */
   storedUuids(conversationId: number): Set<string> {

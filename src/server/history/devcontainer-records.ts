@@ -142,23 +142,24 @@ export class DevcontainerRecordMirror {
    * A volume without a copy is always copied before this returns. A volume
    * that already has a copy is refreshed in the background, so a slow copy
    * never holds up the list. `wait` waits for every refresh, which
-   * continuing a conversation needs.
+   * continuing a conversation needs. `maxAgeMs` lets a caller accept an
+   * older copy, such as Home, which asks for its list every 30 seconds.
    */
-  async refresh(project: Project, opts: { wait?: boolean } = {}): Promise<string[]> {
+  async refresh(project: Project, opts: { wait?: boolean; maxAgeMs?: number } = {}): Promise<string[]> {
     const volumes = await this.volumesFor(project);
     const waits: Promise<void>[] = [];
     for (const v of volumes) {
-      const p = this.refreshVolume(v);
+      const p = this.refreshVolume(v, opts.maxAgeMs);
       if (opts.wait || !existsSync(this.folderFor(v.volume))) waits.push(p);
     }
     await Promise.all(waits);
     return volumes.map((v) => this.folderFor(v.volume)).filter((f) => existsSync(f));
   }
 
-  private refreshVolume(v: ClaudeVolume): Promise<void> {
+  private refreshVolume(v: ClaudeVolume, maxAgeMs?: number): Promise<void> {
     const running = this.inFlight.get(v.volume);
     if (running) return running;
-    if (!this.stale(v)) return Promise.resolve();
+    if (!this.stale(v, maxAgeMs)) return Promise.resolve();
     // A background copy has no caller that awaits it, so no error may escape.
     const p = this.copy(v)
       .catch((err: unknown) => this.o.log?.('could not copy dev container conversation records', { volume: v.volume, error: String(err) }))
@@ -167,14 +168,14 @@ export class DevcontainerRecordMirror {
     return p;
   }
 
-  private stale(v: ClaudeVolume): boolean {
+  private stale(v: ClaudeVolume, maxAgeMs = this.interval()): boolean {
     const s = this.state.get(v.volume);
     if (!s || !existsSync(this.folderFor(v.volume))) return true;
     // A stopped container's volume does not change until it starts again. A
     // copy taken while it ran may miss its last minutes, so the first look
     // after it stops copies once more. Docker keeps StartedAt when it stops.
     if (!v.running) return s.running || s.container !== v.container || s.startedAt !== v.startedAt;
-    return this.now() - s.copiedAt >= this.interval();
+    return this.now() - s.copiedAt >= Math.max(maxAgeMs, this.interval());
   }
 
   private async copy(v: ClaudeVolume): Promise<void> {

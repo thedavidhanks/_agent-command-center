@@ -31,6 +31,44 @@ export const historyRoutes: FastifyPluginAsync<HistoryRoutesOptions> = async (ap
     },
   );
 
+  // Home's outside conversations (spec section 6.16, item 1.7).
+  app.get<{ Querystring: { days?: string } }>(
+    '/api/outside-conversations',
+    { schema: { querystring: { type: 'object', properties: { days: { type: 'string', pattern: '^[0-9]{1,3}$' } } } } },
+    async (req, reply) => {
+      try {
+        const days = req.query.days === undefined ? undefined : Math.min(365, Math.max(1, Number(req.query.days)));
+        return await history.recent(days);
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  app.get<{ Params: { id: string; source: 'host' | 'container'; sessionId: string } }>(
+    '/api/projects/:id/history/:source/:sessionId/messages',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          required: ['id', 'source', 'sessionId'],
+          properties: {
+            id: { type: 'string', pattern: '^[0-9]+$' },
+            source: { type: 'string', enum: ['host', 'container'] },
+            sessionId: { type: 'string', minLength: 8, maxLength: 128 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        return await history.transcript(Number(req.params.id), req.params.source, req.params.sessionId);
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
   app.post<{ Params: { id: string }; Body: { source: 'host' | 'container'; sessionId: string; confirmLive?: boolean; message?: string } }>(
     '/api/projects/:id/history/continue',
     {

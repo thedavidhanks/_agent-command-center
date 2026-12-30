@@ -16,7 +16,18 @@ function conversationHref(projectId: number, conversationId: number): string {
   return `/projects/${projectId}?conversation=${conversationId}`;
 }
 
-function ContinueForm({ entry, projectId, projectName }: { entry: HistoryEntry; projectId: number; projectName: string }) {
+/** Continues an outside conversation in ACC. Home passes `onContinued` to open the new conversation in its own panel. */
+export function ContinueForm({
+  entry,
+  projectId,
+  projectName,
+  onContinued,
+}: {
+  entry: HistoryEntry;
+  projectId: number;
+  projectName: string;
+  onContinued?: (conversationId: number) => void;
+}) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState<{ text: string; reasons: string[] } | null>(null);
@@ -27,7 +38,7 @@ function ContinueForm({ entry, projectId, projectName }: { entry: HistoryEntry; 
     setBusy(true);
     setError(null);
     historyApi.continue(projectId, entry, { confirmLive, message }).then(
-      (r) => navigate(conversationHref(projectId, r.conversation.id)),
+      (r) => (onContinued ? onContinued(r.conversation.id) : navigate(conversationHref(projectId, r.conversation.id))),
       (e: Error) => {
         const body = e instanceof HttpError ? e.body : null;
         if (body?.code === 'live') {

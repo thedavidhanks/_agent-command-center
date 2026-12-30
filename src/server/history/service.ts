@@ -15,8 +15,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
-import type { HistoryList, HistorySource, LiveWarning, VscodeHandoff, VscodeLink } from '../../shared/history.js';
-import type { Conversation, ConversationState } from '../../shared/sessions.js';
+import type { HistoryList, HistorySource, LiveWarning, OutsideList, OutsideSummary, OutsideTranscript, VscodeHandoff, VscodeLink } from '../../shared/history.js';
+import type { Conversation, ConversationMessage, ConversationState } from '../../shared/sessions.js';
 import type { Project } from '../../shared/types.js';
 import type { Db } from '../db/index.js';
 import type { ProjectsStore } from '../projects-store.js';
@@ -25,9 +25,9 @@ import type { DockerClient } from '../sessions/docker.js';
 import { ACC_RUN_ORIGINS, runtimeCwd, type SessionManager } from '../sessions/manager.js';
 import type { RuntimeHandle, RuntimeProvider } from '../sessions/runtime-port.js';
 import type { DevcontainerRecordMirror } from './devcontainer-records.js';
-import { HistoryLister, defaultContainerFolders } from './listing.js';
+import { HistoryLister, defaultContainerFolders, type ListedRecord } from './listing.js';
 import { liveReasons, type LiveProbe } from './live.js';
-import { completeLines, isSessionId, recordLinesToMessages } from './records.js';
+import { completeLines, isSessionId, readRecordTail, readRecordWindow, recordLinesToMessages } from './records.js';
 import { dockerShell, RuntimeClaudeStorage } from './runtime-storage.js';
 import { HistoryStore } from './store.js';
 import { attachedContainerLink, devContainerLink } from './vscode-links.js';
@@ -107,6 +107,15 @@ export interface BringBackResult {
 
 const BUSY: ConversationState[] = ['running', 'waiting'];
 
+/** How far back Home lists outside conversations. Dave decided on 7 days on 2026-12-30 (spec section 6.16, item 1.7). */
+export const OUTSIDE_DAYS = 7;
+/** The most messages that one read-only transcript returns. The newest ones are kept. */
+export const MAX_TRANSCRIPT_MESSAGES = 3000;
+/** The most bytes that one read-only transcript reads from the end of a record. */
+export const MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+/** How old a dev container copy may be for Home's list. Home asks every 30 seconds. */
+export const RECENT_COPY_MAX_AGE_MS = 2 * 60_000;
+
 export class HistoryService {
   readonly store: HistoryStore;
   readonly lister: HistoryLister;
@@ -180,11 +189,97 @@ export class HistoryService {
     return { projectId, ...this.lister.availability(), conversations: records.map((r) => r.entry) };
   }
 
+  /**
+   * Recent outside conversations in every project, for Home (spec section
+   * 6.16, item 1.7). A record that Dave already continued in ACC is left out,
+   * because its ACC conversation shows instead.
+   */
+  async recent(days = OUTSIDE_DAYS): Promise<OutsideList> {
+    const sinceMs = this.now() - days * 86_400_000;
+    const out: OutsideSummary[] = [];
+    // Two projects can share a folder path inside their containers. Their shared record shows once.
+    const seen = new Set<string>();
+    for (const project of this.o.projects.list()) {
+      let records: ListedRecord[];
+      try {
+        // Home asks often, so a dev container copy may be a few minutes old.
+        const extraContainerRoots = await this.devcontainerRoots(project, false, RECENT_COPY_MAX_AGE_MS);
+        records = this.lister.list(project, { extraContainerRoots, sinceMs });
+      } catch (err) {
+        this.log('could not list outside conversations', { projectId: project.id, error: errorText(err) });
+        continue;
+      }
+      for (const r of records) {
+        if (r.entry.continuedConversationId !== null || seen.has(r.entry.key)) continue;
+        seen.add(r.entry.key);
+        out.push(this.outsideSummary(project, r));
+      }
+    }
+    out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { days, conversations: out };
+  }
+
+  private outsideSummary(project: Project, r: ListedRecord): OutsideSummary {
+    const tail = readRecordTail(r.file);
+    return {
+      ...r.entry,
+      title: r.entry.title ?? tail.title,
+      projectId: project.id,
+      projectName: project.name,
+      latest: tail.latest,
+      openPromptIds: this.store.openOutsidePromptIds(r.entry.sessionId),
+    };
+  }
+
+  /** One outside conversation's messages, read-only (spec section 6.16, item 1.7). */
+  async transcript(projectId: number, source: HistorySource, sessionId: string): Promise<OutsideTranscript> {
+    if (!isSessionId(sessionId)) throw new HistoryError(400, 'The session ID has an unexpected form.');
+    const project = this.project(projectId);
+    const extraContainerRoots = source === 'container' ? await this.devcontainerRoots(project) : [];
+    const listed = this.lister.list(project, { includeSdk: true, sessionId, extraContainerRoots }).find((r) => r.entry.source === source);
+    if (!listed) throw new HistoryError(404, 'ACC found no conversation record with this session ID for this project.');
+    let window: { text: string; start: number };
+    try {
+      window = readRecordWindow(listed.file, MAX_TRANSCRIPT_BYTES);
+    } catch (err) {
+      throw new HistoryError(404, `ACC could not read the conversation record: ${errorText(err)}`);
+    }
+    // Each message's ID is the byte offset of its line plus one. The ID stays
+    // the same when the record grows, so the chat keeps its entries.
+    const all: ConversationMessage[] = [];
+    let offset = window.start;
+    // Every line counts toward the offset, blank ones too. The last piece is unfinished, so it is left out.
+    const pieces = window.text.split('\n');
+    pieces.pop();
+    for (const line of pieces) {
+      const id = offset + 1;
+      offset += Buffer.byteLength(line, 'utf8') + 1;
+      if (line.length === 0) continue;
+      for (const m of recordLinesToMessages([line], source)) {
+        const at = (m.content as { acc_import?: { timestamp?: unknown } }).acc_import?.timestamp;
+        all.push({
+          id,
+          conversationId: 0,
+          seq: all.length + 1,
+          origin: m.origin,
+          type: m.type,
+          subtype: m.subtype,
+          parentToolUseId: null,
+          content: m.content,
+          createdAt: typeof at === 'string' ? at : listed.entry.updatedAt,
+        });
+      }
+    }
+    const truncated = window.start > 0 || all.length > MAX_TRANSCRIPT_MESSAGES;
+    const messages = all.length > MAX_TRANSCRIPT_MESSAGES ? all.slice(-MAX_TRANSCRIPT_MESSAGES) : all;
+    return { entry: this.outsideSummary(project, listed), messages, truncated };
+  }
+
   /** The cached copies of the project's dev container Claude volumes (spec section 6.15, item 3b). */
-  private async devcontainerRoots(project: Project, wait = false): Promise<string[]> {
+  private async devcontainerRoots(project: Project, wait = false, maxAgeMs?: number): Promise<string[]> {
     if (!this.o.devcontainerRecords) return [];
     try {
-      return await this.o.devcontainerRecords.refresh(project, { wait });
+      return await this.o.devcontainerRecords.refresh(project, { wait, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) });
     } catch (err) {
       this.log('could not read dev container conversation records', { projectId: project.id, error: errorText(err) });
       return [];

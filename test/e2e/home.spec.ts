@@ -1,8 +1,10 @@
 // Browser tests for Home: the conversation list, the selected conversation,
 // the model, and the slash commands (spec sections 6.6, item 10, 6.9, item 7,
-// 6.16, item 1, and 6.20, item 11a).
-import { expect, test, type APIRequestContext } from '@playwright/test';
-import { clearAlerts, expectAccessible, projectId, seedAlert, seedPrompt, startTask } from './helpers.js';
+// 6.16, items 1 and 1.7, and 6.20, item 11a).
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { mkdirSync, rmSync } from 'node:fs';
+import { writeRecord } from '../helpers/history-fixture.js';
+import { clearAlerts,expectAccessible, projectId, seedAlert, seedPrompt, startTask } from './helpers.js';
 
 test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
@@ -333,4 +335,124 @@ test('A narrow window shows the list or the conversation, and a hidden prompt ta
   await expectAccessible(page, 'Home on a phone');
   await page.getByRole('link', { name: 'Back to the list' }).click();
   await expect(row).toBeVisible();
+});
+
+// ---- Outside conversations (spec section 6.16, item 1.7) -----------------------------------
+
+const DEMO_HOST = '/home/dave/workspace/demo-app';
+const seeded: string[] = [];
+let outsideRun = 0;
+
+/** Writes one host record for demo-app into the server's fixture records. */
+async function seedOutside(request: APIRequestContext, o: { title: string; entrypoint: string; live?: boolean }) {
+  const { records } = (await (await request.get('/__e2e/paths')).json()) as { records: string };
+  const sessionId = `0f5e7a11-0000-4000-8000-${String(Date.now() * 10 + outsideRun++).slice(-12)}`;
+  const pid = await projectId(request, 'demo-app');
+  const turns = [{ user: `Please do this: ${o.title}.`, assistant: `Finished the work for ${o.title}.` }];
+  const startedAt = new Date(Date.now() - 4 * 3600_000);
+  seeded.push(
+    writeRecord(records, DEMO_HOST.replace(/[^A-Za-z0-9]/g, '-'), { sessionId, cwd: DEMO_HOST, turns, entrypoint: o.entrypoint, title: o.title, startedAt }, o.live ? new Date() : undefined),
+  );
+  return { sessionId, pid, key: `o${pid}:host:${sessionId}` };
+}
+
+test.afterEach(() => {
+  for (const file of seeded.splice(0)) rmSync(file, { force: true });
+});
+
+const demoGroup = (page: Page) => page.getByTestId('home-group').filter({ has: page.getByRole('link', { name: 'demo-app', exact: true }) });
+
+test('Outside conversations sit on Home, and open read-only until Dave continues one', async ({ page, request }) => {
+  const terminal = await seedOutside(request, { title: 'Tune the leave form', entrypoint: 'cli' });
+  const editor = await seedOutside(request, { title: 'Rename the staff field', entrypoint: 'claude-vscode' });
+  const live = await seedOutside(request, { title: 'Check the payroll export', entrypoint: 'claude-vscode', live: true });
+  await page.goto('/');
+
+  const terminalRow = demoGroup(page).locator(`[data-key="${terminal.key}"]`);
+  await expect(terminalRow).toContainText('Tune the leave form - demo-app');
+  await expect(terminalRow).toContainText('In the terminal');
+  await expect(demoGroup(page).locator(`[data-key="${editor.key}"]`)).toContainText('In VS Code');
+  const liveRow = page.getByTestId('active-list').locator(`[data-key="${live.key}"]`);
+  await expect(liveRow).toContainText('Live in VS Code');
+  await expect(page.locator(`[data-key="${live.key}"]`)).toHaveCount(1);
+
+  // The keyboard opens a row.
+  await terminalRow.getByRole('link').focus();
+  await page.keyboard.press('Enter');
+  const panel = page.getByTestId('outside-panel');
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('Tune the leave form - demo-app');
+  await expect(panel).toContainText('Please do this: Tune the leave form.');
+  await expect(panel).toContainText('Finished the work for Tune the leave form.');
+  await expect(panel.locator('textarea')).toHaveCount(0);
+  await expect(page.getByLabel('Message to the lead agent')).toHaveCount(0);
+
+  const out = process.env.ACC_SCREENS_DIR ?? '/tmp/acc-screens';
+  mkdirSync(out, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(400);
+    await expectAccessible(page, `Home with an outside conversation in ${scheme} mode`);
+    await page.screenshot({ path: `${out}/home-outside-${scheme}.png` });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // The button reveals the form, and the focus moves into it.
+  await panel.getByTestId('outside-continue').focus();
+  await page.keyboard.press('Enter');
+  await expect(panel.getByTestId('continue-go')).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: /First message/ })).toBeFocused();
+  await expectAccessible(page, 'The outside continue form');
+  await page.screenshot({ path: `${out}/home-outside-continue.png` });
+
+  // A live conversation says why it counts as live.
+  await liveRow.getByRole('link').click();
+  await expect(panel.getByTestId('outside-live')).toContainText('The conversation record changed');
+  await page.screenshot({ path: `${out}/home-outside-live.png` });
+
+  // A narrow window has no sideways scroll.
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect(panel).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await expectAccessible(page, 'An outside conversation on a phone');
+  await page.screenshot({ path: `${out}/home-outside-phone.png`, fullPage: true });
+});
+
+test('Continuing an outside conversation from Home opens it in ACC and moves the focus there', async ({ page, request }) => {
+  const o = await seedOutside(request, { title: 'Tidy the holiday list', entrypoint: 'claude-vscode' });
+  await page.goto(`/?outside=${encodeURIComponent(`${o.pid}:host:${o.sessionId}`)}`);
+  const panel = page.getByTestId('outside-panel');
+  await panel.getByTestId('outside-continue').click();
+  await panel.getByTestId('continue-go').press('Enter');
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat).toContainText('Finished the work for Tidy the holiday list.');
+  await expect(chat.getByRole('heading', { level: 2 })).toBeFocused();
+  await expect(page.locator(`[data-key="${o.key}"]`)).toHaveCount(0);
+
+  // Back returns to the record, which now links to its ACC conversation and offers no second copy.
+  const continued = page.url();
+  await page.goBack();
+  await expect(panel.getByRole('link', { name: 'Open the conversation in ACC' })).toBeVisible();
+  await expect(panel.getByTestId('outside-continue')).toHaveCount(0);
+  await panel.getByRole('link', { name: 'Open the conversation in ACC' }).click();
+  await expect(page).toHaveURL(continued);
+});
+
+test('A prompt from an outside conversation puts its row under Needs you', async ({ page, request }) => {
+  const o = await seedOutside(request, { title: 'Update the badge export', entrypoint: 'claude-vscode' });
+  const { secret } = (await (await request.get('/api/hook/install/host/files/permission-hook.json')).json()) as { secret: string };
+  const r = await request.post('/api/hook/v1/prompts', {
+    headers: { 'x-acc-hook-secret': secret },
+    data: { hookVersion: 1, location: 'host', hostname: 'example-laptop', sessionId: o.sessionId, cwd: DEMO_HOST, toolName: 'Bash', toolInput: { command: 'npm run lint' } },
+  });
+  expect(r.status(), await r.text()).toBe(201);
+  await page.goto('/');
+  const row = page.getByTestId('needs-you-list').locator(`[data-key="${o.key}"]`);
+  await expect(row).toContainText('Update the badge export - demo-app');
+  await expect(page.locator(`[data-key="${o.key}"]`)).toHaveCount(1);
+  await row.getByRole('link').click();
+  const panel = page.getByTestId('outside-panel');
+  await expect(panel.getByTestId('alert-card')).toContainText('npm run lint');
+  await expect(panel).toContainText('Finished the work for Update the badge export.');
+  await expectAccessible(page, 'An outside conversation with a prompt');
 });

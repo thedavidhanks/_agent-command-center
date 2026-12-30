@@ -3,6 +3,7 @@
 // address holds the selection, so Back and a shared link both work.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { countsLabel, needsAction, type Alert } from '../../shared/alerts';
+import type { OutsideSummary } from '../../shared/history';
 import type { ConversationSummaries, ConversationSummary } from '../../shared/sessions';
 import type { Task } from '../../shared/tasks';
 import type { Project } from '../../shared/types';
@@ -11,6 +12,7 @@ import { api, subscribeEvents } from '../api';
 import { AlertCard, isPrompt, KIND_LABEL, KIND_TONE } from '../components/AlertCard';
 import { KeyboardIcon } from '../components/icons';
 import { NewConversation } from '../components/NewConversation';
+import { OutsidePanel } from '../components/OutsidePanel';
 import type { PromptHandle } from '../components/PromptAnswer';
 import { ChatPanel, UsageRow } from '../components/SessionPanels';
 import { plural, waited } from '../lib/format';
@@ -20,6 +22,9 @@ import {
   conversationKey,
   conversationOf,
   itemHref,
+  outsideKey,
+  outsideOf,
+  outsideWord,
   parseSelection,
   selectionHref,
   topicOf,
@@ -31,6 +36,7 @@ import { Link, navigate, useNavigationCount, useSearch } from '../router';
 import { sessionsApi } from '../sessions/api';
 import { clearFirstMessage, peekFirstMessage } from '../sessions/first-message';
 import { useTaskSessions } from '../sessions/useTaskSessions';
+import { historyApi } from '../review-api';
 import { tasksApi } from '../tasks-api';
 
 const STATE_WORD: Record<ConversationSummary['state'], string> = {
@@ -97,6 +103,65 @@ function useSummaries(expanded: ReadonlySet<number>) {
   return { data, finished, error };
 }
 
+/** Events that can change the outside list: a prompt from the hook, or a continued conversation. */
+const OUTSIDE_EVENTS = /^(hello|prompt\.|alert\.|conversation\.(created|history_imported))/;
+/** Outside records change without an event, so the list also reloads on a timer. */
+const OUTSIDE_POLL_MS = 30_000;
+
+/** Loads the recent outside conversations (spec section 6.16, item 1.7). A failure leaves the rest of Home working. */
+function useOutside() {
+  const [list, setList] = useState<OutsideSummary[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    let busy = false;
+    // A reload asked for during a load runs right after it, so no event is lost.
+    let again = false;
+    const load = () => {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      again = false;
+      historyApi
+        .recent()
+        .then(
+          (d) => {
+            if (!current) return;
+            setList(d.conversations);
+            setError(null);
+          },
+          (e: Error) => current && setError(`ACC could not load the conversations from VS Code and the terminal: ${e.message}`),
+        )
+        .finally(() => {
+          busy = false;
+          if (again && current) load();
+        });
+    };
+    load();
+    const poll = setInterval(load, OUTSIDE_POLL_MS);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = subscribeEvents((e) => {
+      if (timer || !OUTSIDE_EVENTS.test(e.type)) return;
+      timer = setTimeout(() => {
+        timer = null;
+        load();
+      }, RELOAD_MS);
+    });
+    return () => {
+      current = false;
+      clearInterval(poll);
+      stop();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+  return { outside: list, outsideError: error };
+}
+
+/** The topic of an outside conversation: its title, else its first prompt. */
+const outsideTopic = (o: Pick<OutsideSummary, 'title' | 'firstPrompt'>): string => o.title ?? o.firstPrompt?.split('\n')[0]?.slice(0, 120) ?? 'Conversation without a prompt';
+
 function Row({ item, all, projectName, current, onOpen, rowRef, onFocus }: {
   item: HomeItem;
   all: ConversationSummary[];
@@ -107,10 +172,11 @@ function Row({ item, all, projectName, current, onOpen, rowRef, onFocus }: {
   onFocus: () => void;
 }) {
   const c = item.type === 'conversation' ? item.conversation : null;
+  const o = item.type === 'outside' ? item.entry : null;
   const alert = item.type === 'alert' ? item.alert : (item.alerts[0] ?? null);
-  const topic = c ? topicOf(c, all) : alert!.title;
-  const tone = alert ? KIND_TONE[alert.kind] : STATE_TONE[c!.state];
-  const word = alert ? KIND_LABEL[alert.kind] : STATE_WORD[c!.state];
+  const topic = c ? topicOf(c, all) : o ? outsideTopic(o) : alert!.title;
+  const tone = alert ? KIND_TONE[alert.kind] : o ? (o.live ? 'done' : 'neutral') : STATE_TONE[c!.state];
+  const word = alert ? KIND_LABEL[alert.kind] : o ? outsideWord(o) : STATE_WORD[c!.state];
   let summary = alert?.body ?? '';
   let who = '';
   let question: string | null = null;
@@ -119,8 +185,11 @@ function Row({ item, all, projectName, current, onOpen, rowRef, onFocus }: {
     summary = c.latest?.text ?? 'No messages yet.';
     who = c.latest ? WHO[c.latest.who] : '';
     question = c.question;
+  } else if (o && !alert) {
+    summary = o.latest?.text ?? o.firstPrompt ?? 'No messages yet.';
+    who = o.latest ? WHO[o.latest.who] : '';
   }
-  const since = alert ? alert.createdAt : c!.lastActivityAt;
+  const since = alert ? alert.createdAt : o ? o.updatedAt : c!.lastActivityAt;
   return (
     <li className={`home-row${current ? ' is-current' : ''}`} data-testid="home-row" data-key={item.key}>
       <Link to={itemHref(item)} className="home-row-link" aria-current={current ? 'true' : undefined} ref={rowRef} onClick={onOpen} onFocus={onFocus}>
@@ -215,6 +284,7 @@ export function HomePage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const { data, finished, error: listError } = useSummaries(expanded);
+  const { outside, outsideError } = useOutside();
   const [error, setError] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   /** The first item that needed Dave when the page opened. It shows until Dave picks something. */
@@ -254,7 +324,7 @@ export function HomePage() {
 
   const names = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const conversations = useMemo(() => data?.conversations ?? [], [data]);
-  const home = useMemo(() => buildHome(list, conversations, data?.finishedCounts, names), [list, conversations, data, names]);
+  const home = useMemo(() => buildHome(list, conversations, data?.finishedCounts, names, outside), [list, conversations, data, names, outside]);
   const ready = loaded && data !== null;
   const allAlerts = useMemo(() => [...list.needYou, ...list.later, ...list.review], [list]);
 
@@ -266,9 +336,19 @@ export function HomePage() {
     if (raw?.type !== 'alert') return raw;
     const alert = allAlerts.find((a) => a.id === raw.id);
     const owner = alert && conversationOf(alert, conversations);
-    return owner ? { type: 'conversation', id: owner.id } : raw;
-  }, [raw, allAlerts, conversations]);
-  const openKey = selection?.type === 'conversation' ? conversationKey(selection.id) : selection?.type === 'alert' ? alertKey(selection.id) : null;
+    if (owner) return { type: 'conversation', id: owner.id };
+    const away = alert && outsideOf(alert, outside);
+    return away ? { type: 'outside', projectId: away.projectId, source: away.source, sessionId: away.sessionId } : raw;
+  }, [raw, allAlerts, conversations, outside]);
+  const openKey =
+    selection?.type === 'conversation'
+      ? conversationKey(selection.id)
+      : selection?.type === 'alert'
+        ? alertKey(selection.id)
+        : selection?.type === 'outside'
+          ? outsideKey(selection)
+          : null;
+  const shownOutside = selection?.type === 'outside' ? (outside.find((o) => outsideKey(o) === openKey) ?? null) : null;
 
   useEffect(() => {
     if (autoDone.current || !ready) return;
@@ -299,9 +379,13 @@ export function HomePage() {
 
   const openAlerts = useMemo(() => {
     if (selection?.type === 'alert') return allAlerts.filter((a) => a.id === selection.id);
+    if (selection?.type === 'outside') return allAlerts.filter((a) => {
+      const o = outsideOf(a, outside);
+      return o !== null && outsideKey(o) === openKey;
+    });
     if (!shown) return [];
     return allAlerts.filter((a) => conversationOf(a, known ? conversations : [...conversations, shown])?.id === shown.id);
-  }, [selection, shown, known, allAlerts, conversations]);
+  }, [selection, shown, known, allAlerts, conversations, outside, openKey]);
   const nextItems = home.needsYou.filter((i) => i.key !== openKey);
 
   // ---- The visible rows, in order --------------------------------------------------
@@ -384,7 +468,7 @@ export function HomePage() {
         if (!leaving || !fresh) return;
         // Another alert of the same conversation keeps it open.
         if (openAlerts.some((a) => a.id !== alert.id && fresh.needYou.some((x) => x.id === a.id))) return;
-        const rest = buildHome(fresh, conversations);
+        const rest = buildHome(fresh, conversations, {}, new Map(), outside);
         // Reading results is its own round, so it never jumps to an item that needs an answer.
         const next = (needsAction(alert) ? rest.needsYou : rest.review).find((i) => i.key !== openKey);
         if (next) open(next);
@@ -484,7 +568,11 @@ export function HomePage() {
 
   // ---- The page ------------------------------------------------------------------------
   const projectName = (item: HomeItem) =>
-    item.type === 'conversation' ? item.conversation.projectName : item.alert.projectId !== null ? (names.get(item.alert.projectId) ?? null) : null;
+    item.type === 'conversation'
+      ? item.conversation.projectName
+      : item.type === 'outside'
+        ? item.entry.projectName
+        : item.alert.projectId !== null ? (names.get(item.alert.projectId) ?? null) : null;
   const row = (item: HomeItem) => (
     <Row
       key={item.key}
@@ -572,6 +660,33 @@ export function HomePage() {
         );
       }
       if (missing !== selection.id) return <p className="panel muted">Loading the conversation…</p>;
+    }
+    if (selection?.type === 'outside') {
+      return (
+        <OutsidePanel
+          key={openKey}
+          projectId={selection.projectId}
+          source={selection.source}
+          sessionId={selection.sessionId}
+          summary={shownOutside}
+          title={(e) => (e ? <PanelTitle topic={outsideTopic(e)} project={e.projectName} /> : 'Outside conversation')}
+          tools={
+            <>
+              <Link className="btn btn-sm btn-quiet" to={`/projects/${selection.projectId}`}>
+                Open the project
+              </Link>
+              {next}
+              {back}
+            </>
+          }
+          alerts={cards.length > 0 && <div className="chat-alerts">{cards}</div>}
+          onContinued={(id) => {
+            // The button that had the focus leaves with this panel, so the new conversation's heading takes it.
+            pendingFocus.current = 'panel';
+            navigate(selectionHref({ type: 'conversation', id }));
+          }}
+        />
+      );
     }
     if (selection?.type === 'alert' && cards.length > 0) {
       return (
@@ -673,9 +788,9 @@ export function HomePage() {
             </dl>
           </div>
         )}
-        {(error ?? listError) && (
+        {(error ?? listError ?? outsideError) && (
           <p role="alert" className="error">
-            {error ?? listError}
+            {error ?? listError ?? outsideError}
           </p>
         )}
         {!ready ? (
