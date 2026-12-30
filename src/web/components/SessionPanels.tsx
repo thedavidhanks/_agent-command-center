@@ -133,7 +133,8 @@ function WentWrong({ messageId }: { messageId: number }) {
   );
 }
 
-function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean; target: boolean }) {
+/** One entry of the chat log. Home's read-only outside transcript uses it too. */
+export function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: boolean; target: boolean }) {
   const flag = canFlag ? <WentWrong messageId={entry.messageId} /> : null;
   const mark = target ? ' is-target' : '';
   const attrs = { 'data-message-id': entry.messageId, 'data-entry-key': entry.key };

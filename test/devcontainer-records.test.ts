@@ -159,6 +159,18 @@ describe('dev container record mirror', () => {
     expect(cached()).toEqual([SESSION_A, SESSION_B].map((s) => `${s}.jsonl`).sort());
   });
 
+  it('lets a caller accept an older copy', async () => {
+    write(SESSION_A);
+    const p = project(`${HOST_ROOT}\\demo`);
+    await mirror.refresh(p);
+    clock += 60_000;
+    await mirror.refresh(p, { wait: true, maxAgeMs: 120_000 });
+    expect(cps()).toBe(1);
+    clock += 60_000;
+    await mirror.refresh(p, { wait: true, maxAgeMs: 120_000 });
+    expect(cps()).toBe(2);
+  });
+
   it('waits only for the first copy and refreshes an existing copy in the background', async () => {
     write(SESSION_A);
     const p = project(`${HOST_ROOT}\\demo`);

@@ -1184,9 +1184,8 @@ that the Settings page let him change the default provider later.
    starts. ACC only reads the volume. The project page then lists those
    conversations too, and continuing one works as in item 3a. Dave asked for
    this on 2026-12-30, after the bcc-rentals-admin conversations from VS
-   Code did not show in ACC. On the same day, Dave decided that Home keeps
-   showing outside conversations only through their prompts. The project
-   page and the Conversations page list them.
+   Code did not show in ACC. Later that day, Dave asked that Home list
+   outside conversations too (section 6.16, item 1.7).
 4. Before continuing a conversation, the app checks whether it is still live
    as an outside session. A conversation is live when its hook is waiting or
    its record changed in the last 10 minutes. If it is live, the app warns
@@ -1273,8 +1272,29 @@ builder runs that skill when building the front end.
       dropdown lists with labels, which took more space.
    6. **New conversation** starts work from Home. Dave picks a project, and
       then a new task, an open task, or no task.
-   7. For a prompt from an outside session, the right panel shows only the
-      prompt and its reason, because ACC does not hold that conversation.
+   7. Home also lists outside conversations, which come from VS Code or the
+      terminal (section 6.15). Dave asked for this on 2026-12-30, after he
+      could not find his bcc-rentals-admin conversations on Home. He decided
+      these rules the same day:
+      1. Home lists each outside conversation whose record changed in the
+         last 7 days. Older ones stay on the project page.
+      2. Outside conversations follow the same group order as ACC's own. An
+         open outside prompt puts its conversation under "Needs you", or
+         under "Later" when Dave postponed the prompt. A live conversation
+         (section 6.15, item 4) goes under "Active". The rest sit in their
+         project's group, sorted by time together with ACC's conversations.
+      3. The row's state word says where the conversation runs, such as "In
+         VS Code" or "Live in the terminal". Its text is the newest typed
+         prompt or agent text in the record.
+      4. The right panel shows the whole conversation, read-only, with its
+         open prompts. Dave can't send a message there. A **Continue in ACC**
+         button brings the conversation into ACC as in section 6.15, items 3
+         and 3a, and the panel then opens it as an ACC conversation.
+      5. A conversation that Dave already continued in ACC is left out,
+         because its ACC conversation shows instead.
+
+      Before 2026-12-30, the right panel showed only the prompt and its
+      reason for a prompt from an outside session.
    8. A narrow window shows either the list or the conversation, with a "Back
       to the list" link.
 

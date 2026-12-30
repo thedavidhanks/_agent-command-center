@@ -2,7 +2,7 @@
 // browser share (spec section 6.15). This file also adds the history events
 // to the event bus.
 
-import type { Conversation } from './sessions.js';
+import type { Conversation, ConversationMessage } from './sessions.js';
 
 /**
  * Where a listed conversation record lives.
@@ -45,6 +45,31 @@ export interface HistoryEntry {
    * projects apart, so the list may show another project's conversation.
    */
   sharedPath: boolean;
+}
+
+/** An outside conversation on Home (spec section 6.16, item 1.7). */
+export interface OutsideSummary extends HistoryEntry {
+  projectId: number;
+  projectName: string;
+  /** The newest typed prompt or agent text in the record, cut to length. */
+  latest: { who: 'dave' | 'agent'; text: string } | null;
+  /** Open outside prompts of this session. Their alerts put the row under "Needs you". */
+  openPromptIds: number[];
+}
+
+export interface OutsideList {
+  /** How far back the list reaches. */
+  days: number;
+  conversations: OutsideSummary[];
+}
+
+/** One outside conversation's messages, read-only (spec section 6.16, item 1.7). */
+export interface OutsideTranscript {
+  entry: OutsideSummary;
+  /** The messages in the same form as stored ones, so the chat renders them alike. Each ID is the byte offset of its line plus one, so it stays the same as the record grows. */
+  messages: ConversationMessage[];
+  /** True when ACC left out older messages of a very long record. */
+  truncated: boolean;
 }
 
 export interface HistoryList {

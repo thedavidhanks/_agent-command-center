@@ -248,6 +248,26 @@
 .home-main #chat-title:focus-visible {
   outline-offset: 2px;
 }
+/* An outside conversation on Home: a note, the read-only log, and the continue step (spec 6.16, item 1.7). */
+.outside-note,
+.outside-continue {
+  flex: none;
+}
+/* The note only informs, so it uses the quiet panel colors and not the warning ones. */
+.outside-note {
+  border-color: var(--line);
+  background: var(--panel-2);
+}
+.outside-note .hint {
+  margin: 0;
+}
+.outside-note ul {
+  padding-left: 1.1rem;
+}
+.outside-continue {
+  max-height: 50vh;
+  overflow-y: auto;
+}
 .chat-alerts {
   flex: 0 1 auto;
   min-height: 8rem;
