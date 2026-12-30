@@ -1071,9 +1071,59 @@ its branch.
     no branch.
 11. When Dave marks a task done, ACC offers to remove the worktree. ACC
     warns Dave first if the branch has commits that no remote holds. ACC
-    never deletes the branch itself and never pushes it.
+    never pushes the branch. ACC never deletes the branch either, except an
+    empty one under items 13 to 18.
 12. Worktrees that helper agents create on their own are not ACC tasks. The
     task page lists them so Dave can see them.
+
+#### Removing empty worktrees
+
+Dave decided on 2026-12-30 that a conversation works in its own worktree from
+its first message, and that ACC removes the worktree and its branch later if
+the agent changed nothing. The alternative was to start in the main checkout
+and create the worktree at the first edit. Dave rejected it for two reasons.
+ACC can't reliably detect a shell command that edits a file, and moving a
+running agent to another folder can lose its context.
+
+13. ACC removes a task's worktree and its branch without asking when Dave
+    marks the task done, or when the task has had no activity for 7 days. It
+    does so only when every check in item 14 passes.
+14. ACC makes these checks:
+    1. ACC created the branch itself for this task. ACC records this when
+       the task starts, together with the commit that the branch started
+       from. A task from before this rule has no such record, so ACC never
+       removes its branch.
+    2. The branch still points at the commit that it started from.
+    3. The worktree still has that branch checked out, and git reports no
+       changed, staged, or untracked file in it.
+    4. No conversation of the task is running, is waiting for Dave, or is
+       in VS Code.
+
+    A worktree that someone created inside this one also protects it. Git
+    ignores that folder, but it can hold work of its own.
+
+    Ignored files, such as `node_modules` or `.env`, do not protect a
+    worktree. Dave decided on 2026-12-30 that ACC deletes them together with
+    a worktree that is not in use.
+15. If a check fails, or if ACC can't complete a check, ACC keeps both the
+    worktree and the branch. Marking the task done then offers the removal in
+    item 11, as before.
+16. ACC deletes the branch only if it still points at the recorded commit at
+    that moment. Git makes that comparison and the deletion in one step. ACC
+    never deletes a branch on a remote.
+17. The 7-day rule does not change the task's status. The task and its
+    conversations stay in their lists. The task page says that ACC removed
+    the empty worktree, and when.
+18. When Dave sends a message in such a task, ACC first creates the worktree
+    again. It uses the same folder and the same branch name, so Claude Code
+    finds the same session. The branch starts from the base branch's current
+    commit, and ACC records that commit as the new start. A note in the
+    conversation says that the files may be newer than the ones the agent
+    read. If the folder exists by then, or if a branch with that name holds
+    another commit, ACC sends nothing and says why.
+18a. ACC records the removal before it deletes anything. If ACC stops halfway,
+    the next message finishes the work. The agent never falls back to the main
+    checkout because of a cleanup.
 
 #### Changed files
 
@@ -1270,8 +1320,34 @@ builder runs that skill when building the front end.
       Each button opens a menu that flies out from it, as in Claude Code's VS
       Code panel. Dave decided this on 2026-12-29. The menus replace two
       dropdown lists with labels, which took more space.
-   6. **New conversation** starts work from Home. Dave picks a project, and
-      then a new task, an open task, or no task.
+   6. **New conversation** starts work from Home in one step. Dave asked for
+      this on 2026-12-30 and approved the design the same day.
+      1. The panel shows a project list, a prompt box, and a **Start**
+         button. Dave types only the prompt.
+      2. **Start** creates a task with its own branch and worktree (section
+         6.13), sends the prompt as the first message, and opens the
+         conversation in the same panel. ACC makes the task's name from the
+         prompt's first sentence, without a Claude call. The branch name
+         comes from the task's name.
+      3. A line above the button names the branch and the folder that Start
+         will create. It also says when Start changes the repo's git config.
+         Pressing Start is Dave's approval under anti-goal 2.
+      4. A visible **Work in the main checkout** option starts a
+         conversation without a task, a branch, or a worktree. It suits a
+         question about uncommitted work or ignored files, which a new
+         worktree does not have. The panel names the branch that is checked
+         out there and says that the agent can still edit those files.
+      5. In a project without git, the agent works in the project folder, so
+         the panel hides that option and says so.
+      6. A folded **More options** row holds the other ways to start. Dave
+         can continue in an open task there, or open the full form from
+         section 6.13 to set a branch, a base, done criteria, an Asana task,
+         or a GitHub issue. The prompt text carries over into the form's
+         description.
+      7. If Start fails, the prompt stays in the box and the panel says what
+         failed. If the task was created before the failure, the panel says
+         so, and pressing Start again uses that task instead of creating a
+         second one.
    7. Home also lists outside conversations, which come from VS Code or the
       terminal (section 6.15). Dave asked for this on 2026-12-30, after he
       could not find his bcc-rentals-admin conversations on Home. He decided
@@ -1974,6 +2050,25 @@ An agent built and tested the dev container on the Windows desktop.
       last words. A prompt from a helper shows that helper's last words.
     - A prompt from an outside session inside a dev container shows the
       agent's last words from its transcript.
+11. **One-step conversations and empty worktrees.** Dave approved this design
+    on 2026-12-30 (section 6.13, items 13 to 18, and section 6.16, item 1.6).
+    It is built on the `one-step-conversation` branch.
+    - Dave picks a project on Home, types a prompt, and presses Start. The
+      conversation opens in the same panel, and its agent works in a new
+      worktree.
+    - With "Work in the main checkout", the agent works in the main checkout,
+      and ACC creates no task, branch, or worktree.
+    - A failed Start keeps the prompt, and a second Start creates no second
+      task.
+    - Marking a task done removes its empty worktree and branch. A task that
+      is idle for 7 days loses them too.
+    - ACC keeps the worktree and the branch in each of these cases: a changed
+      file, an untracked file, a new commit, a branch that ACC did not
+      create, and a conversation that is in VS Code.
+    - ACC removes an otherwise empty worktree that holds ignored files.
+    - A message in a cleaned-up task recreates the worktree at the same path.
+      The agent then recalls something from before the cleanup. A live test
+      proves this.
 
 ## 9. Stack
 
@@ -2143,7 +2238,8 @@ These are proposals. Dave can overturn any of them.
 25. Task worktrees live at `.claude/worktrees/<branch>`, and branch names
     follow `issue-<number>-<short-title>`.
 26. ACC offers to remove a done task's worktree, but it never deletes the
-    branch.
+    branch. Dave approved one exception on 2026-12-30, for an empty branch
+    that ACC created (section 6.13, items 13 to 18).
 27. A task can choose "work in the main checkout."
 28. The VS Code handoff ends ACC's process before VS Code resumes the
     session, and ACC resumes the same session ID when the conversation
@@ -2669,3 +2765,15 @@ which names the work that added it.
      again. Only the first copy holds up the list. Later copies run in the
      background, so the list may lag the container by one refresh. These are
      the builder's calls. Dave has not decided on them.
+153. Section 6.13, item 18, starts a recreated branch from the base branch's
+     current commit instead of the old one. This is the builder's call. Dave
+     has not decided on it.
+154. Section 6.13, items 13 to 18, cover every task whose branch ACC creates
+     from now on, not only the tasks that start from Home. ACC looks for
+     idle tasks once an hour. It does not start a stopped container to check
+     a volume project, so that check waits until the container runs. These
+     are the builder's calls. Dave has not decided on them.
+155. Section 6.16, item 1.6, preselects the project that Dave last started a
+     conversation in. "Work in the main checkout" creates no task, so a
+     quick question leaves no open task behind. These are the builder's
+     calls. Dave has not decided on them.

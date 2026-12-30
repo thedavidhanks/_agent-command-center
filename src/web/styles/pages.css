@@ -296,6 +296,15 @@
   flex-direction: column;
   gap: var(--s-4);
 }
+.start-now {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.start-now .field {
+  margin-top: 0;
+}
 .usage-row {
   border-block: 1px solid var(--line);
   font-size: var(--fs-sm);

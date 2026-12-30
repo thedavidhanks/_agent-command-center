@@ -36,6 +36,8 @@ export interface Task {
   /** True when git stores the worktree's links as relative paths (spec section 6.13, item 8). */
   worktreeRelative: boolean;
   worktreeRemovedAt: string | null;
+  /** When ACC removed the task's empty worktree and branch. The next message recreates them (spec section 6.13, items 13 to 18). */
+  branchRemovedAt: string | null;
   /** The git version of the runtime that decided relative or absolute paths. */
   runtimeGitVersion: string | null;
   /** A model pin overrides the model rules (spec section 6.20, item 11). */
@@ -190,5 +192,6 @@ declare module './events.js' {
     'task.created': { taskId: number; projectId: number };
     'task.updated': { taskId: number; projectId: number; status: TaskStatus };
     'task.worktree_removed': { taskId: number; projectId: number };
+    'task.worktree_restored': { taskId: number; projectId: number };
   }
 }
