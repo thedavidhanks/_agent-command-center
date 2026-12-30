@@ -923,7 +923,11 @@ These findings come from Docker client 29.10.2 against Docker Desktop 29.8.1 on 
    `asanaUrl`, or `status` (`active` or `waiting`).
 9. `POST /api/tasks/:id/done` marks the task done. It reports commits that no remote holds.
 10. `GET /api/tasks/:id/done-report` returns the same report without a change.
-11. `POST /api/tasks/:id/worktree/remove` with `{"confirm": true}` removes a done task's
+11. `POST /api/tasks/:id/done` also removes the task's worktree and branch when the
+    agent changed nothing and the task is not in use (spec section 6.13, items 13 to
+    18). `src/server/tasks/empty-worktrees.ts` makes the same check once an hour for
+    tasks that were idle for 7 days. The next message recreates both.
+    `POST /api/tasks/:id/worktree/remove` with `{"confirm": true}` removes a done task's
     clean worktree. It never deletes the branch and never pushes.
 12. `GET /api/tasks/:id/changes` lists changed files against the base. It compares from the
     merge base and includes uncommitted work in the task's folder.

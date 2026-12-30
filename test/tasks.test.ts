@@ -533,6 +533,10 @@ describe('task API', () => {
   it('marks done and removes the worktree only with confirmation', async () => {
     const e = await setup();
     const { task } = await startTask(e, { name: 'Finish' });
+    // ACC removes an empty worktree by itself, so this one holds a pushed commit.
+    const wt = path.join(e.projDir, '.claude', 'worktrees', 'finish');
+    e.g.commit(wt, 'work', { 'a.txt': 'a' });
+    e.g.git(wt, 'push', '-q', 'origin', 'finish');
     const done = await e.app.inject({ method: 'POST', url: `/api/tasks/${task.id}/done` });
     expect(done.json()).toMatchObject({ canRemoveWorktree: true, unpushed: { count: 0 } });
     const report = await e.app.inject({ method: 'GET', url: `/api/tasks/${task.id}/done-report` });

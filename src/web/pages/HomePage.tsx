@@ -729,6 +729,10 @@ export function HomePage() {
         <NewConversation
           projects={projects}
           projectId={project?.id ?? null}
+          onStarted={(id) => {
+            pendingFocus.current = 'panel';
+            navigate(selectionHref({ type: 'conversation', id }));
+          }}
           tools={
             <>
               {next}

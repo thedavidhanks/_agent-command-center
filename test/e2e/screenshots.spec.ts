@@ -105,7 +105,8 @@ test('capture every page', async ({ page, request, baseURL }) => {
   await shoot(page, 'home-commands');
   await page.getByLabel('Message to the lead agent').fill('');
   await page.goto(`/?new=1&project=${climbing}`);
-  await page.getByTestId('new-conversation').getByLabel('Name').waitFor();
+  await page.getByTestId('new-conversation').getByLabel('Prompt').fill('Show a chart of sessions per week. Use the last 12 weeks.');
+  await page.getByTestId('start-plan').getByText('Start creates the branch').waitFor();
   await shoot(page, 'home-new');
 
   await page.goto('/projects');

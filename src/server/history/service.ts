@@ -447,6 +447,7 @@ export class HistoryService {
 
     try {
       const handle = await this.ensureRuntime(c.projectId);
+      if (c.taskId !== null) await this.o.sessions.prepareWorktree(id, c.taskId, handle);
       const folder = c.cwd ?? handle.workdir;
       const storage = this.storage(handle);
       const sessionId = c.sdkSessionId;
