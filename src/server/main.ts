@@ -49,6 +49,8 @@ async function main(): Promise<void> {
   ctx.trials.start().catch((err: unknown) => app.log.error(err, 'trials start failed'));
   // The readiness checks of an instance whose setup is complete (Phase 8 plan, builder decision 4).
   ctx.setup.start();
+  // Removes the empty worktrees of idle tasks once an hour (spec section 6.13, item 13).
+  ctx.emptyWorktrees.start();
   // Removes sign-in terminal containers that a crash left behind (milestone M21).
   ctx.terminals.sweep().catch((err: unknown) => app.log.error(err, 'terminal sweep failed'));
 }

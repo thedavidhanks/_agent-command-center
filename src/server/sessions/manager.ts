@@ -74,6 +74,8 @@ export type GhTokenFetcher = (handle: RuntimeHandle, login: string) => Promise<{
 export interface TaskLookup {
   workingFolder(taskId: number): { relPath: string; mode: string; worktreeRelative: boolean; worktreeRemoved: boolean };
   setStatus?(taskId: number, status: 'active' | 'waiting' | 'done'): unknown;
+  /** Recreates the empty worktree that ACC removed. Returns whether it did (spec section 6.13, item 18). */
+  restoreWorktree?(taskId: number): Promise<boolean>;
 }
 
 export class SessionError extends Error {
@@ -622,6 +624,22 @@ export class SessionManager {
   }
 
   /**
+   * Ends the idle Claude processes of a task, so that ACC can remove its empty
+   * worktree. Returns false, and ends nothing, while a conversation of the task
+   * runs, waits for Dave, starts, or is in VS Code (spec section 6.13, item
+   * 14.4). The checks and the start of every close run without a pause, so a
+   * message that Dave sends meanwhile starts a new process.
+   */
+  async releaseTask(taskId: number): Promise<boolean> {
+    const mine = this.store.list({ taskId }, (id) => this.isLive(id));
+    if (mine.some((c) => c.state === 'in_vscode' || this.starting.has(c.id)) || this.store.busyInTask(taskId) > 0) return false;
+    const live = [...this.live.values()].filter((l) => l.taskId === taskId);
+    if (live.some((l) => l.helpers.activeCount > 0)) return false;
+    await Promise.all(live.map((l) => this.close(l.conversationId)));
+    return true;
+  }
+
+  /**
    * Moves a conversation into or out of the "in VS Code" state (spec section
    * 6.15, items 6.2 and 9). The history module calls it after it closed the
    * Claude process, and again when Dave brings the conversation back.
@@ -714,6 +732,7 @@ export class SessionManager {
     }
     const binPath = await this.binaries.ensure(handle);
 
+    if (task) await this.prepareWorktree(id, task.id, handle);
     // M5 decides the folder. A removed worktree falls back to the project folder.
     const folder = task ? this.taskFolder(task) : null;
     const cwd = runtimeCwd(handle, folder?.relPath ?? '');
@@ -722,14 +741,6 @@ export class SessionManager {
       // Claude Code finds a session by its folder, so a moved folder starts a new session.
       this.note(id, `The task's folder changed from ${row.cwd} to ${cwd}. ACC starts a new Claude session there.`);
       resumeId = null;
-    }
-    // A worktree with absolute links needs a repair in this runtime (spec 6.13, item 8c).
-    if (folder && folder.mode === 'worktree' && folder.relPath && !folder.worktreeRelative) {
-      try {
-        await this.worktreeRepair(handle, cwd);
-      } catch (err) {
-        this.note(id, `ACC could not run git worktree repair in ${cwd}: ${errorText(err)}`);
-      }
     }
 
     // GitHub token and commit identity (spec section 6.10, item 3).
@@ -1124,6 +1135,29 @@ export class SessionManager {
     this.o.bus.publish('conversation.helpers', { conversationId: id, activeHelpers: after });
     if ((before > 0) !== (after > 0)) this.o.broker.setHelpersActive(id, after > 0);
     this.publishUsage(id);
+  }
+
+  /**
+   * Makes a task's worktree ready for a Claude process or for VS Code. It
+   * recreates one that ACC removed, and tells Dave (spec section 6.13, item 18).
+   * It repairs absolute links for this runtime (item 8c).
+   */
+  async prepareWorktree(conversationId: number, taskId: number, handle: RuntimeHandle): Promise<void> {
+    if (await this.o.tasks?.restoreWorktree?.(taskId)) {
+      this.note(
+        conversationId,
+        "ACC created this task's worktree again. ACC had removed it because it was empty. The files may be newer than the ones that the agent read before.",
+      );
+    }
+    const task = this.store.task(taskId);
+    const folder = task && this.taskFolder(task);
+    if (!folder || folder.mode !== 'worktree' || !folder.relPath || folder.worktreeRelative) return;
+    const cwd = runtimeCwd(handle, folder.relPath);
+    try {
+      await this.worktreeRepair(handle, cwd);
+    } catch (err) {
+      this.note(conversationId, `ACC could not run git worktree repair in ${cwd}: ${errorText(err)}`);
+    }
   }
 
   private taskFolder(task: TaskFacts): { relPath: string; mode: string; worktreeRelative: boolean } {

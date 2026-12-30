@@ -18,6 +18,7 @@ import { RuntimeMonitorAdapter, RuntimeTaskAdapter, connectRuntimeEvents } from 
 import { disabledDockerRunner } from './runtime/command.js';
 import { loadPrivateDefaults, privateDefaultsPath, Settings, type PrivateDefaultsFile } from './settings.js';
 import path from 'node:path';
+import { EmptyWorktreeCleaner } from './tasks/empty-worktrees.js';
 import { PromptBroker } from './prompts/broker.js';
 import { VertexPromptExplainer, type PromptExplainer } from './prompts/explainer.js';
 import type { TranscriptRoots } from './prompts/why.js';
@@ -90,6 +91,8 @@ export interface AppContext {
   sessions: SessionManager;
   git: GitService;
   tasks: TaskService;
+  /** Removes the empty worktrees of idle tasks (spec section 6.13, item 13). */
+  emptyWorktrees: EmptyWorktreeCleaner;
   /** The "needs you" list (milestone M4). */
   alerts: AlertService;
   /** Sign-in settings, the auth monitor, and reminders (milestone M4). */
@@ -357,15 +360,25 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
       opts.claudeUserConfigFile !== undefined ? opts.claudeUserConfigFile : path.join(claudeConfigDir, '.claude.json'),
     log: opts.log,
   });
-  const tasks = new TaskService({
+  const taskStore = new TaskStore(db);
+  const tasks: TaskService = new TaskService({
     store,
-    tasks: new TaskStore(db),
+    tasks: taskStore,
     git,
     bus,
     runtimeGit: opts.runtimeGit ?? runtimeTasks,
     issues: new GhIssueSource(opts.commandExecutor ?? runtimeTasks),
     volumeExec: opts.volumeExec ?? opts.commandExecutor ?? runtimeTasks,
     asana,
+    releaseTask: (taskId) => sessions.releaseTask(taskId),
+    log: opts.log,
+  });
+  const emptyWorktrees = new EmptyWorktreeCleaner({
+    tasks,
+    store: taskStore,
+    projects: store,
+    isRunning: async (project) => (await runtime.getHandle(project.id)) !== null,
+    log: opts.log,
   });
   const clock = opts.clock ?? systemClock;
   const alerts = new AlertService({ db, bus, clock, log: opts.log });
@@ -540,7 +553,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
   // Sessions and history share one runtime provider and one docker client.
   const sessionRuntime = opts.sessions?.runtime ?? adaptRuntimeManager(runtime);
   const sessionDocker = opts.sessions?.docker ?? new CliDockerClient();
-  const sessions = new SessionManager({
+  const sessions: SessionManager = new SessionManager({
     db,
     bus,
     settings,
@@ -694,6 +707,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     sessions,
     git,
     tasks,
+    emptyWorktrees,
     alerts,
     auth,
     history,
@@ -715,6 +729,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     push,
     setup,
     async close() {
+      await emptyWorktrees.stop();
       setup.stop();
       await terminals.closeAll();
       hook.stop();

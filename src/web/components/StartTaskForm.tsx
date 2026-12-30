@@ -1,5 +1,5 @@
 // The task start form with its preview (spec sections 6.13, items 2 to 4, and
-// 6.20, item 2). The project page and Home's New conversation share it.
+// 6.20, item 2). The project page shows it, and Home's New conversation opens it from More options.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { AsanaTask } from '../../shared/asana';
 import type { BranchList, GitHubIssue, Task, TaskPreview } from '../../shared/tasks';
@@ -18,9 +18,9 @@ export function startLabel(p: TaskPreview | null): string {
   return 'Start in the project folder';
 }
 
-export function StartTaskForm({ project, onStarted }: { project: Project; onStarted: (t: Task) => void }) {
+export function StartTaskForm({ project, onStarted, initialDescription = '' }: { project: Project; onStarted: (t: Task) => void; initialDescription?: string }) {
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [description, setDescription] = useState(initialDescription);
   const [doneCriteria, setDoneCriteria] = useState('');
   const [mode, setMode] = useState<'worktree' | 'main_checkout'>('worktree');
   const [branch, setBranch] = useState('');

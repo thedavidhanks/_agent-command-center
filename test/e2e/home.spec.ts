@@ -279,12 +279,89 @@ test('A slash lists the commands, and /clear starts a new conversation beside th
   await expect(page.locator(`[data-key="c${id}"]`)).toBeVisible();
 });
 
-test('New conversation starts a task with its own branch, and the chat follows', async ({ page, request }) => {
+test('New conversation starts in one step, in its own worktree', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
   await page.goto('/');
   await page.getByRole('link', { name: 'New conversation' }).click();
   const form = page.getByTestId('new-conversation');
   await form.getByLabel('Project').selectOption({ label: 'climbing-log' });
+  await expect(form.getByTestId('start-now')).toBeDisabled();
+  const n = Date.now() % 100000;
+  await form.getByLabel('Prompt').fill(`Quick task ${n}. Say which files you see.`);
+  await expect(form.getByTestId('start-plan')).toContainText(`Start creates the branch quick-task-${n} from`);
+  await expect(form.getByTestId('start-plan')).toContainText(`.claude/worktrees/quick-task-${n}`);
+  await expectAccessible(page, 'Home with the one-step New conversation');
+  await form.getByLabel('Prompt').press('Enter');
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat).toContainText(`Fake agent received: Quick task ${n}. Say which files you see.`);
+  await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`Quick task ${n} - climbing-log`);
+  const { tasks } = (await (await request.get(`/api/projects/${pid}/tasks`)).json()) as { tasks: { name: string; mode: string }[] };
+  expect(tasks.filter((t) => t.name === `Quick task ${n}`)).toMatchObject([{ mode: 'worktree' }]);
+  // The next one starts empty, in the same project.
+  await page.goto('/?new=1');
+  await expect(form.getByLabel('Project')).toHaveValue(String(pid));
+  await expect(form.getByLabel('Prompt')).toHaveValue('');
+});
+
+test('New conversation works in the main checkout or in an open task', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const open = await startTask(request, pid, 'Open task for a prompt');
+  const count = async () => ((await (await request.get(`/api/projects/${pid}/tasks`)).json()) as { tasks: unknown[] }).tasks.length;
+  const before = await count();
+  const last = async () => {
+    const id = Number(/conversation=(\d+)/.exec(page.url())![1]);
+    return ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { taskId: number | null } }).conversation;
+  };
+  const form = page.getByTestId('new-conversation');
+  await page.goto(`/?new=1&project=${pid}`);
+  await form.getByLabel('Prompt').fill('What did I leave uncommitted?');
+  await form.getByLabel('Work in the main checkout').check();
+  await expect(form.getByTestId('start-plan')).toContainText('no task, branch, or worktree');
+  await form.getByTestId('start-now').click();
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  expect((await last()).taskId).toBeNull();
+
+  await page.goto(`/?new=1&project=${pid}`);
+  await form.getByLabel('Prompt').fill('Carry on.');
+  await form.getByText('More options').click();
+  await form.getByLabel('Continue in an open task').selectOption(String(open.id));
+  await form.getByTestId('start-now').click();
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  expect((await last()).taskId).toBe(open.id);
+  expect(await count()).toBe(before);
+});
+
+test('A failed Start keeps the prompt, and the next Start makes no second task', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const name = `Retry ${Date.now() % 100000}`;
+  await page.goto(`/?new=1&project=${pid}`);
+  const form = page.getByTestId('new-conversation');
+  await page.route('**/api/projects/*/conversations', (r) => r.fulfill({ status: 503, json: { error: 'ACC is shutting down' } }), { times: 1 });
+  await form.getByLabel('Prompt').fill(name);
+  await form.getByTestId('start-now').click();
+  await expect(form.getByRole('alert')).toHaveText('ACC is shutting down');
+  await expect(form.getByLabel('Prompt')).toHaveValue(name);
+  await expect(form.getByTestId('start-plan')).toContainText('creates no second task');
+  // The rule holds after a visit to the full form too.
+  await form.getByText('More options').click();
+  await form.getByRole('button', { name: 'Open the full form' }).click();
+  await form.getByRole('button', { name: 'Back to the short form' }).click();
+  await expect(form.getByTestId('start-plan')).toContainText('creates no second task');
+  await form.getByTestId('start-now').click();
+  await expect(page).toHaveURL(/\?conversation=\d+$/);
+  const { tasks } = (await (await request.get(`/api/projects/${pid}/tasks`)).json()) as { tasks: { name: string }[] };
+  expect(tasks.filter((t) => t.name === name)).toHaveLength(1);
+});
+
+test('The full form takes the prompt along, and the chat follows', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  await page.goto(`/?new=1&project=${pid}`);
+  const form = page.getByTestId('new-conversation');
+  await form.getByLabel('Prompt').fill('Add a grade filter.');
+  await form.getByText('More options').click();
+  await form.getByRole('button', { name: 'Open the full form' }).click();
+  await expect(form.getByLabel('Description')).toHaveValue('Add a grade filter.');
   const name = `Home task ${Date.now() % 100000}`;
   await form.getByLabel('Name').fill(name);
   await expect(form.getByTestId('start-task')).toContainText('Start: create branch home-task-');
@@ -292,7 +369,7 @@ test('New conversation starts a task with its own branch, and the chat follows',
   await expect(page).toHaveURL(new RegExp(`project=${pid}&task=\\d+$`));
   const chat = page.getByTestId('chat-panel');
   await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`New conversation: ${name} - climbing-log`);
-  await expect(chat.getByLabel('Message to the lead agent')).toHaveValue(new RegExp(name));
+  await expect(chat.getByLabel('Message to the lead agent')).toHaveValue(/Add a grade filter/);
   await chat.getByRole('button', { name: 'Start the conversation' }).click();
   await expect(chat).toContainText('Fake agent received');
   await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`${name} - climbing-log`);

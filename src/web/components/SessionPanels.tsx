@@ -211,7 +211,7 @@ export function Entry({ entry, canFlag, target }: { entry: ChatEntry; canFlag: b
 }
 
 /** The permission mode and the model under the message box (spec sections 6.7, item 16, and 6.20, item 11a). */
-function SessionPickers({ s, modelRef }: { s: TaskSessions; modelRef: React.RefObject<HTMLButtonElement | null> }) {
+export function SessionPickers({ s, modelRef }: { s: TaskSessions; modelRef: React.RefObject<HTMLButtonElement | null> }) {
   const { mode, model } = s;
   const notice = mode.notice ?? model.notice;
   const models = s.options.models.some((m) => m.value === model.model) || model.model === null ? s.options.models : [...s.options.models, { value: model.model, label: model.model }];

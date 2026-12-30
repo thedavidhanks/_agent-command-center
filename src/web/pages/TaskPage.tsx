@@ -308,6 +308,11 @@ function DonePanel({ task, onChange }: { task: Task; onChange: () => void }) {
           </button>
         )}
       </div>
+      {task.branchRemovedAt && (
+        <p className="notice" role="status" data-testid="worktree-removed">
+          ACC removed this task&rsquo;s worktree and branch on {new Date(task.branchRemovedAt).toLocaleString()}, because the agent had changed nothing. Your next message creates them again.
+        </p>
+      )}
       {unpushed && (
         <div className="notice" role="status">
           <p>

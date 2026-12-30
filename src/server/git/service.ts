@@ -6,8 +6,10 @@
 //   2. Each ref passes assertRef, and each path passes normalizeRepoPath.
 //   3. User values come after "--", after "--end-of-options", or inside a
 //      "<commit>:<path>" argument that starts with a commit ID.
-//   4. Only worktreeAdd, worktreeRemove, and worktreeRepair write to a repo.
-//      The task service calls them after Dave approves a preview.
+//   4. Only worktreeAdd, worktreeRemove, worktreeRepair, and
+//      deleteBranchAt write to a repo. The task service calls the first three
+//      after Dave approves a preview. It also removes an empty worktree and
+//      its branch, and recreates them (spec section 6.13, items 13 to 18).
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -72,6 +74,8 @@ export interface WorktreeAddOptions {
   createBranch: boolean;
   base: string | null;
   relative: boolean;
+  /** Replaces git's entry of a worktree whose folder is gone. The caller checks both. */
+  replaceMissing?: boolean;
 }
 
 export interface ChangeOptions {
@@ -594,6 +598,7 @@ export class GitService {
       throw new ConflictError('ACC\'s own git is older than 2.48, so it can\'t create a relative-path worktree.');
     }
     const args = ['worktree', 'add'];
+    if (opts.replaceMissing) args.push('--force');
     // The explicit flag overrides a worktree.useRelativePaths setting in any config.
     if (ownGitKnowsFlag) args.push(opts.relative ? '--relative-paths' : '--no-relative-paths');
     if (opts.createBranch) {
@@ -613,7 +618,9 @@ export class GitService {
   async worktreeRemove(repoDir: string, folder: string): Promise<void> {
     if (!path.isAbsolute(folder)) throw new InvalidInputError('The worktree folder must be absolute.');
     try {
-      await this.run(repoDir, ['worktree', 'remove', '--', folder]);
+      // git checks the worktree's status itself, so it needs the filter overrides too. A large node_modules takes a while.
+      const config = await this.filterOverrides(repoDir);
+      await this.run(repoDir, ['worktree', 'remove', '--', folder], { config, timeoutMs: 10 * 60_000 });
     } catch (err) {
       if (err instanceof GitError && /modified or untracked|is dirty|locked/i.test(err.stderr)) {
         throw new ConflictError(
@@ -623,6 +630,19 @@ export class GitService {
       }
       throw err;
     }
+  }
+
+  /**
+   * Deletes a local branch only while it still points at `commit`. Git compares
+   * and deletes in one step (spec section 6.13, item 16). It never touches a
+   * remote.
+   */
+  async deleteBranchAt(repoDir: string, branch: string, commit: string): Promise<void> {
+    assertRef(branch, 'branch');
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new InvalidInputError('The commit ID is not valid.');
+    await this.run(repoDir, ['update-ref', '-d', `refs/heads/${branch}`, commit]);
+    // The branch often has no settings of its own, and leftover ones do no harm.
+    await this.run(repoDir, ['config', '--local', '--remove-section', `branch.${branch}`]).catch(() => {});
   }
 
   /**

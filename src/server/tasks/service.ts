@@ -104,6 +104,13 @@ export interface TaskServiceDeps {
    * and no worktree, as before M22.
    */
   volumeExec?: CommandExecutor;
+  /**
+   * Ends the idle Claude processes of a task's conversations. Returns false,
+   * and ends nothing, while the task is in use (spec section 6.13, item 14.4).
+   * Without it, ACC removes no worktree on its own.
+   */
+  releaseTask?: (taskId: number) => Promise<boolean>;
+  log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
 interface Plan {
@@ -498,7 +505,11 @@ export class TaskService {
         actions.push("This repo already uses relative worktrees, so the runtime's older git can't work in it.");
       }
     }
-    actions.push('ACC never pushes the branch and never deletes it.');
+    actions.push(
+      branchExists
+        ? 'ACC never pushes the branch and never deletes it.'
+        : 'ACC never pushes the branch. ACC removes the worktree and the branch later only if the agent changed nothing.',
+    );
 
     return finish(
       'worktree',
@@ -534,6 +545,9 @@ export class TaskService {
         });
       }
 
+      const branchStartCommit =
+        p.mode === 'worktree' && plan.createBranch ? await this.gitFor(project).resolveCommit(plan.projectDir, `refs/heads/${p.branch!}`) : null;
+
       const issue = cleanIssue(input.issue);
       const asanaTask = plan.asanaTask;
       const task = this.deps.tasks.insert({
@@ -555,6 +569,7 @@ export class TaskService {
         worktreeRelative: p.mode === 'worktree' && p.relativePaths,
         runtimeGitVersion: plan.runtimeGitVersion,
         modelPin: cleanModelPin(input.modelPin),
+        branchStartCommit,
       });
       this.deps.bus.publish('task.created', { taskId: task.id, projectId });
       return task;
@@ -604,11 +619,13 @@ export class TaskService {
   /**
    * Marks the task done (spec section 6.13, item 11). It reports commits that
    * no remote holds, so the page can warn before it offers worktree removal.
+   * An empty worktree and its branch go away first (item 13).
    */
   async markDone(taskId: number): Promise<TaskDoneReport> {
     this.task(taskId);
-    const task = this.update(taskId, { status: 'done' });
-    return this.doneReport(task);
+    this.update(taskId, { status: 'done' });
+    await this.removeIfEmpty(taskId);
+    return this.doneReport(this.task(taskId));
   }
 
   async doneReport(task: Task): Promise<TaskDoneReport> {
@@ -653,6 +670,122 @@ export class TaskService {
       const updated = this.deps.tasks.patch(taskId, { worktreeRemovedAt: new Date().toISOString() })!;
       this.deps.bus.publish('task.worktree_removed', { taskId, projectId: project.id });
       return this.doneReport(updated);
+    });
+  }
+
+  // ---- Empty worktrees (spec section 6.13, items 13 to 18) -------------------
+
+  /**
+   * Removes the task's worktree and branch when the agent changed nothing and
+   * the task is not in use. Ignored files don't protect a worktree. It keeps
+   * both when a check fails or can't finish, and it returns whether it removed
+   * them.
+   */
+  async removeIfEmpty(taskId: number): Promise<boolean> {
+    const start = this.deps.tasks.branchStartCommit(taskId);
+    const release = this.deps.releaseTask;
+    if (!start || !release) return false;
+    const { projectId } = this.task(taskId);
+    try {
+      return await this.withProjectLock(projectId, async () => {
+        const task = this.task(taskId);
+        const project = this.project(projectId);
+        const abs = this.worktreeAbs(project, task);
+        const branch = task.branch;
+        if (!abs || !branch || !(await this.worktreeExists(project, task))) return false;
+        // The release comes first, so no agent works while ACC checks and repairs.
+        if (!(await release(taskId))) return false;
+        const git = this.gitFor(project);
+        const dir = project.containerPath;
+        if (!task.worktreeRelative) await git.worktreeRepair(dir, [abs]);
+        const isEmpty = async () => {
+          const cur = await git.currentBranch(abs);
+          if (cur.branch !== branch || cur.head !== start) return false;
+          const all = await git.worktrees(dir);
+          if (all.filter((w) => w.branch === branch).length !== 1) return false;
+          // Git ignores a worktree inside this one, but it can hold work. A path may be the runtime's own.
+          if (all.some((w) => w.path.replace(/\\/g, '/').includes(`/${task.worktreeRelPath}/`))) return false;
+          return !(await git.isDirty(abs));
+        };
+        if (!(await isEmpty())) return false;
+
+        // ACC records the removal first. A crash or a failure below then leaves
+        // a task that restoreWorktree can repair, never one that falls back to
+        // the main checkout.
+        const now = new Date().toISOString();
+        this.deps.tasks.patch(taskId, { worktreeRemovedAt: now, branchRemovedAt: now });
+        try {
+          // Without --force, git itself refuses a worktree that changed since the check.
+          await git.worktreeRemove(dir, abs);
+        } catch (err) {
+          if (err instanceof ConflictError || (await isEmpty().catch(() => false))) {
+            this.deps.tasks.patch(taskId, { worktreeRemovedAt: null, branchRemovedAt: null });
+            throw err;
+          }
+          // Git deleted a part of the empty worktree, so it no longer works.
+          this.deps.log?.('ACC removed an empty worktree only in part', { taskId, folder: abs, error: (err as Error).message });
+          this.deps.bus.publish('task.worktree_removed', { taskId, projectId });
+          return true;
+        }
+        await git.deleteBranchAt(dir, branch, start).catch((err: unknown) => {
+          this.deps.log?.('ACC could not delete an empty branch', { taskId, branch, error: (err as Error).message });
+        });
+        this.deps.bus.publish('task.worktree_removed', { taskId, projectId });
+        return true;
+      });
+    } catch (err) {
+      this.deps.log?.('ACC kept a worktree that it could not check or remove', { taskId, error: (err as Error).message });
+      return false;
+    }
+  }
+
+  /**
+   * Creates the worktree and the branch again after removeIfEmpty removed them,
+   * at the same path, so Claude Code finds the same session (item 18). Returns
+   * whether it recreated them. It waits for a removal that is under way. It
+   * also finishes a removal or a restore that a crash or a failure cut short.
+   */
+  async restoreWorktree(taskId: number): Promise<boolean> {
+    const { projectId, mode } = this.task(taskId);
+    if (mode !== 'worktree') return false;
+    return this.withProjectLock(projectId, async () => {
+      const task = this.task(taskId);
+      const { branch, worktreeRelPath: relPath } = task;
+      if (!task.branchRemovedAt || !branch || !relPath) return false;
+      const project = this.project(projectId);
+      const git = this.gitFor(project);
+      const dir = project.containerPath;
+      const abs = path.join(dir, ...relPath.split('/'));
+      const back = { worktreeRemovedAt: null, branchRemovedAt: null };
+      const failed = 'ACC could not recreate the worktree that it removed while the task was empty.';
+      if (await this.filesFor(project).exists(abs)) {
+        // ACC stopped before it removed anything, so the worktree is still whole.
+        const whole = await (async () => (await git.currentBranch(abs)).branch === branch && !(await git.isDirty(abs)))().catch(() => false);
+        if (!whole) throw new ConflictError(`${failed} The folder ${relPath} still exists. Check it, delete it, and send the message again.`);
+        this.deps.tasks.patch(taskId, back);
+        return false;
+      }
+      const base = task.baseBranch ?? (await git.defaultBranch(dir));
+      const baseCommit = base ? await git.resolveCommit(dir, base) : null;
+      if (!baseCommit) throw new ConflictError(`${failed} Git can't find the base "${base ?? ''}".`);
+
+      const isOurs = (w: { path: string }) => w.path.replace(/\\/g, '/').endsWith(`/${relPath}`);
+      const entries = await git.worktrees(dir);
+      if (await git.localBranchExists(dir, branch)) {
+        // A branch that still points at ACC's own start commit holds no work.
+        const start = this.deps.tasks.branchStartCommit(taskId);
+        const usedElsewhere = entries.some((w) => w.branch === branch && !isOurs(w));
+        if (usedElsewhere || !start || (await git.resolveCommit(dir, `refs/heads/${branch}`)) !== start) {
+          throw new ConflictError(`${failed} Another branch now has the name "${branch}".`);
+        }
+        await git.deleteBranchAt(dir, branch, start);
+      }
+      // The commit is stored first, so a restore that stops halfway can run again.
+      this.deps.tasks.patch(taskId, { branchStartCommit: baseCommit });
+      await git.worktreeAdd(dir, { folder: abs, branch, createBranch: true, base: baseCommit, relative: task.worktreeRelative, replaceMissing: entries.some(isOurs) });
+      this.deps.tasks.patch(taskId, back);
+      this.deps.bus.publish('task.worktree_restored', { taskId, projectId });
+      return true;
     });
   }
 
@@ -701,6 +834,8 @@ export class TaskService {
       if (!task.worktreeRelative) await git.worktreeRepair(project.containerPath, [abs]);
       return { git, dir: abs, head: 'HEAD', base, workingTree: true, branchRef: 'HEAD' };
     }
+    // ACC removed an empty branch, so the task has no change to show (items 13 to 18).
+    if (task.branchRemovedAt) return { git, dir: project.containerPath, head: base, base, workingTree: false, branchRef: base };
     if (task.mode === 'worktree') {
       if (!task.branch || !(await git.localBranchExists(project.containerPath, task.branch))) {
         throw new NotFoundError(`The branch "${task.branch ?? ''}" no longer exists.`);
