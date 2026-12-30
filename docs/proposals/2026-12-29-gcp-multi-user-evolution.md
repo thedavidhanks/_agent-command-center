@@ -47,9 +47,10 @@ Dave sees. Stage 2 runs ACC on GCP for Dave alone. Stage 3 opens it to invited
 users who each keep separate projects. Stage 4 adds teams that share projects.
 Stage 5 is optional and connects a user's own computer back to the cloud app.
 
-Section 11 lists the decisions that Dave must make. The most important
-decision is who the other users are. A small group of colleagues inside one
-Google Workspace needs a much simpler design than the open public does.
+Dave decided on 2026-12-30 who the other users are. They are colleagues at
+Rice who already have access to the same Vertex project that Dave uses.
+Section 1.1 explains how that answer narrows the design. Section 11 lists the
+decisions that remain.
 
 ## 1. The question
 
@@ -63,6 +64,51 @@ Dave asked these questions on 2026-12-29.
 
 This document answers each question. It proposes no code change. Every
 proposal in it needs Dave's decision before anyone builds it.
+
+### 1.1 The users: Rice colleagues who share one Vertex project
+
+Dave decided this on 2026-12-30. The items below are the design's proposed
+response to that decision. Where a later section describes a broader option,
+this section wins.
+
+1. **Sign-in gets simpler.** IAP admits one Google group of Rice accounts.
+   ACC needs no sign-up page and no Identity Platform. IAP's internal-only
+   setting requires ACC's GCP project to belong to Rice's Google Cloud
+   organization. Dave must confirm that it can.
+2. **ACC serves one organization.** The `organizations` table and
+   organization-level roles are not needed. ACC needs users, administrators,
+   and project members. The catalog and permission bundles can be shared from
+   Stage 3.
+3. **Claude billing stays where it is.** All model calls go to the shared
+   Vertex project, which these colleagues can already use. Vertex sees the
+   gateway's service identity instead of each person, so the gateway must
+   record who made each call.
+4. **Everyone shares one Vertex quota.** Many agents running at once could
+   slow or block the other work in that project. The gateway therefore needs
+   a limit on concurrent calls as well as a budget for each user.
+5. **ACC gets its own GCP project.** The recommendation is to keep the
+   cluster, the database, and the secrets out of the shared Vertex project.
+   People with broad roles in that project could otherwise reach ACC's data.
+   An administrator of the shared project must grant ACC's service identity
+   permission to call Vertex there.
+6. **Sandbox isolation stays.** Colleagues are trusted, but their agents read
+   untrusted web pages, packages, and issues. A malicious page could steer an
+   agent. gVisor, network policies, and separate disks therefore remain.
+7. **Personal projects stay local.** The cloud app would run on Rice's
+   infrastructure, and its administrators could read what it stores. The
+   recommendation is that the cloud app holds only Rice work. Dave's personal
+   projects and personal GitHub account stay in the local edition.
+8. **Rice's tools matter early.** Bitbucket, Asana, and Salesforce support
+   belongs in the first multi-user release if these colleagues rely on them.
+9. **Separate projects come first.** Dave said on 2026-12-30 that colleagues
+   mostly work on separate projects and may need to share projects later.
+   Shared projects therefore stay in Stage 4, and Stage 4 waits until someone
+   needs it. Stage 3 prepares for sharing in two ways:
+   1. Access checks read a project members table from the start. In Stage 3,
+      each project has exactly one member, its owner.
+   2. Each pod and disk belongs to one user and one project, as section 4.3
+      proposes. A second member then gets a new pod and disk, and the first
+      member's files don't move.
 
 ## 2. Where ACC stands today
 
@@ -625,15 +671,17 @@ cloud design must remove all three.
    design in the GCP pricing calculator before Stage 2.
 2. **Hosting other people's agents is a security responsibility.** A
    sandbox escape or a policy gap would expose one user's code or tokens to
-   another user. Stage 3 needs an outside security review before strangers
-   use it.
+   another user. Stage 3 needs an independent security review before
+   colleagues use it.
 3. **Data leaves people's computers.** Today code stays on Dave's machine,
    apart from what goes to Vertex. In the cloud, code and conversations live
-   in GCP. Rice's data policies may apply if the users work on university
-   data. Dave should check them before Stage 3.
-4. **Terms of use need a check.** Offering Claude through Dave's GCP project
-   to other people may fall under Google's and Anthropic's terms for hosted
-   services. Dave should confirm this before Stage 3.
+   in GCP. Rice's data policies likely apply, because the users do Rice
+   work. Dave should check them before Stage 2, because Stage 2 already
+   stores his work there.
+4. **Rice must approve the hosting.** ACC would be an internal tool, so the
+   concern about offering Claude to outsiders mostly goes away. Dave still
+   needs approval from whoever owns the shared Vertex project and from the
+   Rice staff who review security for hosted services.
 5. **Some local workflows disappear.** Users who rely on local folders, VS
    Code handoff, or outside-session answers lose them until the local bridge
    exists.
@@ -695,14 +743,14 @@ Done when:
 
 ### Stage 3: Invited users with separate projects
 
-1. IAP admits a list of invited users.
+1. IAP admits one Google group of Rice colleagues.
 2. Every route enforces tenant scope, and Postgres row-level security backs
    it up.
 3. Each user gets a namespace, network policies, quotas, and a budget.
 4. Each user links that user's own GitHub, Bitbucket, Asana, and ntfy
    accounts.
 5. Audit events record sensitive actions.
-6. An outside reviewer tests the isolation.
+6. A reviewer who did not build ACC tests the isolation.
 
 Done when:
 
@@ -711,15 +759,15 @@ Done when:
 2. A test agent can't read another user's disk, tokens, or session records.
 3. A user who reaches the budget gets a clear refusal, and other users keep
    working.
-4. The outside review finds no open high-severity issue.
+4. That reviewer finds no high-severity issue that is still open.
 
-### Stage 4: Teams and shared projects
+### Stage 4: Shared projects, when someone needs them
 
-1. Organizations, memberships, and roles exist.
+1. A project's owner can add members and give each one a role.
 2. A project can have members. Each member gets a private pod and disk for
    that project.
-3. The catalog, permission bundles, project rules, and findings become
-   shareable within an organization.
+3. A project's rules and findings are visible to all of its members. The
+   catalog and permission bundles are already shared from Stage 3.
 4. Backup answerers can answer prompts.
 5. Usage reports show spend by person and project.
 
@@ -746,17 +794,14 @@ Done when:
 
 Each decision has a recommendation. Dave's answer changes what gets built.
 
-1. **Who are the other users?** The options are colleagues inside one Google
-   Workspace, invited people from anywhere, or the public. The
-   recommendation is colleagues inside one Google Workspace. That choice lets
-   IAP handle sign-in and keeps the security review small.
-2. **Who pays for Claude?** The options are one ACC project with per-user
-   budgets, or each team's own Vertex project. The recommendation is one ACC
-   project with budgets for Stages 2 and 3.
-3. **Does a local edition continue?** The options are one codebase with a
-   local mode and a cloud mode, or a cloud-only future. The recommendation is
-   to keep the local mode through Stage 2, then decide with real use behind
-   it.
+1. **Who are the other users?** Decided. Dave said on 2026-12-30 that they
+   are Rice colleagues who have access to the same Vertex project.
+2. **Who pays for Claude?** The recommendation is the shared Vertex project,
+   with a budget and a concurrency limit for each user. The owner of that
+   project must agree.
+3. **Does a local edition continue?** The recommendation is yes, because
+   Dave's personal projects should not move to Rice's infrastructure. The
+   cost is that one codebase must support a local mode and a cloud mode.
 4. **Which execution option does Stage 2 use?** The options are a VM per
    user (option A) or GKE pods from the start (option B). The recommendation
    is option B from the start, because Stage 3 needs it anyway and option A
@@ -803,9 +848,9 @@ computer sleeps. Teams share a reviewed catalog, back each other up on
 prompts, and give the improvement loop more data.
 
 The work proceeds in five stages. Stage 1 can start inside the local app with
-no visible change, and it makes every later stage cheaper. Before Stage 1
-begins, Dave needs to answer decision 1 in section 11, because the answer
-shapes sign-in, security, and cost.
+no visible change, and it makes every later stage cheaper. Before Stage 2
+begins, Dave needs Rice's approval for the hosting and for the shared use of
+the Vertex project.
 
 ## Appendix A: Single-user coupling in the code
 
