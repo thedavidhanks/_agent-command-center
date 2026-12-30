@@ -275,10 +275,11 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
 
 test('A plan prompt shows the plan, and offers approval or more planning', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
-  await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'ExitPlanMode', input: { plan: '1. Add the filter.' } });
+  await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'ExitPlanMode', input: { plan: '## Plan\n\n1. Add the **filter**.' } });
   await page.goto('/');
   const list = page.getByTestId('alert-card');
-  await expect(list.locator('pre.code-block')).toHaveText('1. Add the filter.');
+  await expect(list.locator('.plan-text').getByRole('heading', { name: 'Plan' })).toBeVisible();
+  await expect(list.locator('.plan-text ol li')).toHaveText('Add the filter.');
   await expect(list.getByRole('button', { name: /Keep planning/ })).toBeVisible();
   await expect(list.getByRole('button', { name: /Allow always/ })).toHaveCount(0);
   await list.getByRole('button', { name: /Approve the plan/ }).click();

@@ -6,6 +6,7 @@
 // details, and file history, which ACC skips.
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { markdownToText } from '../../shared/markdown-text.js';
 import type { MessageOrigin } from '../../shared/sessions.js';
 import { cleanPrompt } from '../claude-records.js';
 
@@ -198,7 +199,7 @@ export function readRecordTail(file: string, maxChars = 600): RecordTail {
       latest = { who: 'dave', text: cleanPrompt(textOf(message?.content)).slice(0, maxChars) };
     } else if (rec.type === 'assistant') {
       const text = textOf(message?.content).trim();
-      if (text) latest = { who: 'agent', text: text.slice(0, maxChars) };
+      if (text) latest = { who: 'agent', text: markdownToText(text).trim().slice(0, maxChars) };
     }
   }
   return { latest, title };

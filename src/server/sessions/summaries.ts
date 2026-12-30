@@ -1,6 +1,8 @@
 // The rows of Home's conversation list (spec section 6.16, item 1). Each row
-// carries the latest words of its conversation, exactly as written.
+// carries the latest words of its conversation, exactly as written. A row can't
+// show formatting, so an agent's words lose their Markdown marks.
 import type { Db } from '../db/index.js';
+import { markdownToText } from '../../shared/markdown-text.js';
 import { toolSummary, type ConversationState, type ConversationSummaries, type ConversationSummary, type WaitingPrompt } from '../../shared/sessions.js';
 
 const MAX_TEXT = 320;
@@ -34,7 +36,7 @@ export function closingQuestion(text: string): { before: string; question: strin
   const parts = text.trim().split(/\n\s*\n/);
   for (let i = parts.length - 1; i >= Math.max(0, parts.length - 1 - AFTER_QUESTION); i--) {
     // A question mark inside a link or in code has no space after it.
-    if (/\?[)\]"'*_`”’]*(\s|$)/.test(parts[i]!)) return { before: parts.slice(0, i).join('\n\n'), question: oneLine(parts.slice(i).join('\n\n')) };
+    if (/\?[)\]"'*_`”’]*(\s|$)/.test(parts[i]!)) return { before: parts.slice(0, i).join('\n\n'), question: oneLine(markdownToText(parts.slice(i).join('\n\n'))) };
   }
   return null;
 }
@@ -109,9 +111,9 @@ export function listSummaries(db: Db, filter: SummaryFilter = {}): ConversationS
         continue;
       }
       const closing = m.origin !== 'dave' && row.state === 'idle' ? closingQuestion(r.text) : null;
-      if (closing) return { latest: { who: 'agent', text: clip(closing.before) }, question: closing.question };
+      if (closing) return { latest: { who: 'agent', text: clip(markdownToText(closing.before)) }, question: closing.question };
       if (note) break;
-      return { latest: { who: m.origin === 'dave' ? 'dave' : 'agent', text: clip(r.text) }, question: null };
+      return { latest: { who: m.origin === 'dave' ? 'dave' : 'agent', text: clip(m.origin === 'dave' ? r.text : markdownToText(r.text)) }, question: null };
     }
     if (note) return { latest: { who: 'acc', text: clip(note) }, question: null };
     if (tool) return { latest: { who: 'agent', text: clip(tool) }, question: null };

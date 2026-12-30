@@ -20,6 +20,7 @@ import {
   type QuestionDraft,
 } from '../lib/prompt-logic';
 import { subscribeEvents } from '../api';
+import { Markdown } from './Markdown';
 import { AccExplanation, AgentSays, WhyAsked } from './PromptWhy';
 import { SessionsApiError, sessionsApi } from '../sessions/api';
 import type { Prompt, PromptAnswer as Answer } from '../../shared/sessions';
@@ -135,7 +136,13 @@ export function PermissionAnswer({ prompt, onAnswered, handle, onStale }: Props)
       {view.primary && (
         <div className="prompt-primary">
           <span className="prompt-label">{view.primaryLabel}</span>
-          <pre className="code-block">{view.primary}</pre>
+          {isPlan(prompt) && view.primaryLabel === 'Plan' ? (
+            <div className="plan-text">
+              <Markdown text={view.primary} />
+            </div>
+          ) : (
+            <pre className="code-block">{view.primary}</pre>
+          )}
         </div>
       )}
       <AccExplanation prompt={prompt} />

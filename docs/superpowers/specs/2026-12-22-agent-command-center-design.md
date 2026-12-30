@@ -1373,6 +1373,18 @@ builder runs that skill when building the front end.
       reason for a prompt from an outside session.
    8. A narrow window shows either the list or the conversation, with a "Back
       to the list" link.
+   9. An agent's Markdown shows as formatted text. Dave asked for this on
+      2026-12-30. These rules apply:
+      1. The formatting applies to every conversation view, which includes
+         the project page, the task page, and outside conversations. It also
+         applies to a plan that waits for Dave's approval.
+      2. Home's rows and closing questions drop the Markdown marks and keep
+         the words. A phone push for a closing question does the same.
+      3. Dave's own messages show as he typed them. The last words in a
+         permission prompt stay unformatted (section 6.7, item 27).
+      4. An image shows as a link, so opening a conversation loads nothing
+         from another server. Raw HTML shows as plain text. A link to a file
+         path also shows as plain text, because ACC has no page for it.
 
    **Projects.** Shows every project with its description, its tags, and its
    open tasks. It holds the search results, the filter for open tasks, and the

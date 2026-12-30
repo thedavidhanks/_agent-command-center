@@ -820,6 +820,84 @@ pre.code-inline {
   margin: 0;
 }
 
+/* ---- Markdown (an agent's formatted text) ------------------------------- */
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.md > :not(.code-block, .md-table) {
+  max-width: 78ch;
+}
+.md :is(h3, h4, h5, h6) {
+  margin: 0;
+  line-height: var(--lh-tight);
+  font-weight: 650;
+}
+.md > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: var(--s-2);
+}
+.md .md-h1 {
+  font-size: var(--fs-lg);
+}
+.md .md-h2 {
+  font-size: var(--fs-md);
+}
+.md .md-h3 {
+  font-size: var(--fs-base);
+}
+.md :is(ul, ol) {
+  padding-left: var(--s-5);
+}
+.md li + li,
+.md li > :is(ul, ol, p, pre, blockquote, .md-table):not(:first-child) {
+  margin-top: var(--s-1);
+}
+.md li.task-list-item {
+  list-style: none;
+}
+.md blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+.md hr {
+  width: 100%;
+  margin: var(--s-1) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.md :not(pre) > code {
+  padding: 0.05rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+.md pre > code {
+  font-size: inherit;
+}
+.md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md-table .table {
+  width: auto;
+  overflow-wrap: normal;
+}
+.plan-text {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
 /* ---- Breadcrumbs and tabs ---------------------------------------------- */
 .crumbs ol {
   display: flex;
