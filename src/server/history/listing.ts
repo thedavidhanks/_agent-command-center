@@ -7,6 +7,9 @@
 //    ACC's own container mounts at CLAUDE_CONFIG_DIR. They sit under each
 //    container's own path, such as /workspaces/demo. ACC maps that path to a
 //    project through the folders that the project's runtime uses.
+// 2a. A dev container with a Claude volume of its own has its records copied
+//    into ACC's data folder first (devcontainer-records.ts). The caller passes
+//    those copies as extra container roots, and they are read the same way.
 // 3. ACC's own SDK sessions are left out. ACC knows their session IDs, and
 //    their records name the entrypoint `sdk-ts`.
 import { readdirSync } from 'node:fs';
@@ -47,6 +50,8 @@ export interface ListOptions {
   includeSdk?: boolean;
   /** Read only the record of this session. Used to find one record quickly. */
   sessionId?: string;
+  /** More Claude projects folders that hold container records, such as copies of a dev container's own volume. */
+  extraContainerRoots?: string[];
 }
 
 function dirNames(root: string): string[] | null {
@@ -87,14 +92,16 @@ export class HistoryLister {
     }
 
     // Container records: folders under the project's container paths.
-    const names = dirNames(this.d.volumeRoot);
-    if (names) {
-      const owners = this.ownersIndex();
-      const mine = this.d.containerFolders(project);
-      const prefixes = mine.map((f) => encodeRecordFolderName(f));
+    let owners: ((cwd: string) => Set<number>) | null = null;
+    let prefixes: string[] | null = null;
+    for (const root of [this.d.volumeRoot, ...(opts.extraContainerRoots ?? [])]) {
+      const names = dirNames(root);
+      if (!names) continue;
+      owners ??= this.ownersIndex();
+      const mine = (prefixes ??= this.d.containerFolders(project).map((f) => encodeRecordFolderName(f)));
       for (const name of names) {
-        if (!prefixes.some((p) => name === p || name.startsWith(`${p}-`))) continue;
-        for (const f of listRecordFiles(path.join(this.d.volumeRoot, name))) {
+        if (!mine.some((p) => name === p || name.startsWith(`${p}-`))) continue;
+        for (const f of listRecordFiles(path.join(root, name))) {
           files.push({ source: 'container', file: f.path, mtimeMs: f.mtimeMs, owners });
         }
       }

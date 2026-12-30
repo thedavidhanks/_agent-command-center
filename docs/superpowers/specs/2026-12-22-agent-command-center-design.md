@@ -1175,6 +1175,18 @@ that the Settings page let him change the default provider later.
    in the `claude-code-config` volume, under the container's own path. The
    project page lists them too. Continuing one resumes it directly in that
    container, with no copy.
+3b. Some repo dev containers keep their Claude storage in a volume of their
+   own instead of the `claude-code-config` volume. An example is a volume
+   named `claude-code-config-${devcontainerId}`. ACC finds such a volume
+   through the dev container's `devcontainer.local_folder` label and its
+   mounts. ACC copies the volume's `projects` folder into a cache in its own
+   data volume, because its own container can't mount the volume after it
+   starts. ACC only reads the volume. The project page then lists those
+   conversations too, and continuing one works as in item 3a. Dave asked for
+   this on 2026-12-30, after the bcc-rentals-admin conversations from VS
+   Code did not show in ACC. On the same day, Dave decided that Home keeps
+   showing outside conversations only through their prompts. The project
+   page and the Conversations page list them.
 4. Before continuing a conversation, the app checks whether it is still live
    as an outside session. A conversation is live when its hook is waiting or
    its record changed in the last 10 minutes. If it is live, the app warns
@@ -2629,3 +2641,11 @@ which names the work that added it.
 151. The setup screen's first project step uses the same three tabs as
      section 6.16, item 5, and it starts on **New**. This is the builder's
      call. Dave has not decided on it.
+152. Section 6.15, item 3b, finds a dev container's own Claude volume by its
+     mount at a `.claude` folder or at the container's `CLAUDE_CONFIG_DIR`.
+     ACC copies the volume's `projects` folder at most once every 15
+     seconds while the container runs. ACC copies once more after the
+     container stops, and it keeps that copy until the container starts
+     again. Only the first copy holds up the list. Later copies run in the
+     background, so the list may lag the container by one refresh. These are
+     the builder's calls. Dave has not decided on them.
