@@ -99,6 +99,54 @@
 .home-group--later .home-group-title {
   justify-content: flex-start;
 }
+/* "Idle and finished" holds one folded group per project (spec section 6.16, item 1.10). */
+.home-projects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.home-project + .home-project {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-1);
+}
+.home-project-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0 var(--s-1);
+  margin-left: calc(-1 * var(--s-1));
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-project-toggle:hover {
+  background: var(--panel-2);
+}
+.home-project-toggle > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.home-project-name {
+  overflow-wrap: anywhere;
+}
+.home-project-toggle .bay-count {
+  font-weight: normal;
+}
+.home-project-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+}
+.home-finished-toggle {
+  align-self: flex-start;
+}
 .home-group > .hint,
 .home-none {
   padding: 0 var(--s-1);

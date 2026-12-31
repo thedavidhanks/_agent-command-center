@@ -10,6 +10,16 @@ test.beforeEach(async ({ request }) => {
   await clearAlerts(request);
 });
 
+/** A project's group under "Idle and finished", found by its fold button. */
+const projectGroup = (page: Page, name: string) => page.getByTestId('home-group').filter({ has: page.getByRole('button', { name: new RegExp(`^${name} `) }) });
+/** Unfolds a project's group. Every group starts folded (spec section 6.16, item 1.10). */
+const unfold = async (page: Page, name: string) => {
+  const toggle = projectGroup(page, name).getByRole('button', { name: new RegExp(`^${name} `) });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+};
+
 const seedConversation = async (request: APIRequestContext, pid: number, taskId?: number) => {
   const r = await request.post('/__e2e/conversation', { data: { projectId: pid, taskId } });
   return ((await r.json()) as { conversation: { id: number } }).conversation.id;
@@ -30,7 +40,9 @@ test('The list shows what needs Dave first, then each project, and a conversatio
   await expect(rows.nth(1)).toContainText(/Sort by setter .* - climbing-log/);
   await expect(rows.nth(1)).toContainText('Bash: npm run lint');
   await expect(page.locator(`[data-key="c${conversationId}"]`)).toHaveCount(1);
-  const row = page.getByTestId('home-group').filter({ has: page.getByRole('link', { name: 'demo-app', exact: true }) }).locator(`[data-key="c${idle}"]`);
+  const row = projectGroup(page, 'demo-app').locator(`[data-key="c${idle}"]`);
+  await expect(row).toHaveCount(0);
+  await unfold(page, 'demo-app');
   await expect(row).toContainText('Add grade filters to the route list - demo-app');
   await expect(row).toContainText('Next I will run the tests.');
 
@@ -59,6 +71,7 @@ test('A long conversation opens with its last reply, and its row shows the whole
   const r = await request.post('/__e2e/long-conversation', { data: { projectId: pid, count: 1200, last: `${'I moved the pins. '.repeat(60)}\n\n${question}` } });
   const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
   await page.goto('/');
+  await unfold(page, 'demo-app');
   const row = page.locator(`[data-key="c${id}"]`);
   const shown = row.locator('.home-row-question');
   await expect(shown).toHaveText(question);
@@ -375,6 +388,44 @@ test('The full form takes the prompt along, and the chat follows', async ({ page
   await expect(chat.getByRole('heading', { level: 2 })).toHaveText(`${name} - climbing-log`);
 });
 
+test('Idle conversations sit folded under their project until Dave unfolds it', async ({ page, request }) => {
+  const demo = await projectId(request, 'demo-app');
+  const first = await seedConversation(request, demo);
+  const second = await seedConversation(request, demo);
+  await clearAlerts(request);
+  await page.goto('/');
+
+  const groups = page.getByTestId('project-groups');
+  await expect(groups.getByRole('heading', { level: 2, name: 'Idle and finished' })).toBeVisible();
+  const group = projectGroup(page, 'demo-app');
+  await expect(group.getByRole('heading', { level: 3 })).toContainText('demo-app');
+  await expect(group.getByRole('link', { name: 'Project page for demo-app' })).toHaveAttribute('href', `/projects/${demo}`);
+  const rows = group.getByTestId('home-row');
+  await expect(rows).toHaveCount(0);
+  await expectAccessible(page, 'Home with folded projects');
+
+  // The keyboard skips a folded group.
+  await page.locator('body').click();
+  await page.keyboard.press('j');
+  await expect(page.locator(`[data-key="c${first}"], [data-key="c${second}"]`)).toHaveCount(0);
+
+  // The button unfolds and folds the group again.
+  await unfold(page, 'demo-app');
+  await expect(group.locator(`[data-key="c${first}"]`)).toBeVisible();
+  await expect(group.locator(`[data-key="c${second}"]`)).toBeVisible();
+  await expectAccessible(page, 'Home with an unfolded project');
+  await group.getByRole('button', { name: /^demo-app / }).click();
+  await expect(rows).toHaveCount(0);
+
+  // A link to a conversation in a folded group unfolds that group, and Dave can fold it again.
+  await page.goto(`/?conversation=${first}`);
+  await expect(group.locator(`[data-key="c${first}"]`)).toHaveClass(/is-current/);
+  await group.getByRole('button', { name: /^demo-app / }).click();
+  await expect(rows).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(rows).toHaveCount(0);
+});
+
 test('Finished conversations fold away, and still open', async ({ page, request }) => {
   const pid = await projectId(request, 'climbing-log');
   const task = await startTask(request, pid, 'Done work');
@@ -384,6 +435,8 @@ test('Finished conversations fold away, and still open', async ({ page, request 
   await page.goto('/');
   const row = page.locator(`[data-key="c${id}"]`);
   const show = page.getByRole('button', { name: /Show \d+ finished in climbing-log/ });
+  await expect(show).toHaveCount(0);
+  await unfold(page, 'climbing-log');
   await expect(show).toBeVisible();
   await expect(row).toHaveCount(0);
   await show.click();
@@ -437,13 +490,14 @@ test.afterEach(() => {
   for (const file of seeded.splice(0)) rmSync(file, { force: true });
 });
 
-const demoGroup = (page: Page) => page.getByTestId('home-group').filter({ has: page.getByRole('link', { name: 'demo-app', exact: true }) });
+const demoGroup = (page: Page) => projectGroup(page, 'demo-app');
 
 test('Outside conversations sit on Home, and open read-only until Dave continues one', async ({ page, request }) => {
   const terminal = await seedOutside(request, { title: 'Tune the leave form', entrypoint: 'cli' });
   const editor = await seedOutside(request, { title: 'Rename the staff field', entrypoint: 'claude-vscode' });
   const live = await seedOutside(request, { title: 'Check the payroll export', entrypoint: 'claude-vscode', live: true });
   await page.goto('/');
+  await unfold(page, 'demo-app');
 
   const terminalRow = demoGroup(page).locator(`[data-key="${terminal.key}"]`);
   await expect(terminalRow).toContainText('Tune the leave form - demo-app');
@@ -550,6 +604,7 @@ test('An agent\'s Markdown shows formatted, and its row shows the words without 
   const r = await request.post('/__e2e/long-conversation', { data: { projectId: pid, count: 1, last } });
   const { id } = ((await r.json()) as { conversation: { id: number } }).conversation;
   await page.goto('/');
+  await unfold(page, 'demo-app');
   const row = page.locator(`[data-key="c${id}"]`);
   await expect(row).toContainText('Import result All 12 routes moved, and npm test passes.');
   await row.getByRole('link').click();

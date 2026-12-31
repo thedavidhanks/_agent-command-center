@@ -10,7 +10,7 @@ import type { Project } from '../../shared/types';
 import { useAlerts } from '../alerts-store';
 import { api, subscribeEvents } from '../api';
 import { AlertCard, isPrompt, KIND_LABEL, KIND_TONE } from '../components/AlertCard';
-import { KeyboardIcon } from '../components/icons';
+import { ChevronIcon, KeyboardIcon } from '../components/icons';
 import { NewConversation } from '../components/NewConversation';
 import { OutsidePanel } from '../components/OutsidePanel';
 import type { PromptHandle } from '../components/PromptAnswer';
@@ -283,6 +283,10 @@ export function HomePage() {
   const { list, loaded, reload } = useAlerts();
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  /** The project groups that Dave unfolded. Every group starts folded (spec section 6.16, item 1.10). */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(new Set());
+  /** The open row that already unfolded its group. Dave can fold that group again afterward. */
+  const revealed = useRef<string | null>(null);
   const { data, finished, error: listError } = useSummaries(expanded);
   const { outside, outsideError } = useOutside();
   const [error, setError] = useState<string | null>(null);
@@ -394,7 +398,7 @@ export function HomePage() {
     ...home.review,
     ...home.active,
     ...home.later,
-    ...home.groups.flatMap((g) => [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])]),
+    ...home.groups.flatMap((g) => (unfolded.has(g.projectId) ? [...g.items, ...(expanded.has(g.projectId) ? finishedItems(g.projectId) : [])] : [])),
   ];
   function finishedItems(projectId: number): HomeItem[] {
     const up = new Set([...home.needsYou, ...home.active, ...home.review, ...home.later].map((i) => i.key));
@@ -404,6 +408,17 @@ export function HomePage() {
   }
 
   useEffect(() => setCursor(openKey), [openKey]);
+
+  // The open conversation's row must show, so a folded group that holds it unfolds once.
+  useEffect(() => {
+    if (!openKey || revealed.current === openKey) return;
+    const group = home.groups.find(
+      (g) => g.items.some((i) => i.key === openKey) || (finished.get(g.projectId) ?? []).some((c) => conversationKey(c.id) === openKey),
+    );
+    if (!group) return;
+    revealed.current = openKey;
+    setUnfolded((cur) => (cur.has(group.projectId) ? cur : new Set(cur).add(group.projectId)));
+  }, [openKey, home, finished]);
 
   // Focus waits for the commit, because a row can move between groups or
   // arrive with the same reload. In a narrow window the list is hidden while a
@@ -845,39 +860,56 @@ export function HomePage() {
             </ul>
           </div>
         )}
-        {ready &&
-          home.groups.map((g) => {
-            const showing = expanded.has(g.projectId);
-            return (
-              <div key={g.projectId} className="home-group" data-testid="home-group">
-                <h2 className="home-group-title">
-                  <Link to={`/projects/${g.projectId}`}>{g.name}</Link>
-                  {g.finished > 0 && (
+        {ready && home.groups.length > 0 && (
+          <div className="home-projects" data-testid="project-groups">
+            <h2 className="home-group-title home-group-title--count">Idle and finished</h2>
+            {home.groups.map((g) => {
+              const open = unfolded.has(g.projectId);
+              const showing = expanded.has(g.projectId);
+              const flip = (cur: ReadonlySet<number>) => {
+                const next = new Set(cur);
+                if (!next.delete(g.projectId)) next.add(g.projectId);
+                return next;
+              };
+              const count = g.items.length > 0 ? plural(g.items.length, 'conversation', 'conversations') : `${g.finished} finished`;
+              return (
+                <div key={g.projectId} className="home-group home-project" data-testid="home-group">
+                  <h3 className="home-group-title">
                     <button
                       type="button"
-                      className="btn btn-sm btn-quiet"
-                      aria-expanded={showing}
-                      onClick={() =>
-                        setExpanded((cur) => {
-                          const set = new Set(cur);
-                          if (!set.delete(g.projectId)) set.add(g.projectId);
-                          return set;
-                        })
-                      }
+                      className="home-project-toggle"
+                      aria-expanded={open}
+                      aria-controls={open ? `project-rows-${g.projectId}` : undefined}
+                      onClick={() => setUnfolded(flip)}
                     >
-                      {showing ? 'Hide' : 'Show'} {g.finished} finished<span className="visually-hidden"> in {g.name}</span>
+                      <ChevronIcon open={open} />
+                      <span className="home-project-name">{g.name}</span>
+                      <span className="bay-count">{count}</span>
                     </button>
+                    <Link to={`/projects/${g.projectId}`} className="btn btn-sm btn-quiet">
+                      Project page<span className="visually-hidden"> for {g.name}</span>
+                    </Link>
+                  </h3>
+                  {open && (
+                    <div id={`project-rows-${g.projectId}`} className="home-project-body">
+                      {g.items.length > 0 && <ul className="home-rows">{g.items.map(row)}</ul>}
+                      {g.finished > 0 && (
+                        <button type="button" className="btn btn-sm btn-quiet home-finished-toggle" aria-expanded={showing} onClick={() => setExpanded(flip)}>
+                          {showing ? 'Hide' : 'Show'} {g.finished} finished<span className="visually-hidden"> in {g.name}</span>
+                        </button>
+                      )}
+                      {showing && (
+                        <ul className="home-rows home-rows--finished" aria-label={`Finished conversations in ${g.name}`}>
+                          {finishedItems(g.projectId).map(row)}
+                        </ul>
+                      )}
+                    </div>
                   )}
-                </h2>
-                {g.items.length > 0 && <ul className="home-rows">{g.items.map(row)}</ul>}
-                {showing && (
-                  <ul className="home-rows home-rows--finished" aria-label={`Finished conversations in ${g.name}`}>
-                    {finishedItems(g.projectId).map(row)}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {ready && !noProjects && home.groups.length === 0 && home.needsYou.length === 0 && home.active.length === 0 && home.review.length === 0 && home.later.length === 0 && (
           <p className="hint home-none">No conversation is open. Start one with New conversation.</p>
         )}
