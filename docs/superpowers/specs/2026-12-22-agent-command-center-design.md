@@ -1405,6 +1405,17 @@ builder runs that skill when building the front end.
        5. When Dave opens a conversation whose group is folded, that group
           unfolds once, so the open row shows. Dave can fold it again.
        6. The keys that move between rows skip the rows of a folded group.
+   11. The open prompts above the message box fold away. Dave asked for this
+       on 2026-12-31, because a long question left little room for the
+       conversation. He approved these rules the same day:
+       1. A bar above the prompts says how many items need Dave. Its button
+          folds or unfolds them.
+       2. Folded, the prompts keep only the bar, and the conversation takes
+          the room.
+       3. Folding only hides the prompts. An answer that Dave started stays.
+       4. A folded prompt takes no key, as in a narrow window (item 1.8).
+       5. The prompts unfold when a new one arrives. They also unfold when
+          Dave opens another conversation.
 
    **Projects.** Shows every project with its description, its tags, and its
    open tasks. It holds the search results, the filter for open tasks, and the

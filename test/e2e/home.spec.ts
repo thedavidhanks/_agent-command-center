@@ -467,6 +467,44 @@ test('A narrow window shows the list or the conversation, and a hidden prompt ta
   await expect(row).toBeVisible();
 });
 
+test('The prompts above the message box fold away, so the log has room, and a folded prompt takes no key', async ({ page, request }) => {
+  const pid = await projectId(request, 'climbing-log');
+  const { promptId, conversationId } = await seedPrompt(request, { projectId: pid, kind: 'permission', toolName: 'Bash', input: { command: 'npm run lint' } });
+  const other = await seedConversation(request, pid);
+  await page.goto(`/?conversation=${conversationId}`);
+  const card = page.getByTestId('alert-card');
+  const toggle = page.getByTestId('alert-dock-toggle');
+  const log = page.getByTestId('chat-panel').getByRole('list', { name: 'Conversation', exact: true });
+  await expect(card).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toContainText('1 item needs you');
+  await expect(toggle).toContainText('Hide');
+  const before = (await log.boundingBox())!.height;
+
+  await toggle.click();
+  await expect(card).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toContainText('Show');
+  expect((await log.boundingBox())!.height).toBeGreaterThan(before);
+  await expectAccessible(page, 'Home with folded prompts');
+  // A key must not answer a prompt that Dave cannot see.
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('y');
+  expect(((await (await request.get(`/api/prompts/${promptId}`)).json()) as { prompt: { status: string } }).prompt.status).toBe('open');
+
+  await toggle.click();
+  await expect(card).toBeVisible();
+  await toggle.click();
+  await expect(card).toBeHidden();
+  // Another conversation and the way back open the prompts again.
+  await unfold(page, 'climbing-log');
+  await projectGroup(page, 'climbing-log').locator(`[data-key="c${other}"]`).getByRole('link').click();
+  await expect(card).toHaveCount(0);
+  await page.getByTestId('needs-you-list').locator(`[data-key="c${conversationId}"]`).getByRole('link').click();
+  await expect(card).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
 // ---- Outside conversations (spec section 6.16, item 1.7) -----------------------------------
 
 const DEMO_HOST = '/home/dave/workspace/demo-app';
