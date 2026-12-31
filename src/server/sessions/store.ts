@@ -147,14 +147,14 @@ export function emptyTotals(): ConversationTotals {
 export class ConversationsStore {
   constructor(private readonly db: Db) {}
 
-  create(input: { projectId: number; taskId: number | null; title: string | null; model: string | null; permissionMode?: PermissionMode }): number {
+  create(input: { projectId: number; taskId: number | null; title: string | null; model: string | null; permissionMode?: PermissionMode; modeAfterPlan?: Exclude<PermissionMode, 'plan'> }): number {
     const t = now();
     const r = this.db
       .prepare(
-        `INSERT INTO conversations (project_id, task_id, origin, state, model, permission_mode, title, created_at, updated_at)
-         VALUES (?, ?, 'acc', 'idle', ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (project_id, task_id, origin, state, model, permission_mode, mode_after_plan, title, created_at, updated_at)
+         VALUES (?, ?, 'acc', 'idle', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.projectId, input.taskId, input.model, input.permissionMode ?? DEFAULT_PERMISSION_MODE, input.title, t, t);
+      .run(input.projectId, input.taskId, input.model, input.permissionMode ?? DEFAULT_PERMISSION_MODE, input.modeAfterPlan ?? DEFAULT_PERMISSION_MODE, input.title, t, t);
     return Number(r.lastInsertRowid);
   }
 

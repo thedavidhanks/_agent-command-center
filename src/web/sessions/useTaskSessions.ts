@@ -4,18 +4,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerEvent } from '../../shared/events';
 import { subscribeEvents } from '../api';
-import { DEFAULT_PERMISSION_MODE, modelHasAutoMode } from '../../shared/sessions';
+import { modelHasAutoMode, PERMISSION_MODES } from '../../shared/sessions';
 import { mergeMessages } from '../lib/chat-logic';
-import type { Conversation, ConversationMessage, HelperUsage, PermissionMode, Prompt, SessionOptions } from '../../shared/sessions';
+import type { Conversation, ConversationMessage, HelperUsage, Prompt, SessionOptions } from '../../shared/sessions';
 import { sessionsApi } from './api';
 import { useMode, type ModeControl } from './useMode';
 import { useModel, type ModelControl } from './useModel';
 
 export type SessionsState = 'loading' | 'ready' | 'error';
 
-const MODES_OF_EVERY_MODEL: PermissionMode[] = [DEFAULT_PERMISSION_MODE, 'plan', 'default'];
-// Auto joins once the server says that the model offers it.
-const NO_OPTIONS: SessionOptions = { permissionModes: MODES_OF_EVERY_MODEL, models: [], defaultModel: null, commands: [], commandsKnown: false };
+// Until the server answers, every mode is on offer, so a quick first message
+// still starts in Auto. The server uses Accept edits when the model has no Auto.
+const NO_OPTIONS: SessionOptions = { permissionModes: [...PERMISSION_MODES], models: [], defaultModel: null, commands: [], commandsKnown: false };
 
 export interface TaskSessions {
   state: SessionsState;

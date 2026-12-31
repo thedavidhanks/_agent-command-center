@@ -100,8 +100,8 @@
 		"CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
 		"CLAUDE_CODE_USE_VERTEX": "${localEnv:CLAUDE_CODE_USE_VERTEX:1}",
 		"CLOUD_ML_REGION": "${localEnv:CLOUD_ML_REGION:global}",
-		"ANTHROPIC_MODEL": "claude-opus-5-5",
-		"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+		"ANTHROPIC_MODEL": "claude-opus-5-6",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
 		// Host paths for path translation (spec section 6.5). Docker resolves bind
 		// mount sources on the host, so the app must hand Docker host paths.
 		// HOST_WORKSPACE_DIR is the host folder mounted at /workspace. It ends in

@@ -45,7 +45,7 @@ and personal projects must not share files, tools, or GitHub accounts.
       own `~/workspace` (section 6.17). This is the app's proposal.
 3. The app runs locally and listens only on `127.0.0.1`.
 4. Claude runs on Google Vertex AI. The project is `rice-tti-pocs`, the region
-   is `global`, and the default model is `claude-opus-5-5`. The Google account
+   is `global`, and the default model is `claude-opus-5-6`. The Google account
    is `dh55@rice.edu`. Dave wrote `rice-tti-poc` in one message. His gcloud
    config and his Windows environment variable both say `rice-tti-pocs`, so
    this design uses `rice-tti-pocs`.
@@ -542,7 +542,8 @@ to. A running container that the app did not start counts as attached.
 4. The options are `settingSources: ["user", "project", "local"]`, so the
    session loads the project's own settings, skills, agents, and MCP servers.
 5. The model is the project's provider model. The default is
-   `claude-opus-5-5`.
+   `claude-opus-5-6`. Dave decided this on 2026-12-31. The default was
+   `claude-opus-5-5` before.
 6. A resumed conversation passes `resume: <sessionId>`.
 7. The app stores every SDK message in SQLite, so the browser can replay a
    conversation without reading the container.
@@ -631,13 +632,16 @@ to. A running container that the app did not start counts as attached.
     2026-12-26. It replaces his decision of 2026-12-22 that every session
     runs in `acceptEdits`.
     1. The modes are Claude Code's own:
-       - **Accept edits** (`acceptEdits`) is the default. File edits inside
-         the container go ahead without a prompt. Commands still prompt
-         unless a rule allows them.
+       - **Accept edits** (`acceptEdits`) lets file edits inside the
+         container go ahead without a prompt. Commands still prompt unless a
+         rule allows them.
        - **Plan** (`plan`) lets the agent read and plan only.
        - **Manual** (`default`) also prompts before each file edit.
        - **Auto** (`auto`) lets Claude Code's own safety check decide instead
-         of Dave.
+         of Dave. A new conversation in any project starts in this mode. Dave
+         decided this on 2026-12-31. The default was Accept edits before. A
+         conversation whose model has no auto mode starts in Accept edits.
+         Conversations from before the change keep their mode.
     2. ACC does not offer `bypassPermissions` or `dontAsk`.
     3. Dave picks the mode before the first message and can change it at any
        time, also while the agent works. Shift+Tab goes to the next mode
@@ -649,7 +653,8 @@ to. A running container that the app did not start counts as attached.
        If Claude Code still refuses auto mode, ACC uses Accept edits, tells
        Dave, and stops showing Auto for that model until ACC restarts.
     6. Once Dave approves a plan, the mode from before the plan returns. A
-       plan has no "allow always".
+       conversation that started in Plan goes to the default mode. A plan has
+       no "allow always".
     7. The baseline of items 17 and 18 applies in every mode.
 17. Every ACC session also gets a baseline deny list. The list blocks these
     actions even when a broader allow rule exists:
@@ -1169,7 +1174,7 @@ that the Settings page let him change the default provider later.
    the first choice, its own setup. This is a change from Phase 2: a project
    with no provider recorded used to mean the default provider.
 2. ACC's default provider is Vertex. It sets `CLAUDE_CODE_USE_VERTEX=1`, a
-   Vertex project ID, a region, and the model `claude-opus-5-5`. The project
+   Vertex project ID, a region, and the model `claude-opus-5-6`. The project
    ID and the region each come from the first of these sources that supplies
    one. The first source is a value Dave saved on the Settings page. The
    second source is the private defaults file, which `ACC_PRIVATE_DEFAULTS`
@@ -1869,8 +1874,8 @@ no host shell is involved. The host shell would otherwise differ between
 | `CLAUDE_CODE_USE_VERTEX` | `${localEnv:CLAUDE_CODE_USE_VERTEX:1}` |
 | `ANTHROPIC_VERTEX_PROJECT_ID` | `${localEnv:ANTHROPIC_VERTEX_PROJECT_ID:rice-tti-pocs}` |
 | `CLOUD_ML_REGION` | `${localEnv:CLOUD_ML_REGION:global}` |
-| `ANTHROPIC_MODEL` | `claude-opus-5-5` |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `claude-opus-5-5` |
+| `ANTHROPIC_MODEL` | `claude-opus-5-6` |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `claude-opus-5-6` |
 | `HOST_WORKSPACE_DIR` | `${localWorkspaceFolder}/..` |
 | `HOST_USERPROFILE` | `${localEnv:USERPROFILE:/Users/}${localEnv:USER}` |
 
@@ -1925,7 +1930,7 @@ instance serves port 4317 as a separate Docker Compose service (section
 
 ### 7.7 Project Claude settings
 
-`.claude/settings.json` sets the model to `claude-opus-5-5`. It adds the
+`.claude/settings.json` sets the model to `claude-opus-5-6`. It adds the
 `github-workflows` and `impeccable` marketplaces and enables the
 `github-workflow` and `impeccable` plugins.
 
@@ -2352,7 +2357,7 @@ which names the work that added it.
     `acc-dev-net` or a port published on the host's `127.0.0.1:4318`.
     Containers can't reach a port that VS Code only forwards. Nobody has
     tested either option (section 6.7, item 15).
-62. The default model IDs are `claude-opus-5-5`, `claude-sonnet-5-6`, and
+62. The default model IDs are `claude-opus-5-6`, `claude-sonnet-5-6`, and
     `claude-haiku-4-5`. No Haiku 5 model exists in `rice-tti-pocs` (section
     6.20, item 10).
 63. Eleven of Dave's repo dev containers use the `node` user. They will fail

@@ -66,7 +66,7 @@ test.beforeEach(async ({ request }) => {
 
 test.afterAll(async ({ request }) => {
   // Other specs on this server expect the default models.
-  await request.put('/api/settings/models', { data: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5', subagentModel: 'sonnet', modelGuidance: '' } });
+  await request.put('/api/settings/models', { data: { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5', subagentModel: 'sonnet', modelGuidance: '' } });
 });
 
 test('Dave changes the model IDs, the helper model, and the guidance from the keyboard', async ({ page, request }) => {
@@ -75,7 +75,7 @@ test('Dave changes the model IDs, the helper model, and the guidance from the ke
   await expect(section.getByRole('heading', { name: 'Models' })).toBeVisible();
   await expect(section).toContainText('A change applies to new sessions.');
   const opus = section.getByLabel('Opus model ID');
-  await expect(opus).toHaveValue('claude-opus-5-5');
+  await expect(opus).toHaveValue('claude-opus-5-6');
   await expect(section.getByLabel('Helper model')).toHaveValue('sonnet');
   await expect(section.getByLabel('Model guidance for the lead agent')).toHaveAttribute('placeholder', /Haiku helpers for searching and reading/);
   await bothSchemes(page, 'The models section');
@@ -90,7 +90,7 @@ test('Dave changes the model IDs, the helper model, and the guidance from the ke
   await expect(section.getByTestId('models-message')).toHaveText('Fix the marked fields first.');
   await expect(section.getByText('Use letters, digits, dots, hyphens, and @ only, with no spaces.')).toBeVisible();
   await bothSchemes(page, 'The models section with a field error');
-  expect(((await (await request.get('/api/settings/models')).json()) as { settings: { opus: string } }).settings.opus).toBe('claude-opus-5-5');
+  expect(((await (await request.get('/api/settings/models')).json()) as { settings: { opus: string } }).settings.opus).toBe('claude-opus-5-6');
 
   // A good change saves at once and says what changed.
   await page.keyboard.press('ControlOrMeta+a');
@@ -104,7 +104,7 @@ test('Dave changes the model IDs, the helper model, and the guidance from the ke
   await section.getByTestId('models-save').focus();
   await page.keyboard.press('Enter');
   await expect(section.getByTestId('models-message')).toHaveText(
-    'The Opus model ID is now claude-opus-6-0. It was claude-opus-5-5. Helpers now use Haiku unless an agent names its own model. The lead agent now gets your model guidance. New sessions use these settings.',
+    'The Opus model ID is now claude-opus-6-0. It was claude-opus-5-6. Helpers now use Haiku unless an agent names its own model. The lead agent now gets your model guidance. New sessions use these settings.',
   );
   const saved = (await (await request.get('/api/settings/models')).json()) as { settings: Record<string, string> };
   expect(saved.settings).toMatchObject({ opus: 'claude-opus-6-0', subagentModel: 'haiku', modelGuidance: 'Use Haiku helpers for reading. Use Opus only to plan.' });

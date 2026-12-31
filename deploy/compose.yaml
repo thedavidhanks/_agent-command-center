@@ -56,8 +56,8 @@ services:
       CLAUDE_CODE_USE_VERTEX: ${CLAUDE_CODE_USE_VERTEX:-1}
       ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID-your-gcp-project}
       CLOUD_ML_REGION: ${CLOUD_ML_REGION:-global}
-      ANTHROPIC_MODEL: claude-opus-5-5
-      ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-5
+      ANTHROPIC_MODEL: claude-opus-5-6
+      ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6
       # The sign-in reminders use the container's time zone (spec section 6.8).
       TZ: ${TZ:-}
     # The same mounts as the dev container (spec section 7.3), plus the Docker

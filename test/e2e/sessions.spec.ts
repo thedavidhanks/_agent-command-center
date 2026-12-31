@@ -223,8 +223,9 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
   };
 
   // The choice before the first message starts the conversation in that mode.
-  await expect(mode).toHaveText('Accept edits');
+  await expect(mode).toHaveText('Auto');
   await box.fill('Plan the filter.');
+  await box.press('Shift+Tab');
   await box.press('Shift+Tab');
   await expect(mode).toHaveText('Plan');
   await expect(box).toBeFocused();
@@ -268,7 +269,7 @@ test('Each conversation has its own permission mode, and Shift+Tab changes it', 
 
   // A new conversation starts in the default mode, and the old one keeps its own.
   await chat.getByRole('button', { name: 'New conversation' }).click();
-  await expect(mode).toHaveText('Accept edits');
+  await expect(mode).toHaveText('Auto');
   expect(await stored()).toEqual(['default']);
   await expectAccessible(page, 'Task page with a permission mode');
 });

@@ -291,7 +291,7 @@ describe('project creation', () => {
       'github-workflows': { source: { source: 'github', repo: 'octo-personal/github-workflows' } },
     });
     expect(settings.env).toEqual({ CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project', CLOUD_ML_REGION: 'global' });
-    expect(settings.model).toBe('claude-opus-5-5');
+    expect(settings.model).toBe('claude-opus-5-6');
     expect(settings.permissions.allow).toContain('Bash(git status:*)');
     expect(settings.permissions.deny).toContain('Edit');
     const mcp = JSON.parse(readFileSync(path.join(dir, '.mcp.json'), 'utf8'));

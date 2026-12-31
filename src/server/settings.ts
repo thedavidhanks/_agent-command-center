@@ -19,7 +19,8 @@ import type { StoredCheck } from './setup/types.js';
  *   1. claude-haiku-4-5 works. claude-haiku-5-5 and claude-haiku-5 return 404.
  *   2. claude-sonnet-5 works. The Phase 2 spikes also confirmed claude-sonnet-5-6,
  *      which the spikes recommend as the default (spike section 5).
- *   3. claude-opus-5-5 works.
+ *   3. claude-opus-5-5 works. A live call on 2026-12-31 confirmed
+ *      claude-opus-5-6, which Dave made the default that day.
  *
  * The GCP project value below is a placeholder. loadPrivateDefaults below
  * explains where the real value comes from. Accounts live in their own table
@@ -28,7 +29,7 @@ import type { StoredCheck } from './setup/types.js';
 export const DEFAULT_SETTINGS = {
   'models.haiku': 'claude-haiku-4-5',
   'models.sonnet': 'claude-sonnet-5-6',
-  'models.opus': 'claude-opus-5-5',
+  'models.opus': 'claude-opus-5-6',
   /** Spec section 6.2, item 6, and section 12, item 4. */
   'indexer.intervalMinutes': 10,
   /** The most indexer model calls that run at once. */
