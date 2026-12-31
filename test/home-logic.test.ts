@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Alert } from '../src/shared/alerts.js';
 import type { ConversationSummary } from '../src/shared/sessions.js';
 import type { OutsideSummary } from '../src/shared/history.js';
-import { buildHome, conversationOf, outsideOf, outsideWord, parseSelection, selectionHref, topicOf } from '../src/web/lib/home-logic.js';
+import { buildHome, conversationOf, dockStaysFolded, outsideOf, outsideWord, parseSelection, selectionHref, topicOf } from '../src/web/lib/home-logic.js';
 import { queueKey } from '../src/web/lib/keyboard.js';
 import { accCommand, matchCommands, parseSlash, slashQuery } from '../src/web/lib/slash-logic.js';
 
@@ -187,4 +187,23 @@ it('g goes to the next item outside a text field', () => {
   expect(queueKey({ key: 'g' }, { inField: false, inBay: false })).toBe('nextNeed');
   expect(queueKey({ key: 'g' }, { inField: true, inBay: false })).toBeNull();
   expect(queueKey({ key: 'g', repeat: true }, { inField: false, inBay: false })).toBeNull();
+});
+
+describe('dockStaysFolded (spec section 6.16, item 1.11)', () => {
+  const fold = { key: 'c1', ids: new Set([7, 8]) };
+
+  it('holds while Dave stays and no alert is new', () => {
+    expect(dockStaysFolded(fold, 'c1', [7, 8])).toBe(true);
+    expect(dockStaysFolded(fold, 'c1', [8])).toBe(true);
+    expect(dockStaysFolded(fold, 'c1', [])).toBe(true);
+  });
+
+  it('opens for a new alert', () => {
+    expect(dockStaysFolded(fold, 'c1', [7, 8, 9])).toBe(false);
+  });
+
+  it('opens in another conversation and without a fold', () => {
+    expect(dockStaysFolded(fold, 'c2', [7])).toBe(false);
+    expect(dockStaysFolded(null, 'c1', [7])).toBe(false);
+  });
 });

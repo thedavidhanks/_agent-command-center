@@ -319,10 +319,55 @@
 .chat-alerts {
   flex: 0 1 auto;
   min-height: 8rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+/* Folded, the dock keeps only its bar, and the log takes the room (spec 6.16, item 1.11). */
+.chat-alerts.is-folded {
+  flex: none;
+  min-height: 0;
+}
+.chat-alerts-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0 var(--s-1);
+  border: 0;
+  border-block: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.chat-alerts-bar > svg {
+  flex: none;
+}
+.chat-alerts-count {
+  font-weight: 600;
+}
+.chat-alerts-action {
+  margin-left: auto;
+  color: var(--ink-2);
+}
+.chat-alerts-bar:hover .chat-alerts-action {
+  color: inherit;
+}
+.chat-alerts-list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+}
+.chat-alerts-list[hidden] {
+  display: none;
 }
 .alert-card {
   flex: none;
@@ -1145,7 +1190,7 @@
   }
   .home-list,
   .home-main,
-  .chat-alerts {
+  .chat-alerts-list {
     overflow-y: visible;
   }
   .home-main .chat-log {

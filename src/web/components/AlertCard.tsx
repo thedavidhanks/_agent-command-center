@@ -1,13 +1,13 @@
 // One alert in Home's right panel (spec section 6.9). It names what waits,
 // shows how to fix or answer it, and offers Later and Done.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { needsAction, type Alert } from '../../shared/alerts';
 import type { Prompt } from '../../shared/sessions';
 import { alertTerminalSignin } from '../../shared/terminal';
-import { waited } from '../lib/format';
+import { plural, waited } from '../lib/format';
 import { alertButtonLabel } from '../lib/terminal-logic';
 import { useTerminal } from '../terminal-store';
-import { CopyIcon, TerminalIcon } from './icons';
+import { ChevronIcon, CopyIcon, TerminalIcon } from './icons';
 import { PromptById, type PromptHandle } from './PromptAnswer';
 
 export const KIND_LABEL: Record<Alert['kind'], string> = {
@@ -157,5 +157,43 @@ export function AlertCard(props: Props) {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * The open alerts above Home's message box (spec section 6.16, item 1.11). A bar
+ * folds them so Dave can read the conversation log. Folding only hides the
+ * cards, so a half-written answer stays.
+ */
+export function AlertDock({
+  count,
+  folded,
+  onFold,
+  children,
+}: {
+  count: number;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className={`chat-alerts${folded ? ' is-folded' : ''}`} data-testid="alert-dock">
+      <button
+        type="button"
+        className="chat-alerts-bar"
+        aria-expanded={!folded}
+        aria-controls={id}
+        onClick={() => onFold(!folded)}
+        data-testid="alert-dock-toggle"
+      >
+        <ChevronIcon open={!folded} />
+        <span className="chat-alerts-count">{plural(count, 'item needs', 'items need')} you</span>
+        <span className="chat-alerts-action">{folded ? 'Show' : 'Hide'}</span>
+      </button>
+      <div id={id} className="chat-alerts-list" hidden={folded}>
+        {children}
+      </div>
+    </div>
   );
 }
