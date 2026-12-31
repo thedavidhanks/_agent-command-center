@@ -1293,7 +1293,8 @@ builder runs that skill when building the front end.
          project. Dave can open one, watch its messages arrive, and send an
          instruction while the agent works.
       4. "Later" holds the postponed items.
-      5. The other open conversations follow in groups by project.
+      5. "Idle and finished" holds the other open conversations, in one
+         folded group per project (item 1.10).
 
       A conversation shows only once.
    2. A row's header shows the topic and the project, as `{topic} -
@@ -1308,7 +1309,8 @@ builder runs that skill when building the front end.
    3. A sign-in problem, a failed container, and a container choice have rows
       of their own. The right panel then shows the fix.
    4. Conversations of finished tasks stay folded behind a "Show finished"
-      button in their project's group.
+      button in their project's group. The button shows after Dave unfolds
+      the group (item 1.10).
    5. The right panel loads every stored message, however long the
       conversation is, and opens at the newest one. Before 2026-12-29 it
       loaded only the oldest 500, which hid the final reply of a longer
@@ -1385,6 +1387,19 @@ builder runs that skill when building the front end.
       4. An image shows as a link, so opening a conversation loads nothing
          from another server. Raw HTML shows as plain text. A link to a file
          path also shows as plain text, because ACC has no page for it.
+   10. The project groups sit under a heading, and each group folds. Dave
+       asked for this on 2026-12-31, because the many idle conversations made
+       the list long. He approved these rules the same day:
+       1. The heading "Idle and finished" stands above the project groups.
+       2. Each project's name is a button that folds or unfolds its group.
+          The button shows how many open conversations the group holds. When
+          the group holds only finished ones, it shows how many are finished.
+       3. Every group starts folded. A group stays unfolded until Dave leaves
+          Home, and Home starts folded again when he comes back.
+       4. A "Project page" link beside the button opens the project's page.
+       5. When Dave opens a conversation whose group is folded, that group
+          unfolds once, so the open row shows. Dave can fold it again.
+       6. The keys that move between rows skip the rows of a folded group.
 
    **Projects.** Shows every project with its description, its tags, and its
    open tasks. It holds the search results, the filter for open tasks, and the
