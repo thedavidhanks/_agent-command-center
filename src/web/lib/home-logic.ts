@@ -208,3 +208,13 @@ export function outsideWord(entry: Pick<OutsideSummary, 'entrypoint' | 'live'>):
   const where = entry.entrypoint === 'cli' ? 'the terminal' : 'VS Code';
   return `${entry.live ? 'Live in' : 'In'} ${where}`;
 }
+
+/** The alerts that Dave folded above the message box, and the conversation they belong to (spec section 6.16, item 1.11). */
+export interface DockFold {
+  key: string | null;
+  ids: ReadonlySet<number>;
+}
+
+/** True while the fold still holds: Dave is in the same conversation, and every open alert was there when he folded. */
+export const dockStaysFolded = (fold: DockFold | null, openKey: string | null, alertIds: readonly number[]): boolean =>
+  fold !== null && fold.key === openKey && alertIds.every((id) => fold.ids.has(id));

@@ -9,7 +9,7 @@ import type { Task } from '../../shared/tasks';
 import type { Project } from '../../shared/types';
 import { useAlerts } from '../alerts-store';
 import { api, subscribeEvents } from '../api';
-import { AlertCard, isPrompt, KIND_LABEL, KIND_TONE } from '../components/AlertCard';
+import { AlertCard, AlertDock, isPrompt, KIND_LABEL, KIND_TONE } from '../components/AlertCard';
 import { ChevronIcon, KeyboardIcon } from '../components/icons';
 import { NewConversation } from '../components/NewConversation';
 import { OutsidePanel } from '../components/OutsidePanel';
@@ -21,6 +21,8 @@ import {
   buildHome,
   conversationKey,
   conversationOf,
+  dockStaysFolded,
+  type DockFold,
   itemHref,
   outsideKey,
   outsideOf,
@@ -301,6 +303,8 @@ export function HomePage() {
   const [missing, setMissing] = useState<number | null>(null);
   // Prompt alerts that ACC cannot answer here. Done dismisses them with force.
   const [unanswerable, setUnanswerable] = useState<ReadonlySet<number>>(new Set());
+  // The alerts that Dave folded away above the message box, and in which conversation (spec section 6.16, item 1.11).
+  const [dockFold, setDockFold] = useState<DockFold | null>(null);
   // Alerts with a Later or Done request in flight. A second press must not send another.
   const busy = useRef(new Set<number>());
   const rows = useRef(new Map<string, HTMLAnchorElement>());
@@ -390,6 +394,14 @@ export function HomePage() {
     if (!shown) return [];
     return allAlerts.filter((a) => conversationOf(a, known ? conversations : [...conversations, shown])?.id === shown.id);
   }, [selection, shown, known, allAlerts, conversations, outside, openKey]);
+  // The fold lasts while Dave stays in the conversation and no new alert arrives.
+  if (dockFold && dockFold.key !== openKey) setDockFold(null);
+  const dockFolded = dockStaysFolded(
+    dockFold,
+    openKey,
+    openAlerts.map((a) => a.id),
+  );
+  const foldDock = (fold: boolean) => setDockFold(fold ? { key: openKey, ids: new Set(openAlerts.map((a) => a.id)) } : null);
   const nextItems = home.needsYou.filter((i) => i.key !== openKey);
 
   // ---- The visible rows, in order --------------------------------------------------
@@ -522,7 +534,8 @@ export function HomePage() {
       const idle = !active || active === document.body;
       const inList = !!active?.closest('.home-list');
       // A narrow window can hide the panel. Its prompt must not take a key that Dave cannot see it take.
-      const handle = panel.current?.offsetParent ? promptHandle.current : null;
+      // A folded prompt follows the same rule (spec section 6.16, item 1.11).
+      const handle = panel.current?.offsetParent && !dockFolded ? promptHandle.current : null;
       const option = optionKey(e, { inField, inBay: inPage || idle });
       if (option !== null) {
         if (!handle) return;
@@ -534,7 +547,7 @@ export function HomePage() {
       if (!action || action === 'search') return;
       const at = cursor ?? openKey;
       const item = visible.find((i) => i.key === at) ?? null;
-      const alert = at === openKey ? (openAlerts[0] ?? null) : item ? (alertsOf(item)[0] ?? null) : null;
+      const alert = at === openKey ? (dockFolded ? null : (openAlerts[0] ?? null)) : item ? (alertsOf(item)[0] ?? null) : null;
       switch (action) {
         case 'next':
         case 'prev': {
@@ -638,6 +651,12 @@ export function HomePage() {
     />
   ));
 
+  const dock = cards.length > 0 && (
+    <AlertDock count={cards.length} folded={dockFolded} onFold={foldDock}>
+      {cards}
+    </AlertDock>
+  );
+
   const back = (
     <Link to="/" className="btn btn-sm home-back" onClick={() => setAuto(null)}>
       Back to the list
@@ -670,7 +689,7 @@ export function HomePage() {
                 {back}
               </>
             }
-            alerts={cards.length > 0 && <div className="chat-alerts">{cards}</div>}
+            alerts={dock}
           />
         );
       }
@@ -694,7 +713,7 @@ export function HomePage() {
               {back}
             </>
           }
-          alerts={cards.length > 0 && <div className="chat-alerts">{cards}</div>}
+          alerts={dock}
           onContinued={(id) => {
             // The button that had the focus leaves with this panel, so the new conversation's heading takes it.
             pendingFocus.current = 'panel';
