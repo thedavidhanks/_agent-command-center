@@ -28,7 +28,7 @@ describe('model settings', () => {
 
   it('returns the stored values, the defaults, and the default guidance', async () => {
     const v = (await app.inject({ method: 'GET', url: '/api/settings/models' })).json() as ModelSettingsView;
-    expect(v.settings).toEqual({ opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5', subagentModel: 'sonnet', modelGuidance: '' });
+    expect(v.settings).toEqual({ opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-4-5', subagentModel: 'sonnet', modelGuidance: '' });
     expect(v.defaults).toEqual(v.settings);
     expect(v.defaultModelGuidance).toContain('Haiku helpers for searching and reading');
   });
@@ -40,7 +40,7 @@ describe('model settings', () => {
     expect(body.settings).toMatchObject({ opus: 'claude-opus-6-0', subagentModel: 'haiku', modelGuidance: 'Use Haiku helpers for everything.' });
     // The haiku ID did not change, so it has no entry.
     expect(body.changes).toEqual([
-      { field: 'opus', before: 'claude-opus-5-5', after: 'claude-opus-6-0' },
+      { field: 'opus', before: 'claude-opus-5-6', after: 'claude-opus-6-0' },
       { field: 'subagentModel', before: 'sonnet', after: 'haiku' },
       { field: 'modelGuidance', before: '', after: 'Use Haiku helpers for everything.' },
     ]);
@@ -62,7 +62,7 @@ describe('model settings', () => {
       const res = await put(payload);
       expect(res.statusCode, JSON.stringify(payload).slice(0, 60)).toBe(400);
     }
-    expect(ctx.settings.get('models.opus')).toBe('claude-opus-5-5');
+    expect(ctx.settings.get('models.opus')).toBe('claude-opus-5-6');
     // Fastify drops unknown fields, as on every other route, so they change nothing.
     const other = await put({ other: 'x' });
     expect(other.statusCode).toBe(200);

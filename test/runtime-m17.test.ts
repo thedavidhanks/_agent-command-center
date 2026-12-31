@@ -380,7 +380,7 @@ describe('milestone M17 runtime and project gaps', () => {
       ctx.settings.set('models.sonnet', 'claude-sonnet-test');
       const res = await app.inject({ method: 'GET', url: '/api/model-choices' });
       expect(res.json().choices).toEqual([
-        { alias: 'opus', label: 'Opus', model: 'claude-opus-5-5' },
+        { alias: 'opus', label: 'Opus', model: 'claude-opus-5-6' },
         { alias: 'sonnet', label: 'Sonnet', model: 'claude-sonnet-test' },
         { alias: 'haiku', label: 'Haiku', model: 'claude-haiku-4-5' },
       ]);

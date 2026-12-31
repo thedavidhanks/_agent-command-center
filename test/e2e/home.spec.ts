@@ -53,8 +53,8 @@ test('The list shows what needs Dave first, then each project, and a conversatio
   await expect(chat.getByRole('heading', { level: 2 })).toHaveText('Add grade filters to the route list - demo-app');
   await expect(chat).toContainText('I will read the route list first');
   await expect(chat.getByText('The reply finished')).toBeInViewport();
-  await expect(chat.getByTestId('mode-picker')).toHaveText('Accept edits');
-  await expect(chat.getByTestId('model-picker')).toHaveText('Opus 5.5');
+  await expect(chat.getByTestId('mode-picker')).toHaveText('Auto');
+  await expect(chat.getByTestId('model-picker')).toHaveText('Opus 5.6');
   await chat.getByTestId('usage-row').locator('summary').first().click();
   await expect(chat.getByTestId('usage-row')).toContainText('Explore');
   await expectAccessible(page, 'Home with a conversation');
@@ -227,7 +227,7 @@ test('The mode menu flies out of its button, and its keys stay in it', async ({ 
     await expect(page.getByTestId('permission-mode').locator('select, label')).toHaveCount(0);
     await mode.focus();
     await page.keyboard.press('ArrowUp');
-    await expect(menu.getByRole('menuitemradio', { name: /Accept edits/ })).toBeFocused();
+    await expect(menu.getByRole('menuitemradio', { name: /^Auto/ })).toBeFocused();
     await expectAccessible(page, `The mode menu at ${width}px`);
     await page.waitForTimeout(250);
     const box = (await page.locator('.flyout-menu:popover-open').boundingBox())!;
@@ -252,9 +252,9 @@ test('The mode menu flies out of its button, and its keys stay in it', async ({ 
     await page.getByTestId('chat-panel').getByRole('heading', { level: 2 }).click({ force: true });
     await expect(menu).toBeHidden();
     await mode.click();
-    await menu.getByRole('menuitemradio', { name: /Accept edits/ }).click();
-    await expect(mode).toHaveText('Accept edits');
-    await expect.poll(async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { permissionMode: string } }).conversation.permissionMode).toBe('acceptEdits');
+    await menu.getByRole('menuitemradio', { name: /^Auto/ }).click();
+    await expect(mode).toHaveText('Auto');
+    await expect.poll(async () => ((await (await request.get(`/api/conversations/${id}`)).json()) as { conversation: { permissionMode: string } }).conversation.permissionMode).toBe('auto');
   }
   const { needYou } = (await (await request.get('/api/alerts')).json()) as { needYou: { title: string }[] };
   expect(needYou.map((a) => a.title)).toContain('Finished: a key must not close this');

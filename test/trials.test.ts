@@ -179,7 +179,7 @@ describe('M14 usage, suggestions, and trials', () => {
       const created = await post('/api/trials', { suggestionId: suggestion.id, cases: ids.slice(0, 2).map((usageRecordId) => ({ usageRecordId })) });
       const trial = (created.json() as { trial: Trial }).trial;
       expect(trial.status).toBe('draft');
-      expect(trial.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-6', 'claude-opus-5-5']);
+      expect(trial.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-6', 'claude-opus-5-6']);
       expect(trial.todayModel).toBe('claude-opus-5-5');
       expect(trial.cases[0]!.leadNext).toContain('src/routes.ts');
 
@@ -237,9 +237,9 @@ describe('M14 usage, suggestions, and trials', () => {
       const { suggestion, ids } = await suggestionWithCases();
       t.executor.outcome = (req) => (req.model.includes('opus') ? { status: 'failed', error: 'The container stopped.' } : {});
       const done = await runTrial(suggestion.id, ids, { compareToday: false });
-      const opus = done.runs.filter((r) => r.model === 'claude-opus-5-5');
+      const opus = done.runs.filter((r) => r.model === 'claude-opus-5-6');
       expect(opus.every((r) => r.grade === 'fail' && /did not finish/.test(r.gradeReason!))).toBe(true);
-      expect(t.grader.inputs.filter((i) => i.run.model === 'claude-opus-5-5')).toHaveLength(0);
+      expect(t.grader.inputs.filter((i) => i.run.model === 'claude-opus-5-6')).toHaveLength(0);
     });
 
     it('refuses to confirm when the estimate passes the daily spend limit', async () => {
@@ -343,7 +343,7 @@ describe('M14 usage, suggestions, and trials', () => {
       const finding = t.ctx.review.store.finding(list[0]!.findingId!) as Finding;
       expect(finding.source).toBe('adoption');
       expect(finding.proposal!.kind).toBe('project_agent');
-      expect(finding.proposal!.model).toBe('claude-opus-5-5');
+      expect(finding.proposal!.model).toBe('claude-opus-5-6');
       // A second check raises no second finding.
       expect(t.ctx.trials.adoption.check()).toBe(0);
     });

@@ -335,6 +335,7 @@ The command keeps running in the container.
 8. `POST /api/conversations/:id/close` ends the conversation's Claude process.
    `PUT /api/conversations/:id/permission-mode` with `{ "permissionMode": "plan" }` changes the permission mode (spec section 6.7, item 16).
    The modes are `acceptEdits`, `plan`, `default` (Manual in the app), and `auto`.
+   A new conversation starts in `auto`, or in `acceptEdits` when its model has no auto mode.
    The answer holds the conversation and a `notice`. The notice is null unless ACC had to use Accept edits instead of auto.
    Each conversation's `permissionModes` lists the modes that its model offers.
    `GET /api/projects/:id/permission-modes?taskId=<id>` lists them for a conversation that has not started. `taskId` is optional.
@@ -720,7 +721,7 @@ These IDs were tried against a Vertex project in region `global` on 2026-12-23.
 1. `claude-haiku-4-5` works. It is the indexer's default.
 2. `claude-haiku-5-5`, `claude-haiku-5`, `claude-haiku-5-0`, `claude-haiku-4-6`, and `claude-haiku-4-8` return 404.
 3. `claude-sonnet-5` works. The Phase 2 spikes also confirmed `claude-sonnet-5-6`, which is the default.
-4. `claude-opus-5-5` works.
+4. `claude-opus-5-5` works. A live call on 2026-12-31 confirmed `claude-opus-5-6`, which is the default.
 
 The settings table stores the IDs under `models.haiku`, `models.sonnet`, and `models.opus`.
 

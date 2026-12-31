@@ -2,7 +2,7 @@
 // item 16). Shift+Tab can pass over several modes in a row. ACC sends only the
 // mode where Dave stops, so passing over Auto never turns it on.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_PERMISSION_MODE, type Conversation, type PermissionMode } from '../../shared/sessions';
+import { DEFAULT_PERMISSION_MODE, FALLBACK_PERMISSION_MODE, type Conversation, type PermissionMode } from '../../shared/sessions';
 import { nextMode } from '../lib/permission-mode';
 import { sessionsApi } from './api';
 
@@ -34,7 +34,8 @@ export function useMode(conversation: Conversation | null, draftModes: readonly 
 
   const modes = conversation?.permissionModes ?? draftModes;
   const chosen = wanted ?? conversation?.permissionMode ?? draft;
-  const mode = modes.includes(chosen) ? chosen : DEFAULT_PERMISSION_MODE;
+  // A model without Auto shows Accept edits, also for a draft that starts in Auto.
+  const mode = modes.includes(chosen) ? chosen : FALLBACK_PERMISSION_MODE;
   const modeRef = useRef(mode);
   modeRef.current = mode;
 

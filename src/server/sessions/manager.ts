@@ -27,7 +27,7 @@ import type {
   SessionOptions,
   SlashCommandInfo,
 } from '../../shared/sessions.js';
-import { isPermissionMode, modelHasAutoMode, PERMISSION_MODE_LABEL, PERMISSION_MODES } from '../../shared/sessions.js';
+import { FALLBACK_PERMISSION_MODE, isPermissionMode, modelHasAutoMode, PERMISSION_MODE_LABEL, PERMISSION_MODES, startingMode } from '../../shared/sessions.js';
 import { AccountsStore, displayNameOf } from '../accounts/store.js';
 import type { Db } from '../db/index.js';
 import type { Settings } from '../settings.js';
@@ -304,7 +304,7 @@ export class SessionManager {
     this.note(id, `Dave changed the model to ${wanted}.`);
     let notice: string | null = null;
     if (this.store.row(id)!.permission_mode === 'auto' && !this.modesOfModel(wanted).includes('auto')) {
-      await this.setPermissionMode(id, 'acceptEdits');
+      await this.setPermissionMode(id, FALLBACK_PERMISSION_MODE);
       notice = this.autoRefusedText(id);
     }
     this.publishModel(id);
@@ -334,7 +334,7 @@ export class SessionManager {
 
   private withModes(c: Conversation): Conversation {
     const permissionModes = this.modesOf(c);
-    return { ...c, permissionModes, permissionMode: permissionModes.includes(c.permissionMode) ? c.permissionMode : 'acceptEdits' };
+    return { ...c, permissionModes, permissionMode: permissionModes.includes(c.permissionMode) ? c.permissionMode : FALLBACK_PERMISSION_MODE };
   }
 
   /**
@@ -374,12 +374,17 @@ export class SessionManager {
       const task = this.store.task(taskId);
       if (!task || task.projectId !== project.id) throw new SessionError(404, 'Task not found in this project');
     }
+    const model = input.model?.trim() || null;
+    // A conversation starts in Auto when its model offers Auto, and otherwise in Accept edits (Dave's decision of 2026-12-31).
+    const startsIn = startingMode(this.modesOf({ model, projectId: project.id, taskId }));
     const id = this.store.create({
       projectId: project.id,
       taskId,
       title: input.title?.trim() || null,
-      model: input.model?.trim() || null,
-      permissionMode: input.permissionMode,
+      model,
+      permissionMode: input.permissionMode ?? startsIn,
+      // A conversation that starts in Plan has no earlier mode, so an approved plan goes to the default.
+      modeAfterPlan: startsIn,
     });
     const conversation = this.get(id)!;
     this.o.bus.publish('conversation.created', { conversation });
@@ -487,7 +492,7 @@ export class SessionManager {
     }
     if (mode !== 'auto') throw new SessionError(409, `Claude Code did not change the permission mode to ${PERMISSION_MODE_LABEL[mode]}: ${refusal}`);
     if (/unavailable for this model/i.test(refusal)) this.rememberNoAuto(id);
-    await this.applyMode(live, 'acceptEdits');
+    await this.applyMode(live, FALLBACK_PERMISSION_MODE);
     return this.autoRefusedText(id, refusal);
   }
 
@@ -519,7 +524,7 @@ export class SessionManager {
     if (row.permission_mode === 'auto' && reported !== 'plan') {
       if (atStart) this.rememberNoAuto(id);
       this.note(id, this.autoRefusedText(id));
-      next = 'acceptEdits';
+      next = FALLBACK_PERMISSION_MODE;
     } else if (atStart || !isPermissionMode(reported)) {
       // ACC's stored mode is the one that Dave sees, so it wins.
       next = row.permission_mode;
@@ -830,7 +835,7 @@ export class SessionManager {
     // The pin can have changed since Dave chose auto mode.
     if (this.store.row(id)!.permission_mode === 'auto' && !this.modesOfModel(model ?? null).includes('auto')) {
       this.note(id, this.autoRefusedText(id));
-      this.storeMode(id, 'acceptEdits');
+      this.storeMode(id, FALLBACK_PERMISSION_MODE);
     }
 
     const options: Options = {
@@ -870,7 +875,7 @@ export class SessionManager {
         // An approved plan returns to the mode from before the plan.
         const l = this.live.get(conversationId);
         if (l) l.planApproved = true;
-        const mode = this.store.row(conversationId)?.mode_after_plan ?? 'acceptEdits';
+        const mode = this.store.row(conversationId)?.mode_after_plan ?? FALLBACK_PERMISSION_MODE;
         return { ...result, updatedPermissions: [{ type: 'setMode' as const, mode, destination: 'session' as const }] };
       },
       hooks: { PreToolUse: [{ hooks: [this.baselineHook(conversationId, handle, project, task)] }] },

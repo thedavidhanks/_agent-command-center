@@ -34,7 +34,16 @@ export type PermissionMode = 'acceptEdits' | 'plan' | 'default' | 'auto';
 /** The order in which Shift+Tab goes through the modes. */
 export const PERMISSION_MODES: readonly PermissionMode[] = ['acceptEdits', 'plan', 'default', 'auto'];
 
-export const DEFAULT_PERMISSION_MODE: PermissionMode = 'acceptEdits';
+/** The mode that a new conversation starts in, when its model offers it. Dave decided on 2026-12-31 that this is Auto. */
+export const DEFAULT_PERMISSION_MODE = 'auto' satisfies PermissionMode;
+
+/** The mode that ACC uses instead of Auto, when the model has no auto mode. */
+export const FALLBACK_PERMISSION_MODE = 'acceptEdits' satisfies PermissionMode;
+
+/** The mode that a new conversation starts in, given the modes that its model offers. */
+export function startingMode(modes: readonly PermissionMode[]): typeof DEFAULT_PERMISSION_MODE | typeof FALLBACK_PERMISSION_MODE {
+  return modes.includes(DEFAULT_PERMISSION_MODE) ? DEFAULT_PERMISSION_MODE : FALLBACK_PERMISSION_MODE;
+}
 
 export const PERMISSION_MODE_LABEL: Record<PermissionMode, string> = {
   acceptEdits: 'Accept edits',

@@ -275,7 +275,7 @@ test('The task page edits the model pin with the model IDs from settings', async
   await pin.getByTestId('change-pin').click();
   const select = pin.getByLabel('Model pin', { exact: true });
   await expect(select).toBeFocused();
-  await expect(select.locator('option')).toHaveText(['No pin', 'Opus (claude-opus-5-5)', 'Sonnet (claude-sonnet-5-6)', 'Haiku (claude-haiku-4-5)', 'Another model ID…']);
+  await expect(select.locator('option')).toHaveText(['No pin', 'Opus (claude-opus-5-6)', 'Sonnet (claude-sonnet-5-6)', 'Haiku (claude-haiku-4-5)', 'Another model ID…']);
   await bothSchemes(page, 'The task page with the pin editor');
   await select.selectOption('sonnet');
   await shoot(page, 'm17-task-model-pin');

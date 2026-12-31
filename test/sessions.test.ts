@@ -92,11 +92,11 @@ describe('session manager', () => {
     ctx.db.prepare("INSERT INTO project_rules (project_id, text, created_at, updated_at) VALUES (?, 'Use pnpm, not npm.', 'now', 'now')").run(alphaId);
     const { q } = await start();
     const o = q.options;
-    expect(o.permissionMode).toBe('acceptEdits');
+    expect(o.permissionMode).toBe('auto');
     expect(o.settingSources).toEqual(['user', 'project', 'local']);
     expect(o.settingsDelivery).toBe('initialize');
     expect(o.cwd).toBe('/workspaces/alpha');
-    expect(o.model).toBe('claude-opus-5-5');
+    expect(o.model).toBe('claude-opus-5-6');
     expect(o.resume).toBeUndefined();
     expect(o.allowedTools).toEqual(['Bash(npm test:*)']);
     expect(o.disallowedTools).toContain('Bash(gh pr merge:*)');
@@ -112,7 +112,7 @@ describe('session manager', () => {
       ANTHROPIC_VERTEX_PROJECT_ID: 'your-gcp-project',
       CLOUD_ML_REGION: 'global',
       CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet-5-6',
-      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-6',
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
       ACC_MANAGED: '1',
@@ -145,9 +145,9 @@ describe('session manager', () => {
 
     it('changes a running conversation at once, and keeps the mode when it resumes', async () => {
       const { id, q } = await start();
-      expect((await put(id, 'auto')).json()).toMatchObject({ conversation: { permissionMode: 'auto' }, notice: null });
-      expect(q.modes).toEqual(['auto']);
-      expect(ofType('conversation.mode').at(-1)!.data).toEqual({ conversationId: id, permissionMode: 'auto', permissionModes: ['acceptEdits', 'plan', 'default', 'auto'] });
+      expect((await put(id, 'default')).json()).toMatchObject({ conversation: { permissionMode: 'default' }, notice: null });
+      expect(q.modes).toEqual(['default']);
+      expect(ofType('conversation.mode').at(-1)!.data).toEqual({ conversationId: id, permissionMode: 'default', permissionModes: ['acceptEdits', 'plan', 'default', 'auto'] });
       expect((await put(id, 'bypassPermissions')).statusCode).toBe(400);
       expect((await put(9999, 'plan')).statusCode).toBe(404);
 
@@ -157,7 +157,31 @@ describe('session manager', () => {
       q.finish();
       await until(() => !ctx.sessions.isLive(id));
       ctx.sessions.send(id, 'again');
-      expect((await sdk.next()).options.permissionMode).toBe('auto');
+      expect((await sdk.next()).options.permissionMode).toBe('default');
+    });
+
+    it('starts in Auto, or in Accept edits without a note when the model has no auto mode', async () => {
+      expect(mode(ctx.sessions.create({ projectId: alphaId }).id)).toBe('auto');
+      expect(mode(ctx.sessions.create({ projectId: alphaId, model: 'haiku' }).id)).toBe('acceptEdits');
+      ctx.projectSettings.setLeadModel(alphaId, 'haiku');
+      const pinned = ctx.sessions.create({ projectId: alphaId });
+      ctx.sessions.send(pinned.id, 'go');
+      expect((await sdk.next()).options.permissionMode).toBe('acceptEdits');
+      expect(notes(pinned.id).join()).not.toContain('Auto mode is not available');
+    });
+
+    it.each([
+      { model: 'opus', after: 'auto' },
+      { model: 'haiku', after: 'acceptEdits' },
+    ])('goes to $after once Dave approves the plan of a conversation that started in Plan on $model', async ({ model, after }) => {
+      const c = ctx.sessions.create({ projectId: alphaId, model, permissionMode: 'plan' });
+      ctx.sessions.send(c.id, 'go');
+      const q = await sdk.next();
+      const asked = q.canUseTool('ExitPlanMode', { plan: '1. Do it.' });
+      await until(() => ctx.broker.openCount(c.id) === 1);
+      const prompt = ctx.broker.list({ conversationId: c.id })[0]!;
+      await app.inject({ method: 'POST', url: `/api/prompts/${prompt.id}/answer`, payload: { decision: 'allow_once' } });
+      expect(await asked).toMatchObject({ updatedPermissions: [{ type: 'setMode', mode: after, destination: 'session' }] });
     });
 
     it('stores the mode of a conversation without a process', async () => {
@@ -181,7 +205,7 @@ describe('session manager', () => {
       const { id, q } = await start();
       q.refusedModes.add('plan');
       expect((await put(id, 'plan')).statusCode).toBe(409);
-      expect(mode(id)).toBe('acceptEdits');
+      expect(mode(id)).toBe('auto');
     });
 
     it('falls back with a note when a process starts without the auto mode that ACC asked for', async () => {
@@ -308,7 +332,7 @@ describe('session manager', () => {
     await ctx.close();
     await open();
     const { q } = await start();
-    expect(q.options.model).toBe('claude-opus-5-5');
+    expect(q.options.model).toBe('claude-opus-5-6');
     expect(q.options.env!.CLAUDE_CODE_USE_VERTEX).toBe('1');
   });
 

@@ -124,7 +124,7 @@ describe('session options and summaries', () => {
     expect(before.commandsKnown).toBe(false);
     expect(before.commands.map((c) => c.name)).toEqual(['clear', 'model']);
     expect(before.models.map((m) => m.label)).toEqual(['Opus', 'Sonnet', 'Haiku']);
-    expect(before.defaultModel).toBe('claude-opus-5-5');
+    expect(before.defaultModel).toBe('claude-opus-5-6');
 
     const { q } = await start();
     q.emit({ ...msg.system('commands_changed', { commands: ['context', 'color', '__remote-workflow', 'clear'].map((name) => ({ name, description: `Does ${name}`, argumentHint: '' })) }) });
