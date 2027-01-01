@@ -26,7 +26,7 @@ import type {
 } from '../../shared/tasks.js';
 import { LocalFileProbe, type FileProbe } from '../tasks/container-files.js';
 import { ConflictError, InvalidInputError, NotFoundError } from './errors.js';
-import { ExecGitRunner, GitError, type GitRunner, type GitRunOptions } from './exec.js';
+import { ExecGitRunner, GitError, type GitRunner, type ConfigEntry, type GitRunOptions } from './exec.js';
 import { assertRef, normalizeRepoPath } from './validate.js';
 
 export interface GitVersion {
@@ -298,7 +298,7 @@ export class GitService {
    * Commands that read or write the working tree use them, so a filter that an
    * agent adds to .git/config can't run a program in ACC's container.
    */
-  async filterOverrides(dir: string): Promise<string[]> {
+  async filterOverrides(dir: string): Promise<ConfigEntry[]> {
     const r = await this.run(dir, ['config', '--null', '--get-regexp', '^filter\\.'], { okCodes: [0, 1] });
     const drivers = new Set<string>();
     for (const entry of splitNul(r.stdout)) {
@@ -306,11 +306,11 @@ export class GitService {
       const m = /^filter\.(.+)\.[^.]+$/i.exec(key);
       if (m) drivers.add(m[1]!);
     }
-    return [...drivers].flatMap((d) => [
-      `filter.${d}.process=`,
-      `filter.${d}.smudge=cat`,
-      `filter.${d}.clean=cat`,
-      `filter.${d}.required=false`,
+    return [...drivers].flatMap((d): ConfigEntry[] => [
+      [`filter.${d}.process`, ''],
+      [`filter.${d}.smudge`, 'cat'],
+      [`filter.${d}.clean`, 'cat'],
+      [`filter.${d}.required`, 'false'],
     ]);
   }
 

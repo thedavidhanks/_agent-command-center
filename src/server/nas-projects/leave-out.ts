@@ -14,7 +14,9 @@ export const ALWAYS_LEFT_OUT: readonly string[] = [
 ];
 
 const SECRET_NAMES: readonly RegExp[] = [
-  /^\.env$/i,
+  /^(.+)?\.env$/i,
+  /^\.envrc$/i,
+  /\.(tfvars|tfstate)$/i,
   /^\.env\.(?!(example|sample|template|dist)$).+$/i,
   /\.(pem|key|p12|pfx|ppk|jks|keystore|kdbx?)$/i,
   /^id_(rsa|dsa|ecdsa|ed25519)$/i,

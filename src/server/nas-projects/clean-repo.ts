@@ -15,6 +15,8 @@ export async function withCleanRepo<T>(runner: GitRunner, projectDir: string, fn
   const gitDir = await mkdtemp(path.join(os.tmpdir(), 'acc-nas-git-'));
   try {
     await runner.run(['init', '--bare', '--quiet', '--template=', '.'], { cwd: gitDir });
+    // A commit graph states each commit's parents without proof, and an agent could forge one. Git must read the commits themselves.
+    await runner.run(['config', 'core.commitGraph', 'false'], { cwd: gitDir });
     await writeFile(path.join(gitDir, 'objects', 'info', 'alternates'), `${path.join(projectDir, '.git', 'objects')}\n`);
     return await fn(gitDir);
   } finally {

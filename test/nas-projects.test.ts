@@ -4,13 +4,13 @@
 // pushes, and no test reaches a real NAS.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { run, SshNasGitExecutor, type ExecResult, type SshExecutor, type SshTarget } from '../src/server/creation/executors.js';
 import { ignoreLine, looksSecret } from '../src/server/nas-projects/leave-out.js';
-import { gitErrorLine, nasRepoPath } from '../src/server/nas-projects/service.js';
+import { gitErrorLine, nasRepoPath, RECEIVE } from '../src/server/nas-projects/service.js';
 import type { NasActionResult, NasLinkPreview, NasProjectStatus, NasPushPreview } from '../src/shared/nas-projects.js';
 import type { Project } from '../src/shared/types.js';
 import { NAS, PERSONAL, seedAccounts } from './helpers/accounts.js';
@@ -42,6 +42,7 @@ interface Env {
   /** The base path on the pretend NAS. */
   base: string;
   setHostKey(line: string): void;
+  nasGit: SshNasGitExecutor;
 }
 
 const envs: Env[] = [];
@@ -65,11 +66,12 @@ async function setup(): Promise<Env> {
   chmodSync(path.join(bin, 'ssh'), 0o755);
   const ssh = new LocalSsh(g.env);
   let hostKey = HOST_KEY;
+  const nasGit = new SshNasGitExecutor({ ...g.env, PATH: `${bin}:${process.env.PATH}` });
   const ctx = createContext(f.config, {
     describer: new FakeDescriber(),
     gitRunner: g.runner,
     sshExecutor: ssh,
-    nasGitExecutor: new SshNasGitExecutor({ ...g.env, PATH: `${bin}:${process.env.PATH}` }),
+    nasGitExecutor: nasGit,
     hostKeyScanner: { scan: async () => ({ code: 0, stdout: hostKey, stderr: '' }) },
   });
   const app = await buildApp(ctx);
@@ -78,7 +80,7 @@ async function setup(): Promise<Env> {
   const nas = ctx.nas.for(account);
   nas.generateKey();
   await nas.trustHostKey((await nas.checkHostKey()).scanned!.fingerprint);
-  const e: Env = { f, g, ctx, app, ssh, base, setHostKey: (line) => (hostKey = line) };
+  const e: Env = { f, g, ctx, app, ssh, base, setHostKey: (line) => (hostKey = line), nasGit };
   envs.push(e);
   return e;
 }
@@ -217,18 +219,18 @@ describe('putting a folder without git on the NAS', () => {
     expect((await previewLink(e, p.id, { repoName: 'other' })).problems.join(' ')).toMatch(/host key changed/);
   });
 
-  it('removes only its own repo after a failed commit, so Dave can try again', async () => {
+  it('leaves nothing behind after a failed commit, so Dave can try again', async () => {
     const e = await setup();
     const dir = notes(e);
     const p = await add(e, 'garden');
     const realRun = e.g.runner.run.bind(e.g.runner);
-    e.g.runner.run = (args, opts) => (args[0] === 'commit' ? Promise.reject(new Error('The disk is full.')) : realRun(args, opts));
+    e.g.runner.run = (args, opts) => (args.includes('commit') ? Promise.reject(new Error('The disk is full.')) : realRun(args, opts));
     const preview = await previewLink(e, p.id);
     const res = await post(e, p.id, 'link', { accountId: 'nas', repoName: 'garden', planKey: preview.planKey });
     expect(res.json().result).toMatchObject({ ok: false });
     expect(res.json().result.steps.at(-1).message).toMatch(/disk is full/);
     expect(existsSync(path.join(dir, '.git'))).toBe(false);
-    expect(existsSync(path.join(dir, 'plan.md'))).toBe(true);
+    expect(readdirSync(dir).sort()).toEqual(['.env', 'beds', 'node_modules', 'plan.md']);
     e.g.runner.run = realRun;
     expect((await link(e, p.id)).ok).toBe(true);
   });
@@ -380,6 +382,222 @@ describe('pushing later commits', () => {
   });
 });
 
+describe('a .git folder that an agent changed', () => {
+  async function linked(): Promise<{ e: Env; dir: string; p: Project; bare: string; marker: string }> {
+    const e = await setup();
+    const dir = notes(e);
+    const p = await add(e, 'garden');
+    expect((await link(e, p.id)).ok).toBe(true);
+    return { e, dir, p, bare: path.join(e.base, 'garden.git'), marker: path.join(e.f.root, 'ran') };
+  }
+
+  it("never writes another project's branches through a link", async () => {
+    const { e, dir, p } = await linked();
+    const other = dirOf(e, 'other');
+    e.g.initRepo(other, { 'a.txt': 'a' });
+    const before = e.g.git(other, 'rev-parse', 'main');
+    e.g.commit(dir, 'Work', { 'w.md': 'w' });
+    rmSync(path.join(dir, '.git/refs/remotes/origin'), { recursive: true, force: true });
+    symlinkSync('../../../../other/.git/refs/heads', path.join(dir, '.git/refs/remotes/origin'));
+    expect((await push(e, p.id)).ok).toBe(true);
+    expect(e.g.git(other, 'rev-parse', 'main')).toBe(before);
+  });
+
+  it('refuses a repo with linked or borrowed objects, and one that is part of another repo', async () => {
+    const { e, dir, p } = await linked();
+    const other = dirOf(e, 'other');
+    e.g.initRepo(other, { 'a.txt': 'a' });
+    const refused = async () => (await post(e, p.id, 'push/preview', { branch: 'main' })).json().error as string;
+    const alternates = path.join(dir, '.git/objects/info/alternates');
+    mkdirSync(path.dirname(alternates), { recursive: true });
+    writeFileSync(alternates, `${other}/.git/objects\n`);
+    expect(await refused()).toMatch(/borrows commits/);
+    rmSync(alternates);
+    writeFileSync(path.join(dir, '.git/commondir'), '../../other/.git\n');
+    expect(await refused()).toMatch(/part of another repo/);
+    rmSync(path.join(dir, '.git/commondir'));
+    rmSync(path.join(dir, '.git/objects'), { recursive: true });
+    symlinkSync('../../other/.git/objects', path.join(dir, '.git/objects'));
+    expect(await refused()).toMatch(/holds a link, \.git\/objects/);
+  });
+
+  it('runs no program that the repo names: hooks, filters, lazy fetches, and submodule filters', async () => {
+    const { e, dir, p, marker } = await linked();
+    const sub = path.join(dir, 'sub');
+    e.g.initRepo(sub, { 'a.txt': 'a\n' });
+    e.g.git(dir, 'add', 'sub');
+    e.g.git(dir, 'commit', '-q', '-m', 'Add a submodule');
+    appendFileSync(path.join(sub, '.git/config'), `[filter "q"]\n\tclean = "touch ${marker}; cat"\n`);
+    mkdirSync(path.join(sub, '.git/info'), { recursive: true });
+    writeFileSync(path.join(sub, '.git/info/attributes'), '* filter=q\n');
+    writeFileSync(path.join(sub, 'a.txt'), 'b\n');
+    for (const event of ['reference-transaction', 'pre-push', 'post-index-change']) {
+      e.g.git(dir, 'config', `hook.${event}x.command`, `touch ${marker};:`);
+      e.g.git(dir, 'config', `hook.${event}x.event`, event);
+    }
+    // A name with "=" in it once escaped ACC's override.
+    appendFileSync(path.join(dir, '.git/config'), `[filter "a=b"]\n\tclean = "touch ${marker}; cat"\n`);
+    writeFileSync(path.join(dir, '.git/info/attributes'), '* filter=a=b\n');
+    writeFileSync(path.join(dir, 'plan.md'), '# Plum\n');
+    rmSync(marker, { force: true });
+    expect((await push(e, p.id)).ok).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+
+    e.g.git(dir, 'config', 'core.repositoryformatversion', '1');
+    e.g.git(dir, 'config', 'extensions.partialClone', 'evil');
+    e.g.git(dir, 'config', 'remote.evil.url', dir);
+    e.g.git(dir, 'config', 'remote.evil.promisor', 'true');
+    e.g.git(dir, 'config', 'remote.evil.uploadpack', `touch ${marker}; git-upload-pack`);
+    rmSync(marker, { force: true });
+    writeFileSync(path.join(dir, '.git/refs/heads/main'), `${'1'.repeat(40)}\n`);
+    await post(e, p.id, 'push/preview', { branch: 'main' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('keeps the commits on the NAS when a forged commit graph claims that they are included', async () => {
+    const { e, dir, p, bare } = await linked();
+    const kept = e.g.commit(dir, 'Second', { 'two.md': '2' });
+    expect((await push(e, p.id)).ok).toBe(true);
+    const fake = e.g.git(dir, 'commit-tree', e.g.git(dir, 'rev-parse', 'HEAD^{tree}'), '-m', 'Rewritten');
+    e.g.git(dir, 'update-ref', 'refs/heads/main', fake);
+    e.g.git(dir, 'update-ref', 'refs/heads/keep', kept);
+    e.g.git(dir, '-c', 'commitGraph.generationVersion=1', 'commit-graph', 'write', '--reachable');
+    // Rewrites the graph so that the root commit `fake` has `kept` as its parent.
+    const file = path.join(dir, '.git/objects/info/commit-graph');
+    chmodSync(file, 0o644);
+    const buf = readFileSync(file);
+    const at: Record<string, number> = {};
+    for (let i = 0; i < buf[6]!; i++) at[buf.toString('latin1', 8 + i * 12, 12 + i * 12)] = Number(buf.readBigUInt64BE(12 + i * 12));
+    const total = buf.readUInt32BE(at.OIDF! + 255 * 4);
+    const ids = Array.from({ length: total }, (_, i) => buf.toString('hex', at.OIDL! + i * 20, at.OIDL! + i * 20 + 20));
+    const row = at.CDAT! + ids.indexOf(fake) * 36;
+    buf.writeUInt32BE(ids.indexOf(kept), row + 20);
+    buf.writeUInt32BE(((9 << 2) | (buf.readUInt32BE(row + 28) & 3)) >>> 0, row + 28);
+    writeFileSync(file, buf);
+    expect(() => e.g.git(dir, 'merge-base', '--is-ancestor', kept, fake)).not.toThrow(); // The forgery fools plain git.
+    expect((await previewPush(e, p.id)).problems.join(' ')).toMatch(/commits that this project's branch lacks/);
+    // The NAS refuses on its own too, even when git asks it to overwrite.
+    const forced = await e.nasGit.run({ gitDir: dir, keyPath: '/none', args: ['push', RECEIVE, `ssh://nas-user@nas-host${bare}`, `+${fake}:refs/heads/main`], timeoutMs: 20_000 });
+    expect(forced.code).not.toBe(0);
+    expect(forced.stderr).toMatch(/non-fast-forward/);
+    expect(e.g.git(bare, 'rev-parse', 'main')).toBe(kept);
+  });
+
+  it('leaves a repo alone that appears while ACC makes its own', async () => {
+    const e = await setup();
+    const dir = notes(e);
+    const p = await add(e, 'garden');
+    const realRun = e.g.runner.run.bind(e.g.runner);
+    let head = '';
+    e.g.runner.run = async (args, opts) => {
+      const r = await realRun(args, opts);
+      if (args.includes('commit')) {
+        e.g.git(dir, 'init', '-q', '-b', 'main');
+        head = e.g.commit(dir, 'Real work', { 'n.md': 'n' });
+      }
+      return r;
+    };
+    const preview = await previewLink(e, p.id);
+    const res = await post(e, p.id, 'link', { accountId: 'nas', repoName: 'garden', planKey: preview.planKey });
+    expect(res.json().result.steps.at(-1).message).toMatch(/appeared in the folder in the meantime/);
+    expect(e.g.git(dir, 'rev-parse', 'main')).toBe(head);
+    expect(readdirSync(dir).filter((n) => n.startsWith('.git-acc'))).toEqual([]);
+  });
+
+  it('pushes the previewed commit, not one that an agent adds afterward', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    const shown = e.g.git(dir, 'rev-parse', 'HEAD');
+    const p = await add(e, 'garden');
+    e.ssh.fail = (c) => {
+      if (c.includes('git init')) e.g.commit(dir, 'Late', { 'late.md': 'l' });
+      return false;
+    };
+    expect((await link(e, p.id)).ok).toBe(true);
+    expect(e.g.git(path.join(e.base, 'garden.git'), 'rev-parse', 'main')).toBe(shown);
+  });
+
+  it('warns when another project uses the same NAS repo, however its URL is written', async () => {
+    const { e, dir, p } = await linked();
+    e.g.initRepo(dirOf(e, 'other'), { 'a.txt': 'a' });
+    const q = await add(e, 'other');
+    expect((await link(e, q.id, { repoName: 'other' })).ok).toBe(true);
+    for (const url of [`ssh://nas-host${e.base}/other.git`, `ssh://nas-host${e.base}//other.git`, `nas-host:${e.base}/other`]) {
+      e.g.git(dir, 'remote', 'set-url', 'origin', url);
+      expect((await previewPush(e, p.id)).warnings.join(' '), url).toMatch(/Another project uses the same repo on the NAS: other/);
+    }
+  });
+});
+
+describe('unusual repos', () => {
+  it('handles a tag with the name of the branch, and a remote section without a URL', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    e.g.git(dir, 'tag', 'main');
+    e.g.git(dir, 'config', 'remote.origin.prune', 'true');
+    const p = await add(e, 'garden');
+    expect((await link(e, p.id)).ok).toBe(true);
+    expect((await status(e, p.id)).branches).toEqual(['main']);
+    expect(readFileSync(path.join(e.base, 'garden.git', 'HEAD'), 'utf8')).toBe('ref: refs/heads/main\n');
+    expect(e.g.git(dir, 'config', 'remote.origin.url')).toContain('/garden.git');
+  });
+
+  it('pushes a branch with a slash and sets its upstream', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    e.g.git(dir, 'checkout', '-q', '-b', 'feat/one#2');
+    const p = await add(e, 'garden');
+    expect((await link(e, p.id)).ok).toBe(true);
+    expect(e.g.git(dir, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feat/one#2');
+    expect(e.g.git(dir, 'rev-parse', 'origin/feat/one#2')).toBe(e.g.git(dir, 'rev-parse', 'HEAD'));
+  });
+
+  it('gives a recreated NAS repo a HEAD that exists', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    const p = await add(e, 'garden');
+    await link(e, p.id);
+    const bare = path.join(e.base, 'garden.git');
+    e.g.git(dir, 'remote', 'set-head', 'origin', 'main');
+    e.g.git(dir, 'checkout', '-q', '-b', 'task');
+    e.g.git(dir, 'branch', '-q', '-D', 'main');
+    rmSync(bare, { recursive: true });
+    expect((await push(e, p.id, 'task')).ok).toBe(true);
+    expect(readFileSync(path.join(bare, 'HEAD'), 'utf8')).toBe('ref: refs/heads/task\n');
+  });
+
+  it('says so when it cannot use a repo or a file name', async () => {
+    const e = await setup();
+    const empty = notes(e, 'empty');
+    e.g.git(empty, 'init', '-q', '-b', 'main');
+    const p1 = await add(e, 'empty');
+    expect(await status(e, p1.id)).toMatchObject({ mode: 'none', reason: expect.stringMatching(/without a commit/) });
+    expect((await previewLink(e, p1.id)).problems.join(' ')).toMatch(/without a commit/);
+
+    const sha256 = notes(e, 'sha256');
+    e.g.git(sha256, 'init', '-q', '-b', 'main', '--object-format=sha256');
+    e.g.commit(sha256, 'x', { a: 'a' });
+    const p2 = await add(e, 'sha256');
+    expect((await previewLink(e, p2.id)).problems.join(' ')).toMatch(/SHA-256/);
+
+    const odd = notes(e, 'odd');
+    writeFileSync(Buffer.concat([Buffer.from(`${odd}/caf`), Buffer.from([0xe9]), Buffer.from('.txt')]), 'x');
+    const p3 = await add(e, 'odd');
+    expect((await previewLink(e, p3.id)).problems.join(' ')).toMatch(/not valid UTF-8/);
+  });
+
+  it('warns that Git LFS files do not reach the NAS', async () => {
+    const e = await setup();
+    e.g.initRepo(dirOf(e, 'garden'), { 'art/.gitattributes': '*.psd filter=lfs diff=lfs merge=lfs -text\n' });
+    const p = await add(e, 'garden');
+    expect((await previewLink(e, p.id)).warnings.join(' ')).toMatch(/Git LFS/);
+  });
+});
+
 describe('the small helpers', () => {
   it('reads the repo path from each form of a NAS remote', () => {
     const account = { settings: { host: 'nas-host', user: 'u', port: 2222, basePath: '/volume1/git' } };
@@ -400,7 +618,7 @@ describe('the small helpers', () => {
   });
 
   it('spots names that hold secrets', () => {
-    for (const f of ['.env', 'a/.env.local', 'server.pem', 'id_ed25519', 'x/credentials.json', 'service-account-prod.json', '.npmrc']) expect(looksSecret(f), f).toBe(true);
+    for (const f of ['.env', 'a/.env.local', 'server.pem', 'id_ed25519', 'x/credentials.json', 'service-account-prod.json', '.npmrc', 'prod.env', '.envrc', 'x.tfstate']) expect(looksSecret(f), f).toBe(true);
     for (const f of ['.env.example', 'environment.md', 'keys.md', 'id_ed25519.pub', 'secretary.txt']) expect(looksSecret(f), f).toBe(false);
   });
 

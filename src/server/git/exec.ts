@@ -27,14 +27,30 @@ export interface GitResult {
   code: number;
 }
 
+/**
+ * One git setting, as "key=value" or as a pair. Git ends the key of a `-c`
+ * setting at the first "=", so a key that an agent can name, such as
+ * `filter.a=b.clean`, must be a pair.
+ */
+export type ConfigEntry = string | readonly [key: string, value: string];
+
+export function configPair(entry: ConfigEntry): readonly [string, string] {
+  if (typeof entry !== 'string') return entry;
+  const at = entry.indexOf('=');
+  return [entry.slice(0, at), entry.slice(at + 1)];
+}
+
+/** Git's own hook events. New git versions also run a hook that the config names, and core.hooksPath does not stop that kind. */
+const HOOK_EVENTS = ['reference-transaction', 'post-checkout', 'post-index-change', 'pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-rewrite', 'pre-auto-gc', 'pre-push'];
+
 export interface GitRunOptions {
   cwd: string;
   /** Exit codes that count as success. Defaults to [0]. */
   okCodes?: number[];
   /** Largest stdout to accept, in bytes. Defaults to 32 MiB. */
   maxBuffer?: number;
-  /** Extra -c settings, such as filter overrides. */
-  config?: string[];
+  /** Extra settings, such as filter overrides. */
+  config?: readonly ConfigEntry[];
   timeoutMs?: number;
 }
 
@@ -46,6 +62,10 @@ export const SAFE_CONFIG: readonly string[] = [
   'core.quotePath=false',
   'color.ui=never',
   'advice.detachedHead=false',
+  ...HOOK_EVENTS.map((e) => `hook.${e}.enabled=false`),
+  // A commit can start garbage collection, which reads more of the repo's own settings.
+  'gc.auto=0',
+  'maintenance.auto=false',
 ];
 
 export interface GitRunner {
@@ -72,13 +92,23 @@ export class ExecGitRunner implements GitRunner {
       GIT_EDITOR: 'true',
       // Read commands must not take the index lock or rewrite the index.
       GIT_OPTIONAL_LOCKS: '0',
+      // A missing object must never make git contact a remote that the repo's config names.
+      GIT_NO_LAZY_FETCH: '1',
       LC_ALL: 'C',
     };
   }
 
   run(args: string[], opts: GitRunOptions): Promise<GitResult> {
-    const config = [...SAFE_CONFIG, ...(opts.config ?? [])];
-    const full = config.flatMap((c) => ['-c', c]).concat(args);
+    const full = SAFE_CONFIG.flatMap((c) => ['-c', c]).concat(args);
+    // Git reads these as exact keys and values. They win over the repo's own config, like -c.
+    const env: NodeJS.ProcessEnv = { ...this.env };
+    let n = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+    for (const [key, value] of (opts.config ?? []).map(configPair)) {
+      env[`GIT_CONFIG_KEY_${n}`] = key;
+      env[`GIT_CONFIG_VALUE_${n}`] = value;
+      n += 1;
+    }
+    if (n > 0) env.GIT_CONFIG_COUNT = String(n);
     const okCodes = opts.okCodes ?? [0];
     return new Promise((resolve, reject) => {
       execFile(
@@ -86,7 +116,7 @@ export class ExecGitRunner implements GitRunner {
         full,
         {
           cwd: opts.cwd,
-          env: this.env,
+          env,
           encoding: 'buffer',
           maxBuffer: opts.maxBuffer ?? 32 * 1024 * 1024,
           timeout: opts.timeoutMs ?? 60_000,

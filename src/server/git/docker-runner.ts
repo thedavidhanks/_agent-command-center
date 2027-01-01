@@ -11,7 +11,7 @@
 // stays exactly the same for both kinds of project; only the runner differs.
 import type { Project } from '../../shared/types.js';
 import type { CommandExecutor } from '../tasks/issues.js';
-import { GitError, SAFE_CONFIG, type GitResult, type GitRunner, type GitRunOptions } from './exec.js';
+import { configPair, GitError, SAFE_CONFIG, type GitResult, type GitRunner, type GitRunOptions } from './exec.js';
 
 /**
  * Settings that run.ts's local ExecGitRunner carries as environment
@@ -30,7 +30,7 @@ export class ContainerGitRunner implements GitRunner {
   ) {}
 
   async run(args: string[], opts: GitRunOptions): Promise<GitResult> {
-    const config = [...SAFE_CONFIG, ...SAFE_ENV_AS_CONFIG, 'safe.directory=*', ...(opts.config ?? [])];
+    const config = [...SAFE_CONFIG, ...SAFE_ENV_AS_CONFIG, 'safe.directory=*', ...(opts.config ?? []).map((c) => configPair(c).join('='))];
     const argv = ['git', ...config.flatMap((c) => ['-c', c]), ...args];
     const r = await this.executor.run(this.project, argv, {
       cwd: opts.cwd,

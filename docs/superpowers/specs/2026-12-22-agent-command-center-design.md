@@ -995,8 +995,9 @@ accounts table.
 9. **Putting a project on the NAS.** The panel offers this for a project in
    the workspace that has no `origin`. ACC then does these things:
    1. It makes the NAS account the project's version-control account.
-   2. In a folder without commits, it creates the git repo if needed and
-      makes the first commit. It changes none of the project's files.
+   2. In a folder without a git repo, it creates the repo and makes the
+      first commit. It changes none of the project's files. ACC refuses a
+      repo that has no commit yet, and it says how to go on.
    3. The preview lists the exact files of that commit, and ACC commits
       only those. ACC applies the folder's own `.gitignore` files. It leaves
       out dependency folders, `.claude/settings.local.json`, and other git
@@ -1016,8 +1017,15 @@ accounts table.
        project lacks, ACC refuses and says why.
     4. ACC uses only the NAS account of the project, and only a path inside
        that account's base path.
-    5. An agent can write to the project's `.git/config`. ACC therefore pushes
-       from a temporary repo that doesn't read that file.
+    5. An agent can write anything in the project's `.git` folder. ACC
+       therefore pushes from a temporary repo that ignores the project's git
+       settings. It follows no link when it writes in `.git`, and it refuses
+       a repo that borrows parts from another repo.
+    6. The NAS itself refuses an overwrite or a deleted branch during an ACC
+       push. This holds even when a forged repo misleads ACC's own git.
+    7. The preview warns when another project uses the same NAS repo, and
+       when the project keeps files in Git LFS. The NAS gets only pointers
+       for those files.
 
 ### 6.12 Catalog and project settings
 

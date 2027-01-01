@@ -7,12 +7,11 @@
 // answers 409 when anything changed.
 //
 // ACC never forces a push, so a push can only add commits to a NAS branch.
-// It reaches the NAS from a clean temporary repo (clean-repo.ts), because an
-// agent can write to the project's own .git/config.
+// It reaches the NAS from a clean temporary repo (clean-repo.ts), and it changes
+// the project's .git only as project-git.ts says, because an agent can write
+// anything in that folder.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
-import { appendFile, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import type { EventBus } from '../../shared/events.js';
 import type { NasActionResult, NasLinkInput, NasLinkPreview, NasProjectStatus, NasPushInput, NasPushPreview, NasStep } from '../../shared/nas-projects.js';
@@ -27,13 +26,13 @@ import type { NasConnection, NasService } from '../creation/nas.js';
 import { FIRST_BRANCH, proposeSlug } from '../creation/service.js';
 import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
 import type { GitRunner } from '../git/exec.js';
-import { GitService } from '../git/service.js';
 import type { PathTranslator } from '../paths.js';
 import { inspectProjectFolder, sanitizeRemote } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { isVolumeProject, volumeWhere } from '../volume-project.js';
 import { withCleanRepo } from './clean-repo.js';
 import { ALWAYS_LEFT_OUT, ignoreLine, looksSecret } from './leave-out.js';
+import { ProjectGit, type Local } from './project-git.js';
 
 export interface NasProjectsDeps {
   config: Config;
@@ -55,15 +54,18 @@ const BIG_TOTAL = 1024 * 1024 * 1024;
 const LONG_MS = 10 * 60_000;
 const SHORT_MS = 30_000;
 const COMMITS_SHOWN = 20;
+const UNCOMMITTED = 'The folder has changes that are not committed. The NAS gets only commits, so it does not get these changes.';
+const LFS = 'The project uses Git LFS for some files. The NAS gets only small pointer files in their place, so it does not hold a full copy.';
+const NO_COMMIT = 'The project has a git repo without a commit. Make the first commit yourself or ask an agent for it. ACC can then put the project on the NAS.';
+/**
+ * The program that the NAS runs for a push. The option names git itself,
+ * because a NAS may lack git-receive-pack on its path. The NAS reads the real
+ * commits, so its own refusal holds even when a forged repo fools ACC's git.
+ */
+export const RECEIVE = '--receive-pack=git -c receive.denyNonFastForwards=true -c receive.denyDeletes=true receive-pack';
 
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const REPO_PATH = /^\/[A-Za-z0-9._@/ -]+$/;
-
-/** What a project folder holds: no repo, a repo without commits, or a repo with commits. */
-type Local =
-  | { state: 'no-git' }
-  | { state: 'empty'; branch: string | null; origin: string | null }
-  | { state: 'commits'; branch: string | null; origin: string | null; head: string };
 
 interface LinkPlan {
   preview: NasLinkPreview;
@@ -73,7 +75,6 @@ interface LinkPlan {
   repoPath: string;
   local: Local;
   ignoreLines: string[];
-  message: string;
 }
 
 interface PushPlan {
@@ -139,10 +140,10 @@ export function nasRepoPath(origin: string, account: Pick<NasAccount, 'settings'
 
 export class NasProjectsService {
   private lock: Promise<unknown> = Promise.resolve();
-  private readonly git: GitService;
+  private readonly git: ProjectGit;
 
   constructor(private readonly d: NasProjectsDeps) {
-    this.git = new GitService(d.git);
+    this.git = new ProjectGit(d.git);
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -157,23 +158,6 @@ export class NasProjectsService {
     return p;
   }
 
-  private async text(cwd: string, args: string[], timeoutMs?: number): Promise<string> {
-    return (await this.d.git.run(args, { cwd, timeoutMs })).stdout.toString('utf8');
-  }
-
-  /** Reads the folder's git state. It writes nothing. */
-  private async local(project: Project): Promise<Local | { problem: string }> {
-    const dir = project.containerPath;
-    if (!existsSync(dir)) return { problem: `The folder ${project.relPath} is missing.` };
-    const gitDir = lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false });
-    if (!gitDir) return { state: 'no-git' };
-    if (!gitDir.isDirectory()) return { problem: `The .git in ${project.relPath} is a file or a link, not a folder. ACC can put only a whole repo on the NAS.` };
-    if (!(await this.git.isRepoRoot(dir))) return { problem: `Git can't read the repo in ${project.relPath}.` };
-    const { branch, head } = await this.git.currentBranch(dir);
-    const origin = await this.git.getConfig(dir, 'remote.origin.url');
-    return head ? { state: 'commits', branch, origin, head } : { state: 'empty', branch, origin };
-  }
-
   async status(projectId: number): Promise<NasProjectStatus> {
     const project = this.project(projectId);
     const accounts = this.d.accountsStore.vcAccounts().filter((a) => a.kind === 'nas');
@@ -184,9 +168,10 @@ export class NasProjectsService {
     }
     // Without a NAS account, no remote counts as the NAS, so there is nothing to offer.
     if (accounts.length === 0) return base;
-    const local = await this.local(project);
+    const local = await this.git.read(project.containerPath, project.relPath);
     if ('problem' in local) return { ...base, reason: local.problem };
     const origin = local.state === 'no-git' ? null : local.origin;
+    if (local.state === 'empty' && (!origin || onNas(origin))) return { ...base, reason: NO_COMMIT };
     if (!origin) {
       return {
         ...base,
@@ -197,8 +182,9 @@ export class NasProjectsService {
       };
     }
     if (!onNas(origin)) return base;
-    const names = (await this.git.branches(project.containerPath)).local.map((b) => b.name);
-    if (local.state !== 'commits' || names.length === 0) return { ...base, reason: 'The project has no commit yet, so there is nothing to push to the NAS.' };
+    if (local.state !== 'commits') return base;
+    const names = await this.git.branches(project.containerPath);
+    if (names.length === 0) return { ...base, reason: 'The project has no local branch, so there is nothing to push to the NAS.' };
     return {
       ...base,
       mode: 'push',
@@ -216,21 +202,6 @@ export class NasProjectsService {
   }
 
   // ---- Putting a project on the NAS ------------------------------------------------
-
-  /** Every file that a first commit would hold. Git itself applies the folder's own .gitignore files. */
-  private async candidateFiles(dir: string, local: Local): Promise<string[]> {
-    const args = ['ls-files', '--others', '--exclude-standard', ...ALWAYS_LEFT_OUT.map((p) => `--exclude=${p}`), '-z'];
-    const list = async (opts: string[]) => (await this.text(dir, [...opts, ...args], 120_000)).split('\0').filter(Boolean).sort();
-    if (local.state !== 'no-git') return list([]);
-    // Git lists files only for a repo, so ACC uses a throwaway repo outside the folder.
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'acc-nas-list-'));
-    try {
-      await this.d.git.run(['init', '--quiet', '--template=', '.'], { cwd: tmp });
-      return await list([`--git-dir=${path.join(tmp, '.git')}`, `--work-tree=${dir}`]);
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
-  }
 
   private async measure(dir: string, files: string[]): Promise<{ total: number; big: string[] }> {
     let total = 0;
@@ -250,19 +221,16 @@ export class NasProjectsService {
   private async planFirstCommit(
     project: Project,
     account: NasAccount,
-    local: Local,
     includeSecrets: boolean,
     out: { problems: string[]; warnings: string[]; actions: string[] },
   ): Promise<{ files: string[]; secrets: string[]; totalBytes: number }> {
     const dir = project.containerPath;
-    if (local.state === 'empty' && (await this.text(dir, ['ls-files', '--cached', '-z'])) !== '') {
-      out.problems.push('The repo has staged files but no commit yet. Commit them or unstage them first.');
-    }
-    const all = await this.candidateFiles(dir, local);
+    const all = await this.git.candidateFiles(dir);
     // Git lists a repo inside the folder as one name with a slash at its end.
     const nested = all.filter((f) => f.endsWith('/'));
     const plain = all.filter((f) => !f.endsWith('/'));
     if (plain.some((f) => f.includes('\n'))) out.problems.push('A file name in the folder holds a line break. Rename the file first.');
+    if (plain.some((f) => f.includes('\uFFFD'))) out.problems.push(`A file name in the folder is not valid UTF-8, so ACC can't commit it. Rename the file first: ${plain.find((f) => f.includes('\uFFFD'))}.`);
     const secrets = plain.filter(looksSecret);
     let files = includeSecrets ? plain : plain.filter((f) => !looksSecret(f));
     let totalBytes = 0;
@@ -287,11 +255,9 @@ export class NasProjectsService {
           : `ACC leaves out ${count(secrets.length, 'file')} that may hold secrets. The NAS gets no copy of them.`,
       );
     }
-    if (local.state === 'no-git') {
-      const parent = await this.git.repoRoot(dir);
-      if (parent) out.warnings.push(`The folder sits inside the git repo ${parent}. That repo then treats this folder as a separate repo.`);
-      out.actions.push(`ACC creates a git repo in ${project.relPath} on the branch "${FIRST_BRANCH}". Commits use ${account.commitName ?? 'missing'} <${account.commitEmail ?? 'missing'}>.`);
-    }
+    const parent = await this.git.parentRepo(dir);
+    if (parent) out.warnings.push(`The folder sits inside the git repo ${parent}. That repo then treats this folder as a separate repo.`);
+    out.actions.push(`ACC creates a git repo in ${project.relPath} on the branch "${FIRST_BRANCH}". Commits use ${account.commitName ?? 'missing'} <${account.commitEmail ?? 'missing'}>.`);
     out.actions.push(`ACC commits ${count(total, 'file')} (${size(totalBytes)}). It changes no file in the folder.`);
     out.actions.push('ACC tells git to ignore dependency folders and the files that it leaves out. It writes that list to .git/info/exclude.');
     return { files, secrets, totalBytes };
@@ -329,19 +295,22 @@ export class NasProjectsService {
       );
     }
 
-    const read = await this.local(project);
+    const read = await this.git.read(project.containerPath, project.relPath);
     const local: Local = 'problem' in read ? { state: 'no-git' } : read;
     if ('problem' in read) problems.push(read.problem);
     if (local.state !== 'no-git' && local.origin) problems.push(`The project already has the remote ${sanitizeRemote(local.origin)}.`);
-    const branch = local.state === 'no-git' ? FIRST_BRANCH : local.branch;
-    if (!branch) problems.push('The project has no branch checked out. Check out a branch first.');
+    const branch = local.state === 'commits' ? local.branch : FIRST_BRANCH;
+    if (local.state === 'empty') problems.push(NO_COMMIT);
+    else if (!branch) problems.push('The project has no branch checked out. Check out a branch first.');
 
     const includeSecrets = input.includeSecrets === true;
     let first: { files: string[]; secrets: string[]; totalBytes: number } = { files: [], secrets: [], totalBytes: 0 };
     if (!('problem' in read)) {
-      if (local.state !== 'commits') first = await this.planFirstCommit(project, account, local, includeSecrets, { problems, warnings, actions });
-      else if (await this.git.isDirty(project.containerPath)) {
-        warnings.push('The folder has changes that are not committed. The NAS gets only commits, so it does not get these changes.');
+      if (local.state === 'no-git') first = await this.planFirstCommit(project, account, includeSecrets, { problems, warnings, actions });
+      else if (local.state === 'commits') {
+        if (await this.git.isDirty(project.containerPath)) warnings.push(UNCOMMITTED);
+        if (await this.usesLfs(project.containerPath, local.head)) warnings.push(LFS);
+        warnings.push(`The NAS gets the whole history of "${branch ?? 'the branch'}" as it is. ACC does not look for secrets in that history. Other branches and tags stay out.`);
       }
     }
 
@@ -372,7 +341,6 @@ export class NasProjectsService {
       repoPath,
       local,
       ignoreLines,
-      message: `Add ${project.name} to git with Agent Command Center`,
     };
   }
 
@@ -406,55 +374,34 @@ export class NasProjectsService {
         steps.push({ step: 'account', ok: true, message: `The project now uses the account "${displayNameOf(account)}".` });
       }
       try {
+        // ACC pushes exactly the commit of the plan, or the one that it makes here. An agent may add another in the meantime.
+        let sha = local.state === 'commits' ? local.head : '';
         if (local.state !== 'commits') {
-          const committed = await step('git', `ACC committed ${count(preview.files.length, 'file')}.`, 'ACC could not make the first commit.', () => this.firstCommit(plan));
+          const committed = await step('git', `ACC committed ${count(preview.files.length, 'file')}.`, 'ACC could not make the first commit.', async () => {
+            sha = await this.git.firstCommit(dir, {
+              files: preview.files,
+              ignoreLines: plan.ignoreLines,
+              name: account.commitName!,
+              email: account.commitEmail!,
+              message: `Add ${project.name} to git with Agent Command Center`,
+            });
+          });
           if (!committed) return { ok: false, steps };
         }
         const made = await step('remote', `ACC created ${repoPath} on the NAS and added it as origin.`, 'ACC could not create the repo on the NAS.', async () => {
           await connection.createRepo(repoPath, preview.branch);
-          await this.d.git.run(['remote', 'add', 'origin', preview.url], { cwd: dir });
+          await this.git.addOrigin(dir, preview.url);
         });
         if (!made) return { ok: false, steps };
-        const pushed = await step('push', `ACC pushed "${preview.branch}" to the NAS.`, 'The push failed.', async () => {
-          const sha = await this.git.resolveCommit(dir, `refs/heads/${preview.branch}`);
-          if (!sha) throw new ConflictError(`The branch "${preview.branch}" has no commit.`);
-          await this.pushCommit({ project, connection, repoPath, branch: preview.branch, sha });
-        });
+        const pushed = await step('push', `ACC pushed "${preview.branch}" to the NAS.`, 'The push failed.', () =>
+          this.pushCommit({ project, connection, repoPath, branch: preview.branch, sha }),
+        );
         return { ok: pushed, steps };
       } finally {
         this.refresh(project);
         this.d.bus.publish('project.updated', { projectId });
       }
     });
-  }
-
-  /** Makes the first commit from exactly the files that the preview named. */
-  private async firstCommit({ preview, project, account, local, ignoreLines, message }: LinkPlan): Promise<void> {
-    const dir = project.containerPath;
-    const created = local.state === 'no-git';
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'acc-nas-add-'));
-    try {
-      if (created) {
-        await this.d.git.run(['init', '-b', FIRST_BRANCH], { cwd: dir });
-        await this.d.git.run(['config', 'user.name', account.commitName!], { cwd: dir });
-        await this.d.git.run(['config', 'user.email', account.commitEmail!], { cwd: dir });
-      }
-      await mkdir(path.join(dir, '.git', 'info'), { recursive: true });
-      await appendFile(path.join(dir, '.git', 'info', 'exclude'), `\n# Agent Command Center left these out of the first commit.\n${ignoreLines.join('\n')}\n`);
-      const list = path.join(tmp, 'files');
-      await writeFile(list, preview.files.join('\0'));
-      const config = ['commit.gpgsign=false', ...(await this.git.filterOverrides(dir)), `user.name=${account.commitName!}`, `user.email=${account.commitEmail!}`];
-      await this.d.git.run(['--literal-pathspecs', 'add', `--pathspec-from-file=${list}`, '--pathspec-file-nul'], { cwd: dir, config, timeoutMs: LONG_MS });
-      await this.d.git.run(['commit', '--quiet', '-m', message], { cwd: dir, config, timeoutMs: LONG_MS });
-    } catch (err) {
-      // ACC undoes its own part, so Dave can try again. It removes only a repo that it made just now.
-      const head = await this.git.resolveCommit(dir, 'HEAD').catch(() => 'unknown');
-      if (head === null && created) await rm(path.join(dir, '.git'), { recursive: true, force: true });
-      else if (head === null) await this.d.git.run(['read-tree', '--empty'], { cwd: dir }).catch(() => undefined);
-      throw err;
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
   }
 
   // ---- Pushing later commits -------------------------------------------------------
@@ -464,21 +411,21 @@ export class NasProjectsService {
     const dir = p.project.containerPath;
     await p.connection.requireTrustedHostKey();
     await withCleanRepo(this.d.git, dir, async (gitDir) => {
-      // The option names git itself, because a NAS may lack git-receive-pack on its path.
-      const args = ['push', '--receive-pack=git receive-pack', '--', p.connection.urlOf(p.repoPath), `${p.sha}:refs/heads/${p.branch}`];
+      const args = ['push', RECEIVE, '--', p.connection.urlOf(p.repoPath), `${p.sha}:refs/heads/${p.branch}`];
       const r = await this.d.nasGit.run({ gitDir, keyPath: p.connection.keyPath(), args, timeoutMs: LONG_MS });
       if (r.code !== 0) throw new ConflictError(gitErrorLine(r.stderr, `Git exited with code ${r.code}.`));
     });
     // The push ran outside the project's repo, so ACC records there what the NAS now has.
     // The push already worked, so a failure here only leaves that record old.
-    try {
-      await this.d.git.run(['update-ref', `refs/remotes/origin/${p.branch}`, p.sha], { cwd: dir });
-      if (!(await this.git.getConfig(dir, `branch.${p.branch}.remote`))) {
-        await this.d.git.run(['branch', `--set-upstream-to=origin/${p.branch}`, p.branch], { cwd: dir });
-      }
-    } catch {
-      // See above.
-    }
+    await this.git.recordPush(dir, p.branch, p.sha).catch(() => undefined);
+  }
+
+  /** Whether a commit keeps some files in Git LFS. */
+  private usesLfs(dir: string, sha: string): Promise<boolean> {
+    return withCleanRepo(this.d.git, dir, async (gitDir) => {
+      const r = await this.d.git.run(['grep', '-q', '-e', 'filter=lfs', sha, '--', ':(glob)**/.gitattributes'], { cwd: gitDir, okCodes: [0, 1] });
+      return r.code === 0;
+    });
   }
 
   /** Compares a commit with the branches that the NAS repo holds. */
@@ -502,8 +449,8 @@ export class NasProjectsService {
         if (!contained) return { nasHead, diverged: true, count: 0, commits: [] };
       }
       const range = [sha, ...(known.length > 0 ? ['--not', ...known] : [])];
-      const total = Number((await this.text(gitDir, ['rev-list', '--count', ...range])).trim());
-      const log = await this.text(gitDir, ['log', '-n', String(COMMITS_SHOWN), '--format=%H %s', ...range]);
+      const total = Number((await this.git.text(gitDir, ['rev-list', '--count', ...range])).trim());
+      const log = await this.git.text(gitDir, ['log', '-n', String(COMMITS_SHOWN), '--format=%H %s', ...range]);
       const commits = log.split('\n').filter(Boolean).map((l) => ({ sha: l.split(' ')[0]!, subject: l.slice(l.indexOf(' ') + 1) }));
       return { nasHead, diverged: false, count: total, commits };
     });
@@ -516,9 +463,10 @@ export class NasProjectsService {
     const account = this.d.accounts.vcFrom(project.vcAccountId);
     if (account?.kind !== 'nas') throw new ConflictError("The project does not use a NAS account. Pick one in the project's settings, under Accounts.");
     const connection = this.d.nas.for(account);
-    const local = await this.local(project);
+    const local = await this.git.read(project.containerPath, project.relPath);
     if ('problem' in local) throw new ConflictError(local.problem);
-    if (local.state === 'no-git' || !local.origin) throw new ConflictError('The project has no remote yet. Put it on the NAS first.');
+    if (local.state !== 'commits') throw new ConflictError(local.state === 'empty' ? NO_COMMIT : 'The project has no remote yet. Put it on the NAS first.');
+    if (!local.origin) throw new ConflictError('The project has no remote yet. Put it on the NAS first.');
     const where = nasRepoPath(local.origin, account);
     if ('problem' in where) throw new ConflictError(where.problem);
 
@@ -529,9 +477,9 @@ export class NasProjectsService {
     const warnings: string[] = [];
     const actions: string[] = [];
     let repoPath = where.path;
-    const sha = (await this.git.localBranchExists(dir, branch)) ? await this.git.resolveCommit(dir, `refs/heads/${branch}`) : null;
+    const sha = await this.git.branchCommit(dir, branch);
     if (!sha) problems.push(`The project has no branch "${branch}".`);
-    if ((await this.text(dir, ['rev-parse', '--is-shallow-repository'])).trim() === 'true') {
+    if ((await this.git.text(dir, ['rev-parse', '--is-shallow-repository'])).trim() === 'true') {
       problems.push('The project is a shallow clone, which lacks older commits. Run "git fetch --unshallow" in it first.');
     }
 
@@ -549,6 +497,7 @@ export class NasProjectsService {
         else {
           createsRepo = remote.state === 'missing';
           if (createsRepo && !remote.basePathExists) warnings.push(`The base path ${basePath} does not exist on the NAS, so ACC creates it. Check the path if you expected it to be there.`);
+          if (await this.usesLfs(dir, sha)) warnings.push(LFS);
           gap = await this.gap(dir, connection, repoPath, branch, sha, !createsRepo);
           if (gap.diverged) problems.push(`The branch "${branch}" on the NAS has commits that this project's branch lacks. ACC never overwrites them. Merge them into the project first.`);
         }
@@ -568,11 +517,15 @@ export class NasProjectsService {
       );
     }
     if (branch === local.branch && (await this.git.isDirty(dir))) {
-      warnings.push('The folder has changes that are not committed. The NAS gets only commits, so it does not get these changes.');
+      warnings.push(UNCOMMITTED);
     }
-    const clean = sanitizeRemote(local.origin);
-    const sharing = this.d.store.list().filter((p) => p.id !== projectId && p.gitRemote === clean);
-    if (sharing.length > 0) warnings.push(`Another project uses the same repo on the NAS: ${sharing.map((p) => p.name).join(', ')}.`);
+    const plainPath = (p: string) => p.replace(/\.git$/, '').toLowerCase();
+    const sharing = this.d.store.list().filter((p) => {
+      if (p.id === projectId || !p.gitRemote) return false;
+      const theirs = nasRepoPath(p.gitRemote, account);
+      return 'path' in theirs && plainPath(theirs.path) === plainPath(repoPath);
+    });
+    if (sharing.length > 0) warnings.push(`Another project uses the same repo on the NAS: ${sharing.map((p) => p.name).join(', ')}. Push only if you expect both projects to share it.`);
 
     const url = connection.urlOf(repoPath);
     const planKey = planKeyOf({ projectId, account: account.id, url, branch, sha, nasHead: gap.nasHead, createsRepo, problems });
@@ -599,7 +552,8 @@ export class NasProjectsService {
       const steps: NasStep[] = [];
       if (preview.createsRepo) {
         try {
-          await connection.createRepo(repoPath, (await this.git.defaultBranch(project.containerPath)) ?? branch);
+          const names = await this.git.branches(project.containerPath);
+          await connection.createRepo(repoPath, ['main', 'master'].find((n) => names.includes(n)) ?? branch);
           steps.push({ step: 'remote', ok: true, message: `ACC created ${repoPath} on the NAS.` });
         } catch (err) {
           return { ok: false, steps: [{ step: 'remote', ok: false, message: `ACC could not create the repo on the NAS. ${(err as Error).message}` }] };

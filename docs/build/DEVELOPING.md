@@ -1329,8 +1329,9 @@ in SQLite.
    Otherwise it answers 200 with `result`, which holds `ok` and the `steps`.
 5. `clean-repo.ts` makes a temporary bare repo that borrows the project's commits through git's `alternates` file.
    Every git command that uses the NAS key runs there. An agent can write to the project's own `.git/config`, and that file could send the push to another repo or run a program.
+   `project-git.ts` reads the project's repo, and no git command that writes runs in it. `safe-dir.ts` makes ACC's own small changes there and follows no symbolic link.
 6. `leave-out.ts` holds the patterns for dependency folders and the names that suggest a secret.
-7. A failed first commit removes the `.git` folder only when ACC made it in the same call. A failed NAS step keeps the commit, and the panel offers the action again.
+7. ACC builds the first commit in its own repo outside the folder, and then renames the finished repo to `.git`. A failure before that leaves the folder as it was. A failed NAS step keeps the commit, and the panel offers the action again.
 8. `test/nas-projects.test.ts` and `test/e2e/nas.spec.ts` run real git against a fixture folder. A stand-in for `ssh` runs each remote command locally.
 
 ### Project settings API (spec section 6.12, items 4 and 5)
