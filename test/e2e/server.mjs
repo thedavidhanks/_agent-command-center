@@ -62,13 +62,16 @@
 //  15. Phase 9 gives the prompt broker a fake explainer, so no prompt calls
 //      Vertex. Outside transcripts are never read, because the launcher
 //      sets no transcript folders.
+//  16. The folder nas/ in the fixture root stands in for a NAS. An SSH command
+//      that names it runs locally, and so does git's own ssh. nas.spec.ts
+//      uses it. Every other SSH command gets the fixed answers below.
 //
 // Conversations, messages, prompts, and answers go through the real session
 // manager and prompt broker (milestone M3). The launcher adds test-only routes
 // under /__e2e/ that seed alerts, prompts, and conversations by sending
 // scripted messages to the fake agent.
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -271,9 +274,20 @@ const HOST_KEYS = {
   first: 'AAAAC3NzaC1lZDI1NTE5AAAAIEZBS0VFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVFMkVF',
   changed: 'AAAAC3NzaC1lZDI1NTE5AAAAIE5FV0ZBS0VLRVlORVdGQUtFS0VZTkVXRkFLRUtFWQ==',
 };
+const nasRoot = path.join(root, 'nas');
+const nasBin = path.join(root, 'nas-bin');
+mkdirSync(nasBin, { recursive: true });
+// Git calls `ssh [options] user@host "<command>"`. The stand-in runs the last word.
+writeFileSync(path.join(nasBin, 'ssh'), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n');
+chmodSync(path.join(nasBin, 'ssh'), 0o755);
 const sshExecutor = {
   run: async (target, command) => {
     fakeCalls.push({ kind: 'ssh', host: target.host, user: target.user, command });
+    if (command.includes(`${nasRoot}/`)) {
+      return new Promise((resolve) => {
+        execFile('sh', ['-c', command], (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }));
+      });
+    }
     if (command.includes('ACC_BASE_OK')) {
       return fakeModes.sshTest === 'ok'
         ? { code: 0, stdout: 'git version 2.39.2\nACC_BASE_OK\n', stderr: '' }
@@ -524,6 +538,7 @@ const terminalDocker = {
 const { loadConfig } = await import(path.join(repo, 'dist/node/server/config.js'));
 const { parsePrivateDefaults } = await import(path.join(repo, 'dist/node/server/settings.js'));
 const { createContext } = await import(path.join(repo, 'dist/node/server/context.js'));
+const { SshNasGitExecutor } = await import(path.join(repo, 'dist/node/server/creation/executors.js'));
 const { buildApp } = await import(path.join(repo, 'dist/node/server/app.js'));
 const { StaticRuntimeProvider } = await import(path.join(repo, 'dist/node/server/sessions/runtime-port.js'));
 const { RuntimeClaudeStorage } = await import(path.join(repo, 'dist/node/server/history/runtime-storage.js'));
@@ -805,6 +820,7 @@ const ctx = createContext(config, {
   sshExecutor,
   githubExecutor,
   pushExecutor,
+  nasGitExecutor: new SshNasGitExecutor({ ...process.env, PATH: `${nasBin}:${process.env.PATH}` }),
   hostKeyScanner,
   asanaFetch,
   bitbucketFetch,

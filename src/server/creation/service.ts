@@ -47,8 +47,8 @@ import { inspectProjectFolder } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import type { RuntimeManager } from '../runtime/index.js';
 import type { Settings } from '../settings.js';
-import { shellQuote, type GitHubExecutor, type PushExecutor, type SshExecutor } from './executors.js';
-import type { NasService } from './nas.js';
+import { type GitHubExecutor, type PushExecutor, type SshExecutor } from './executors.js';
+import { createRepoCommand, type NasService } from './nas.js';
 import { resolveSelection } from './selection.js';
 
 export interface CreationServiceDeps {
@@ -351,10 +351,7 @@ export class CreationService {
     const nasPath = `${nas.basePath}/${f.slug}.git`;
     const portPart = nas.port === 22 ? '' : `:${nas.port}`;
     const url = `ssh://${nas.user}@${nas.host}${portPart}${nasPath}`;
-    const q = shellQuote(nasPath);
-    const command =
-      `if test -e ${q}; then echo "ACC: ${nasPath.replace(/["\\$`]/g, '')} already exists." >&2; exit 3; fi && ` +
-      `mkdir -p ${shellQuote(nas.basePath)} && git init --bare -q ${q} && git --git-dir=${q} symbolic-ref HEAD refs/heads/${FIRST_BRANCH}`;
+    const command = createRepoCommand(nasPath, FIRST_BRANCH);
     return {
       kind: 'nas',
       url,

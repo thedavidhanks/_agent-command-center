@@ -966,11 +966,12 @@ accounts table.
      that he checks the NAS's current host key once on the settings page. He
      trusts it there. After that, every SSH command ACC makes to the NAS
      refuses to run unless the NAS still offers that exact key. This rule
-     covers four commands:
+     covers five commands:
      1. The connection test needs the trusted key.
      2. The bare-repository create above needs the trusted key.
      3. The first push needs the trusted key.
      4. A volume clone (section 6.2) needs the trusted key.
+     5. Every command of items 9 and 10 below needs the trusted key.
 
      A changed key needs a fresh check and a fresh trust from Dave before ACC
      will use the NAS again.
@@ -986,6 +987,37 @@ accounts table.
 7. ACC makes no automatic backup push. A NAS remote works like any other
    remote. A push to it happens only when Dave runs one or allows an agent to
    run one. ACC never pushes to any remote on a schedule.
+8. Dave asked on 2027-01-01 that ACC can put an existing project on the NAS
+   and push its later commits there. The project page has a NAS panel for
+   both. The NAS key stays in ACC, so an agent still can't push to the NAS.
+   Each action shows a preview, and ACC acts only after Dave confirms it. A
+   project in an ACC volume can't use either action yet.
+9. **Putting a project on the NAS.** The panel offers this for a project in
+   the workspace that has no `origin`. ACC then does these things:
+   1. It makes the NAS account the project's version-control account.
+   2. In a folder without commits, it creates the git repo if needed and
+      makes the first commit. It changes none of the project's files.
+   3. The preview lists the exact files of that commit, and ACC commits
+      only those. ACC applies the folder's own `.gitignore` files. It leaves
+      out dependency folders, `.claude/settings.local.json`, and other git
+      repos inside the folder.
+   4. ACC also leaves out files whose names suggest a secret, such as `.env`
+      and private keys. The preview names them, and Dave can include them. ACC
+      writes what it leaves out to `.git/info/exclude`.
+   5. It creates the bare repo in the account's base path, adds it as
+      `origin`, and pushes the checked-out branch. It stops when the NAS
+      already has a folder with that name.
+10. **Pushing later commits.** The panel offers this for a project whose
+    `origin` is on the NAS. These rules apply:
+    1. Dave picks a branch. The preview lists the commits that the NAS lacks.
+    2. When the repo is missing on the NAS, ACC creates its folder first, and
+       the preview says so. Dave asked for this on 2027-01-01.
+    3. ACC never forces a push. When the NAS branch has commits that the
+       project lacks, ACC refuses and says why.
+    4. ACC uses only the NAS account of the project, and only a path inside
+       that account's base path.
+    5. An agent can write to the project's `.git/config`. ACC therefore pushes
+       from a temporary repo that doesn't read that file.
 
 ### 6.12 Catalog and project settings
 
@@ -1423,7 +1455,8 @@ builder runs that skill when building the front end.
    the project list from Home to this page. The search bar on every page opens
    its results here.
 2. **Project.** Shows the tasks, the conversations without a task, and the
-   imported host conversations. It links to the settings page.
+   imported host conversations. It links to the settings page. Its NAS panel
+   puts the project on the NAS or pushes to it (section 6.11, items 8 to 10).
 3. **Task.** Shows the lead agent chat, the pending prompts, the helper agent
    and usage panel, and the branch's files and diff.
 4. **Project settings.** Described in section 6.12.
@@ -2138,7 +2171,9 @@ An agent built and tested the dev container on the Windows desktop.
    both GitHub accounts. ACC can't change such a container, so it warns on
    the project page (section 6.10).
 4. The app never runs `gh pr merge` and never pushes to a base branch. The
-   baseline deny list in section 6.7 stops agents from doing either.
+   baseline deny list in section 6.7 stops agents from doing either. The
+   NAS is the one exception. Dave can push any branch there himself with the
+   button in section 6.11, item 10.
 5. Every change to a file outside `projects/` needs Dave's confirmation in the
    UI.
 6. The app rejects any hook request that lacks the shared secret. Any
@@ -2820,3 +2855,11 @@ which names the work that added it.
      conversation in. "Work in the main checkout" creates no task, so a
      quick question leaves no open task behind. These are the builder's
      calls. Dave has not decided on them.
+156. Section 6.11, item 9, stops at 20,000 files in a first commit, and it
+     warns about a file over 100 MB. It finds secrets by file name only, so it
+     can miss a secret in a file with an ordinary name. These are the
+     builder's calls. Dave has not decided on them.
+157. Section 6.11, item 9, writes the left-out files to `.git/info/exclude`
+     and not to `.gitignore`, so ACC changes none of Dave's files. A clone on
+     another machine does not get that list. This is the builder's call. Dave
+     has not decided on it.
