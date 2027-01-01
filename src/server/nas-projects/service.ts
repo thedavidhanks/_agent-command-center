@@ -324,7 +324,7 @@ export class NasProjectsService {
       try {
         const remote = await connection.repoState(repoPath);
         basePathExists = remote.basePathExists;
-        if (remote.state !== 'missing') problems.push(`The NAS already has ${repoPath}. Pick another repo name.`);
+        if (remote.state !== 'missing') problems.push(`The NAS already has ${repoPath}. Pick another repo name. If an earlier try lost its connection, that try may have made this folder, and you can delete it on the NAS when it is empty.`);
       } catch (err) {
         problems.push((err as Error).message);
       }

@@ -212,8 +212,8 @@ export class ProjectGit {
         return sha;
       } finally {
         await target.close();
-        // After the rename nothing has this name any more.
-        await root.remove(staging);
+        // After the rename nothing has this name any more. A clean-up error must not hide what happened to the commit.
+        await root.remove(staging).catch(() => undefined);
       }
     } finally {
       await root.close();
