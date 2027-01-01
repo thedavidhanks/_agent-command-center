@@ -31,6 +31,9 @@ test('A fresh instance shows only the setup screen, and Dave finishes it with on
   await page.goto('/catalog');
   await expect(page.getByRole('heading', { name: 'Set up Agent Command Center' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+  // The header names the app as plain text, because it has no tabs (main spec section 6.16, item 10).
+  await expect(page.getByRole('banner').getByText('Agent Command Center')).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('link')).toHaveCount(0);
   // Step 0 ran by itself. Later steps stay closed.
   await expect(step(page, 'system')).toContainText('Done');
   await expect(step(page, 'version-control').getByRole('link')).toHaveCount(0);
