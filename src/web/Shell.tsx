@@ -136,7 +136,9 @@ function useRailHeight() {
 /**
  * `setup` keeps only the name and the live indicator in the rail, because no
  * other page opens before setup is complete (Phase 8 spec section 4.1, item 2).
- * `loading` shows the same bare rail until ACC knows which one applies.
+ * `loading` shows only the live indicator until ACC knows which one applies, so
+ * the name never flashes before the tabs. In `app` mode the rail has no name,
+ * and the Home tab is its one link to Home (spec section 6.16, item 10).
  */
 export function Shell({ children, mode = 'app' }: { children: ReactNode; mode?: 'app' | 'setup' | 'loading' }) {
   const pathname = usePathname();
@@ -150,12 +152,7 @@ export function Shell({ children, mode = 'app' }: { children: ReactNode; mode?: 
         Skip to content
       </a>
       <header className="rail" ref={railRef}>
-        <Link to="/" className="rail-brand">
-          <span className="rail-mark" aria-hidden="true">
-            ACC
-          </span>
-          <span className="rail-name">Agent Command Center</span>
-        </Link>
+        {mode === 'setup' && <span className="rail-name">Agent Command Center</span>}
         {mode === 'app' && (
           <nav aria-label="Main" className="rail-nav">
             <ul>

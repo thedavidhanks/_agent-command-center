@@ -355,6 +355,8 @@ Inputs are 32px tall with a strong rule. Focus draws a 2px focus-blue ring.
 ### Navigation
 
 The rail's current page gets a lighter tab with an underline in rail ink.
+The rail starts with the Home tab, which is its one tab for Home. It shows no mark and no app name.
+Only the setup screen, which has no tabs, shows the name "Agent Command Center", as plain text.
 
 ### Setup steps (Phase 8)
 
