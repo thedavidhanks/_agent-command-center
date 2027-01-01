@@ -2871,3 +2871,14 @@ which names the work that added it.
      and not to `.gitignore`, so ACC changes none of Dave's files. A clone on
      another machine does not get that list. This is the builder's call. Dave
      has not decided on it.
+158. Section 6.11, item 9, makes the first commit from a private copy of the
+     files, so a large folder needs about three times its size in free disk
+     space inside ACC's container for a moment. Section 6.11, item 10, checks
+     for borrowed objects just before a push. An agent that runs at that exact
+     moment and knows a commit ID of another project could still have ACC push
+     that commit into the agent's own NAS repo. The agent can't read the NAS.
+     These are the builder's calls. Dave has not decided on them.
+159. ACC's own git never fetches missing files for a partial clone, because the
+     repo's settings could name any program for that. The changed files, old
+     file versions, and new worktrees of a partial clone can therefore fail
+     with an error. This is the builder's call. Dave has not decided on it.

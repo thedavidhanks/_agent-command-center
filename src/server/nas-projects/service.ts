@@ -27,7 +27,7 @@ import { FIRST_BRANCH, proposeSlug } from '../creation/service.js';
 import { ConflictError, InvalidInputError, NotFoundError } from '../git/errors.js';
 import type { GitRunner } from '../git/exec.js';
 import type { PathTranslator } from '../paths.js';
-import { inspectProjectFolder, sanitizeRemote } from '../project-folder.js';
+import { inspectProjectFolder, readOriginRemote, sanitizeRemote } from '../project-folder.js';
 import type { ProjectsStore } from '../projects-store.js';
 import { isVolumeProject, volumeWhere } from '../volume-project.js';
 import { withCleanRepo } from './clean-repo.js';
@@ -168,6 +168,9 @@ export class NasProjectsService {
     }
     // Without a NAS account, no remote counts as the NAS, so there is nothing to offer.
     if (accounts.length === 0) return base;
+    // A project with another remote never sees a NAS message, whatever state its repo is in.
+    const known = readOriginRemote(project.containerPath);
+    if (known && !onNas(known)) return base;
     const local = await this.git.read(project.containerPath, project.relPath);
     if ('problem' in local) return { ...base, reason: local.problem };
     const origin = local.state === 'no-git' ? null : local.origin;
@@ -308,8 +311,10 @@ export class NasProjectsService {
     if (!('problem' in read)) {
       if (local.state === 'no-git') first = await this.planFirstCommit(project, account, includeSecrets, { problems, warnings, actions });
       else if (local.state === 'commits') {
+        const lacks = await this.git.incomplete(project.containerPath);
+        if (lacks) problems.push(lacks);
         if (await this.git.isDirty(project.containerPath)) warnings.push(UNCOMMITTED);
-        if (await this.usesLfs(project.containerPath, local.head)) warnings.push(LFS);
+        if (!lacks && (await this.usesLfs(project.containerPath, local.head))) warnings.push(LFS);
         warnings.push(`The NAS gets the whole history of "${branch ?? 'the branch'}" as it is. ACC does not look for secrets in that history. Other branches and tags stay out.`);
       }
     }
@@ -380,6 +385,7 @@ export class NasProjectsService {
           const committed = await step('git', `ACC committed ${count(preview.files.length, 'file')}.`, 'ACC could not make the first commit.', async () => {
             sha = await this.git.firstCommit(dir, {
               files: preview.files,
+              totalBytes: preview.totalBytes,
               ignoreLines: plan.ignoreLines,
               name: account.commitName!,
               email: account.commitEmail!,
@@ -389,8 +395,14 @@ export class NasProjectsService {
           if (!committed) return { ok: false, steps };
         }
         const made = await step('remote', `ACC created ${repoPath} on the NAS and added it as origin.`, 'ACC could not create the repo on the NAS.', async () => {
-          await connection.createRepo(repoPath, preview.branch);
+          // The origin comes first. If ACC can't write it, the NAS keeps no unused repo that would block the next try.
           await this.git.addOrigin(dir, preview.url);
+          try {
+            await connection.createRepo(repoPath, preview.branch);
+          } catch (err) {
+            await this.git.undoOrigin(dir, preview.url).catch(() => undefined);
+            throw err;
+          }
         });
         if (!made) return { ok: false, steps };
         const pushed = await step('push', `ACC pushed "${preview.branch}" to the NAS.`, 'The push failed.', () =>
@@ -479,9 +491,8 @@ export class NasProjectsService {
     let repoPath = where.path;
     const sha = await this.git.branchCommit(dir, branch);
     if (!sha) problems.push(`The project has no branch "${branch}".`);
-    if ((await this.git.text(dir, ['rev-parse', '--is-shallow-repository'])).trim() === 'true') {
-      problems.push('The project is a shallow clone, which lacks older commits. Run "git fetch --unshallow" in it first.');
-    }
+    const lacks = await this.git.incomplete(dir);
+    if (lacks) problems.push(lacks);
 
     let createsRepo = false;
     let gap: Gap = { nasHead: null, diverged: false, count: 0, commits: [] };

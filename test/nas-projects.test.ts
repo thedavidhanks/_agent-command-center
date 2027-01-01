@@ -4,12 +4,15 @@
 // pushes, and no test reaches a real NAS.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { buildApp } from '../src/server/app.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { run, SshNasGitExecutor, type ExecResult, type SshExecutor, type SshTarget } from '../src/server/creation/executors.js';
 import { ignoreLine, looksSecret } from '../src/server/nas-projects/leave-out.js';
+import { SafeDir } from '../src/server/nas-projects/safe-dir.js';
 import { gitErrorLine, nasRepoPath, RECEIVE } from '../src/server/nas-projects/service.js';
 import type { NasActionResult, NasLinkPreview, NasProjectStatus, NasPushPreview } from '../src/shared/nas-projects.js';
 import type { Project } from '../src/shared/types.js';
@@ -277,7 +280,8 @@ describe('putting an existing repo on the NAS', () => {
     mkdirSync(dirOf(e, 'linked'));
     symlinkSync(path.join(dirOf(e, 'hub'), '.git'), path.join(dirOf(e, 'linked'), '.git'));
     const linked = await add(e, 'linked');
-    expect((await status(e, linked.id)).reason).toMatch(/a file or a link/);
+    // The linked repo's remote is GitHub, so the page says nothing about the NAS.
+    expect(await status(e, linked.id)).toMatchObject({ mode: 'none', reason: null });
     expect((await previewLink(e, linked.id)).problems.join(' ')).toMatch(/a file or a link/);
   });
 });
@@ -504,6 +508,61 @@ describe('a .git folder that an agent changed', () => {
     expect(readdirSync(dir).filter((n) => n.startsWith('.git-acc'))).toEqual([]);
   });
 
+  it("never commits another project's file through a folder that became a link", async () => {
+    const e = await setup();
+    const dir = notes(e);
+    e.g.write(dir, { 'docs/config.json': 'mine' });
+    e.g.write(dirOf(e, 'other'), { 'config.json': 'theirs' });
+    const p = await add(e, 'garden');
+    const preview = await previewLink(e, p.id);
+    const realRun = e.g.runner.run.bind(e.g.runner);
+    let commits = false;
+    e.g.runner.run = async (args, opts) => {
+      // The agent acts after ACC planned and before ACC reads the files.
+      if (args[0] === 'config' && args[1] === 'user.email') {
+        renameSync(path.join(dir, 'docs'), path.join(dir, 'old'));
+        symlinkSync('../other', path.join(dir, 'docs'));
+      }
+      if (args[0] === 'commit') commits = true;
+      return realRun(args, opts);
+    };
+    const res = await post(e, p.id, 'link', { accountId: 'nas', repoName: 'garden', planKey: preview.planKey });
+    expect(res.json().result.ok).toBe(false);
+    expect(commits).toBe(false);
+    expect(existsSync(path.join(dir, '.git'))).toBe(false);
+  });
+
+  it('never deletes, reads, or waits outside the folder that it opened', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'acc-test-safe-'));
+    try {
+      mkdirSync(path.join(root, 'other'));
+      writeFileSync(path.join(root, 'other', 'notes.txt'), 'theirs');
+      mkdirSync(path.join(root, 'mine', 'staging', 'deep'), { recursive: true });
+      symlinkSync('../../../other', path.join(root, 'mine', 'staging', 'deep', 'link'));
+      symlinkSync('../other', path.join(root, 'mine', 'top'));
+      execFileSync('mkfifo', [path.join(root, 'mine', 'pipe')]);
+      const dir = await SafeDir.open(path.join(root, 'mine'));
+      await expect(dir.child('top')).rejects.toThrow();
+      await expect(dir.read('pipe')).rejects.toThrow(/not a regular file/);
+      await expect(dir.copyOut('pipe', path.join(root, 'out'))).rejects.toThrow(/not a regular file/);
+      await expect(dir.read('../other')).rejects.toThrow(/plain file name/);
+      await dir.remove('staging');
+      await dir.remove('top');
+      await dir.close();
+      expect(readdirSync(path.join(root, 'mine'))).toEqual(['pipe']);
+      expect(readFileSync(path.join(root, 'other', 'notes.txt'), 'utf8')).toBe('theirs');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('answers at once when the alternates file is a named pipe', async () => {
+    const { e, dir, p } = await linked();
+    mkdirSync(path.join(dir, '.git/objects/info'), { recursive: true });
+    execFileSync('mkfifo', [path.join(dir, '.git/objects/info/alternates')]);
+    expect((await status(e, p.id)).reason).toMatch(/borrows commits/);
+  });
+
   it('pushes the previewed commit, not one that an agent adds afterward', async () => {
     const e = await setup();
     const dir = dirOf(e, 'garden');
@@ -531,6 +590,56 @@ describe('a .git folder that an agent changed', () => {
 });
 
 describe('unusual repos', () => {
+  it('keeps the bytes and the mode of the git config, and leaves no NAS repo when it cannot write there', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    const config = path.join(dir, '.git/config');
+    appendFileSync(config, Buffer.concat([Buffer.from('# caf'), Buffer.from([0xe9]), Buffer.from('\n')]));
+    chmodSync(config, 0o600);
+    const before = readFileSync(config);
+    const p = await add(e, 'garden');
+    writeFileSync(`${config}.lock`, '');
+    expect((await link(e, p.id)).ok).toBe(false);
+    expect(existsSync(path.join(e.base, 'garden.git'))).toBe(false);
+    rmSync(`${config}.lock`);
+    // A failed NAS step takes the origin back out.
+    e.ssh.fail = (c) => c.includes('git init');
+    expect((await link(e, p.id)).ok).toBe(false);
+    expect(readFileSync(config).equals(before)).toBe(true);
+    e.ssh.fail = null;
+    expect((await link(e, p.id)).ok).toBe(true);
+    expect(readFileSync(config).subarray(0, before.length).equals(before)).toBe(true);
+    expect(statSync(config).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses a shallow clone and a partial clone before it touches the NAS', async () => {
+    const e = await setup();
+    const source = path.join(e.f.root, 'source');
+    e.g.initRepo(source, { 'a.md': 'a' });
+    e.g.commit(source, 'Two', { 'b.md': 'b' });
+    e.g.git(source, 'config', 'uploadpack.allowFilter', 'true');
+    for (const [name, flag, text] of [['shallow', '--depth=1', /shallow clone/], ['partial', '--filter=blob:none', /partial clone/]] as const) {
+      e.g.git(e.f.root, 'clone', '-q', flag, `file://${source}`, dirOf(e, name));
+      e.g.git(dirOf(e, name), 'config', '--unset', 'remote.origin.url');
+      const p = await add(e, name);
+      expect((await previewLink(e, p.id)).problems.join(' '), name).toMatch(text);
+    }
+  });
+
+  it('shows no NAS message on a GitHub project, and accepts a linked hooks folder', async () => {
+    const e = await setup();
+    const dir = dirOf(e, 'garden');
+    e.g.initRepo(dir, { 'a.md': 'a' });
+    rmSync(path.join(dir, '.git/hooks'), { recursive: true, force: true });
+    symlinkSync('../../shared-hooks', path.join(dir, '.git/hooks'));
+    const p = await add(e, 'garden');
+    expect((await status(e, p.id)).mode).toBe('link');
+    e.g.git(dir, 'remote', 'add', 'origin', 'https://github.com/octo-personal/garden.git');
+    symlinkSync('config', path.join(dir, '.git/odd'));
+    expect(await status(e, p.id)).toMatchObject({ mode: 'none', reason: null });
+  });
+
   it('handles a tag with the name of the branch, and a remote section without a URL', async () => {
     const e = await setup();
     const dir = dirOf(e, 'garden');

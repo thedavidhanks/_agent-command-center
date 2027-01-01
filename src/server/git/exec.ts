@@ -134,7 +134,9 @@ export class ExecGitRunner implements GitRunner {
             }
           }
           if (!okCodes.includes(code)) {
-            const first = errText.trim().split('\n')[0] || `exit code ${code}`;
+            const first = /lazy fetching disabled/i.test(errText)
+              ? 'this repo is a partial clone that lacks a needed file, and ACC never fetches missing files on its own. Use a full clone.'
+              : errText.trim().split('\n')[0] || `exit code ${code}`;
             reject(new GitError(`git ${args[0]} failed: ${first}`, args, code, errText));
             return;
           }

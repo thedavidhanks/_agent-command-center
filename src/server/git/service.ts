@@ -294,24 +294,29 @@ export class GitService {
   }
 
   /**
-   * Settings that replace every configured filter driver with a pass-through.
+   * Settings that replace every configured filter driver with a pass-through
+   * and turn off every hook that the config names.
    * Commands that read or write the working tree use them, so a filter that an
    * agent adds to .git/config can't run a program in ACC's container.
    */
   async filterOverrides(dir: string): Promise<ConfigEntry[]> {
-    const r = await this.run(dir, ['config', '--null', '--get-regexp', '^filter\\.'], { okCodes: [0, 1] });
+    const r = await this.run(dir, ['config', '--null', '--get-regexp', '^(filter|hook)\\.'], { okCodes: [0, 1] });
     const drivers = new Set<string>();
+    const hooks = new Set<string>();
     for (const entry of splitNul(r.stdout)) {
       const key = entry.split('\n')[0]!;
       const m = /^filter\.(.+)\.[^.]+$/i.exec(key);
       if (m) drivers.add(m[1]!);
+      const h = /^hook\.(.+)\.[^.]+$/i.exec(key);
+      if (h) hooks.add(h[1]!);
     }
+    const off = [...hooks].map((h): ConfigEntry => [`hook.${h}.enabled`, 'false']);
     return [...drivers].flatMap((d): ConfigEntry[] => [
       [`filter.${d}.process`, ''],
       [`filter.${d}.smudge`, 'cat'],
       [`filter.${d}.clean`, 'cat'],
       [`filter.${d}.required`, 'false'],
-    ]);
+    ]).concat(off);
   }
 
   /**

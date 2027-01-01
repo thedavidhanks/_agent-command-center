@@ -6,11 +6,11 @@
 // git command that writes ever runs in the project's own repo, so no hook, no
 // garbage collection, and no linked folder can come into play.
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync, readdirSync, type Dirent } from 'node:fs';
+import { mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ConfigEntry, GitRunner } from '../git/exec.js';
+import type { GitRunner } from '../git/exec.js';
 import { GitService } from '../git/service.js';
 import { ALWAYS_LEFT_OUT } from './leave-out.js';
 import { SafeDir } from './safe-dir.js';
@@ -40,13 +40,16 @@ export function gitFolderProblem(dir: string, relPath: string): string | null {
   const gitDir = path.join(dir, '.git');
   if (!lstatSync(gitDir).isDirectory()) return `The .git in ${relPath} is a file or a link, not a folder. ACC can put only a whole repo on the NAS.`;
   const objects = path.join(gitDir, 'objects');
-  for (const d of [gitDir, objects, path.join(objects, 'info'), path.join(objects, 'pack')]) {
-    const found = links(d);
+  const parts = existsSync(objects) ? readdirSync(objects).map((n) => path.join(objects, n)) : [];
+  for (const d of [gitDir, objects, ...parts]) {
+    // ACC never runs a hook, so a shared hooks folder does no harm.
+    const found = links(d).filter((n) => d !== gitDir || n !== 'hooks');
     if (found.length > 0) return `The .git folder in ${relPath} holds a link, ${path.relative(dir, path.join(d, found[0]!))}. ACC uses only a repo that keeps all its parts in its own folder.`;
   }
   if (existsSync(path.join(gitDir, 'commondir'))) return `The .git folder in ${relPath} is part of another repo. ACC can put only a whole repo on the NAS.`;
-  const alternates = path.join(objects, 'info', 'alternates');
-  if (existsSync(alternates) && readFileSync(alternates, 'utf8').trim()) {
+  // ACC looks only at the size. Reading the file could wait forever when an agent makes it a named pipe.
+  const alternates = lstatSync(path.join(objects, 'info', 'alternates'), { throwIfNoEntry: false });
+  if (alternates && !(alternates.isFile() && alternates.size === 0)) {
     return `The repo in ${relPath} borrows commits from another repo. Run "git repack -a -d" in it, delete .git/objects/info/alternates, and try again.`;
   }
   return null;
@@ -107,6 +110,15 @@ export class ProjectGit {
     return r.stdout.length > 0;
   }
 
+  /** Why a repo with commits can't reach the NAS whole, or null. */
+  async incomplete(dir: string): Promise<string | null> {
+    if ((await this.text(dir, ['rev-parse', '--is-shallow-repository'])).trim() === 'true') {
+      return 'The project is a shallow clone, which lacks older commits. Run "git fetch --unshallow" in it first.';
+    }
+    const partial = await this.runner.run(['config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'], { cwd: dir, okCodes: [0, 1] });
+    return partial.stdout.length > 0 ? 'The project is a partial clone, which lacks some files of older commits. ACC needs a full clone to push it to the NAS.' : null;
+  }
+
   /** The repo that holds a folder without its own .git, or null. */
   parentRepo(dir: string): Promise<string | null> {
     return this.git.repoRoot(dir);
@@ -114,14 +126,13 @@ export class ProjectGit {
 
   // ---- The first commit --------------------------------------------------------
 
-  /** Runs `fn` with a new repo of ACC's own outside the project. Its work tree is the project folder. */
-  private async withOwnRepo<T>(dir: string, config: readonly (readonly [string, string])[], fn: (gitDir: string, own: string[]) => Promise<T>): Promise<T> {
+  /** Runs `fn` with a new repo of ACC's own outside the project. */
+  private async withOwnRepo<T>(config: readonly (readonly [string, string])[], fn: (workTree: string) => Promise<T>): Promise<T> {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'acc-nas-new-'));
     try {
       await this.runner.run(['init', '--quiet', '--template=', '-b', 'main', '.'], { cwd: tmp });
-      for (const [k, v] of [['core.ignorecase', String(ignoresCase(dir))] as const, ...config]) await this.runner.run(['config', k, v], { cwd: tmp });
-      const gitDir = path.join(tmp, '.git');
-      return await fn(gitDir, [`--git-dir=${gitDir}`, `--work-tree=${dir}`]);
+      for (const [k, v] of config) await this.runner.run(['config', k, v], { cwd: tmp });
+      return await fn(tmp);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -130,44 +141,72 @@ export class ProjectGit {
   /** Every file that a first commit would hold. Git itself applies the folder's own .gitignore files. */
   candidateFiles(dir: string): Promise<string[]> {
     const args = ['ls-files', '--others', '--exclude-standard', ...ALWAYS_LEFT_OUT.map((p) => `--exclude=${p}`), '-z'];
-    return this.withOwnRepo(dir, [], async (_gitDir, own) => (await this.text(dir, [...own, ...args], 120_000)).split('\0').filter(Boolean).sort());
+    return this.withOwnRepo([['core.ignorecase', String(ignoresCase(dir))]], async (tmp) =>
+      (await this.text(dir, [`--git-dir=${path.join(tmp, '.git')}`, `--work-tree=${dir}`, ...args], 120_000)).split('\0').filter(Boolean).sort(),
+    );
+  }
+
+  /** Copies the files into ACC's own folder. It opens every folder on the way itself and follows no link. */
+  private async snapshot(root: SafeDir, files: string[], to: string): Promise<void> {
+    const byFolder = new Map<string, string[]>();
+    for (const f of files) {
+      const folder = path.posix.dirname(f);
+      byFolder.set(folder, [...(byFolder.get(folder) ?? []), path.posix.basename(f)]);
+    }
+    for (const [folder, names] of byFolder) {
+      await mkdir(path.join(to, folder), { recursive: true });
+      const at = await root.descend(folder === '.' ? [] : folder.split('/'));
+      try {
+        for (let i = 0; i < names.length; i += 16) {
+          await Promise.all(names.slice(i, i + 16).map((n) => at.copyOut(n, path.join(to, folder, n))));
+        }
+      } finally {
+        if (at !== root) await at.close();
+      }
+    }
   }
 
   /**
    * Commits exactly `files` in a folder without a repo, and returns the
-   * commit. ACC builds the whole repo outside the folder. It then copies the
-   * repo in under another name and renames it to .git. The rename fails when
-   * a repo appeared there in the meantime, so ACC never touches that repo.
+   * commit. Git never reads the live folder, because an agent could swap a
+   * folder for a link to another project while git reads. ACC copies the
+   * files out first and builds the whole repo from the copy. It then copies
+   * the repo in under another name and renames it to .git. The rename fails
+   * when a repo appeared there in the meantime, so ACC never touches that repo.
    */
-  async firstCommit(dir: string, opts: { files: string[]; ignoreLines: string[]; name: string; email: string; message: string }): Promise<string> {
+  async firstCommit(dir: string, opts: { files: string[]; totalBytes: number; ignoreLines: string[]; name: string; email: string; message: string }): Promise<string> {
+    const disk = await statfs(os.tmpdir());
+    // ACC holds the copy, its objects, and its pack at the same time.
+    if (disk.bavail * disk.bsize < opts.totalBytes * 3) throw new Error("ACC's container has too little free disk space for a copy of the files.");
     const root = await SafeDir.open(dir);
     const staging = `.git-acc-${randomBytes(6).toString('hex')}`;
     try {
       const target = await root.makeNew(staging);
       try {
+        const executeBit = await target.keepsExecuteBit();
         const config = [
-          ['core.filemode', String(await target.keepsExecuteBit())],
+          ['core.filemode', String(executeBit)],
+          ['core.ignorecase', String(ignoresCase(dir))],
           ['user.name', opts.name],
           ['user.email', opts.email],
         ] as const;
-        const sha = await this.withOwnRepo(dir, config, async (gitDir, own) => {
-          const list = path.join(path.dirname(gitDir), 'files');
-          await writeFile(list, opts.files.join('\0'));
-          const safe: ConfigEntry[] = [['commit.gpgsign', 'false'], ...(await this.git.filterOverrides(gitDir))];
-          await this.runner.run([...own, '--literal-pathspecs', 'add', `--pathspec-from-file=${list}`, '--pathspec-file-nul'], { cwd: dir, config: safe, timeoutMs: LONG_MS });
-          await this.runner.run([...own, 'commit', '--quiet', '-m', opts.message], { cwd: dir, config: safe, timeoutMs: LONG_MS });
+        const sha = await this.withOwnRepo(config, async (own) => {
+          await this.snapshot(root, opts.files, own);
+          const run = async (args: string[]) =>
+            this.runner.run(args, { cwd: own, config: ['commit.gpgsign=false', ...(await this.git.filterOverrides(own))], timeoutMs: LONG_MS });
+          // The copy holds only the files of the preview, so no ignore rule may drop one.
+          await run(['add', '--all', '--force', '.']);
+          await run(['commit', '--quiet', '-m', opts.message]);
           // One pack copies much faster than one file per object.
-          await this.runner.run(['repack', '-a', '-d', '-q'], { cwd: gitDir, timeoutMs: LONG_MS });
-          const info = await SafeDir.open(gitDir).then(async (g) => g.child('info', { create: true }).finally(() => g.close()));
-          try {
-            await info.replace('exclude', `# Agent Command Center left these out of the first commit.\n${opts.ignoreLines.join('\n')}\n`);
-          } finally {
-            await info.close();
-          }
+          await run(['repack', '-a', '-d', '-q']);
+          const gitDir = path.join(own, '.git');
+          await mkdir(path.join(gitDir, 'info'), { recursive: true });
+          await writeFile(path.join(gitDir, 'info', 'exclude'), `# Agent Command Center left these out of the first commit.\n${opts.ignoreLines.join('\n')}\n`);
           await target.copyFrom(gitDir);
-          return (await this.text(gitDir, ['rev-parse', '--verify', 'refs/heads/main'])).trim();
+          return (await this.text(own, ['rev-parse', '--verify', 'refs/heads/main'])).trim();
         });
-        await root.rename(staging, '.git').catch(() => {
+        await root.rename(staging, '.git').catch((err: NodeJS.ErrnoException) => {
+          if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR'].includes(err.code ?? '')) throw err;
           throw new Error('A .git appeared in the folder in the meantime, so ACC left it alone.');
         });
         return sha;
@@ -198,11 +237,25 @@ export class ProjectGit {
   }
 
   private async appendConfig(gitDir: SafeDir, text: string): Promise<void> {
-    await gitDir.replace('config', `${(await gitDir.readText('config')).replace(/\n*$/, '\n')}${text}`);
+    const { data, mode } = await gitDir.read('config');
+    await gitDir.replace('config', Buffer.concat([data, Buffer.from(`\n${text}`)]), mode);
+  }
+
+  private originText(url: string): string {
+    return `[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;
   }
 
   addOrigin(dir: string, url: string): Promise<void> {
-    return this.inGitFolder(dir, (g) => this.appendConfig(g, `[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`));
+    return this.inGitFolder(dir, (g) => this.appendConfig(g, this.originText(url)));
+  }
+
+  /** Takes back addOrigin when its text is still the end of the config. */
+  undoOrigin(dir: string, url: string): Promise<void> {
+    return this.inGitFolder(dir, async (g) => {
+      const { data, mode } = await g.read('config');
+      const end = Buffer.from(`\n${this.originText(url)}`);
+      if (data.subarray(-end.length).equals(end)) await g.replace('config', data.subarray(0, -end.length), mode);
+    });
   }
 
   /** Records that origin holds this commit, as git does after a push. It also sets the branch's upstream when it has none. */
@@ -211,16 +264,11 @@ export class ProjectGit {
     await this.inGitFolder(dir, async (g) => {
       const parts = ['refs', 'remotes', 'origin', ...branch.split('/')];
       const file = parts.pop()!;
-      let at = g;
+      const at = await g.descend(parts, { create: true });
       try {
-        for (const p of parts) {
-          const next = await at.child(p, { create: true });
-          if (at !== g) await at.close();
-          at = next;
-        }
         await at.replace(file, `${sha}\n`);
       } finally {
-        if (at !== g) await at.close();
+        await at.close();
       }
       if (!hasUpstream) {
         const name = branch.replace(/["\\]/g, '\\$&');
