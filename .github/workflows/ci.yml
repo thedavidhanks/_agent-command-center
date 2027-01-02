@@ -1,0 +1,68 @@
+# Runs the checks that must pass before a change reaches main.
+# The pull_request trigger runs them when a PR opens or gets new commits.
+# The merge_group trigger runs them in a merge queue, if the repo uses one.
+name: CI
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Some tests make git commits, and a fresh runner has no git identity.
+      - run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.invalid"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  version:
+    name: Version raised by one step
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # CLAUDE.md ("Versions") requires every merge into main to raise the
+      # version by exactly one semver step, with package-lock.json matching.
+      # In a merge queue, the PR check already ran, so this job only reports.
+      - name: Compare the version with main
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          const show = (f) => JSON.parse(execFileSync('git', ['show', `${process.env.BASE_SHA}:${f}`], { encoding: 'utf8' }));
+          const parse = (v) => v.split('.').map(Number);
+          const base = parse(show('package.json').version);
+          const head = JSON.parse(readFileSync('package.json', 'utf8')).version;
+          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+          const [M, m, p] = base;
+          const allowed = [`${M}.${m}.${p + 1}`, `${M}.${m + 1}.0`, `${M + 1}.0.0`];
+          const fail = (msg) => { console.log(`::error::${msg}`); process.exit(1); };
+          if (!allowed.includes(head)) fail(`package.json has ${head}. It must be one of ${allowed.join(', ')}. Run "npm version <patch|minor|major> --no-git-tag-version" on the branch.`);
+          if (lock.version !== head || lock.packages?.['']?.version !== head) fail(`package-lock.json does not hold version ${head}.`);
+          console.log(`Version ${base.join('.')} -> ${head} is one step.`);
+          EOF
+      - name: Report for the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request check already compared the version."
