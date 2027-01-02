@@ -94,8 +94,12 @@ test('Dave can clear the queue from the keyboard', async ({ page, request }) => 
   await page.keyboard.press('d');
   await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
   await expect(page).toHaveTitle('Agent Command Center');
-  // j selects the postponed alert, and o opens it. Opening it moves it out of Later (spec section 6.9, item 11).
-  await page.keyboard.press('j');
+  // Active sits above Later (spec section 6.16, item 1.1). The fixture's live outside conversation is listed there
+  // while it counts as live, so j steps past each Active row before it reaches the postponed alert.
+  const active = await page.getByRole('list', { name: 'Conversations whose agent works now' }).getByTestId('home-row').count();
+  for (let i = 0; i <= active; i++) await page.keyboard.press('j');
+  await expect(page.getByTestId('later-list').getByRole('link', { name: /Finished/ })).toBeFocused();
+  // o opens the postponed alert. Opening it moves it out of Later (spec section 6.9, item 11).
   await page.keyboard.press('o');
   const reopened = page.getByTestId('needs-you-list').getByRole('link', { name: /Finished/ });
   await expect(reopened).toHaveAttribute('aria-current', 'true');
