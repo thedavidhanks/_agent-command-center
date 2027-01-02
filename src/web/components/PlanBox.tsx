@@ -1,7 +1,7 @@
 // A preview that names a change before ACC makes it (CLAUDE.md rule 2): the
 // numbered actions, then the problems, then the warnings, then a button that
 // names the change. It takes focus when it opens.
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 export function PlanBox({
   title,
@@ -17,6 +17,7 @@ export function PlanBox({
   onConfirm,
   onCancel,
   testId,
+  children,
 }: {
   title: string;
   actions: string[];
@@ -32,6 +33,8 @@ export function PlanBox({
   onConfirm: () => void;
   onCancel: () => void;
   testId: string;
+  /** More details, shown between the warnings and the buttons. */
+  children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -68,6 +71,7 @@ export function PlanBox({
           ))}
         </div>
       )}
+      {children}
       <div className="actions">
         <button type="button" className={`btn ${danger ? 'btn-danger' : 'btn-primary'} btn-start`} disabled={busy || problems.length > 0} onClick={onConfirm}>
           {busy ? busyLabel : confirmLabel}

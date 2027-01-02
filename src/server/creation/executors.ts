@@ -52,8 +52,13 @@ export interface PushRequest {
 }
 
 export interface PushExecutor {
-  /** Pushes the branch to origin and sets its upstream. It is the only push ACC makes (spec 6.11, items 6 and 7). */
+  /** Pushes a created project's first commit to origin and sets its upstream (spec 6.11, item 6). Later NAS pushes use NasGitExecutor. */
   push(req: PushRequest): Promise<ExecResult & { argv: string[] }>;
+}
+
+export interface NasGitExecutor {
+  /** Runs one git command that reaches the NAS. `gitDir` is ACC's own clean repo, never a project's (nas-projects/clean-repo.ts). */
+  run(req: { gitDir: string; keyPath: string; args: string[]; timeoutMs: number }): Promise<ExecResult>;
 }
 
 export class ExecutorRefusedError extends Error {
@@ -77,6 +82,12 @@ export const refusingGitHub: GitHubExecutor = {
 export const refusingPush: PushExecutor = {
   push: async () => {
     throw new ExecutorRefusedError('git push');
+  },
+};
+
+export const refusingNasGit: NasGitExecutor = {
+  run: async () => {
+    throw new ExecutorRefusedError('Git access to the NAS');
   },
 };
 
@@ -185,5 +196,15 @@ export class GitPushExecutor implements PushExecutor {
     const { config, env } = gitAuthConfig(auth);
     const res = await run('git', [...config, ...argv.slice(1)], { env, cwd: req.projectDir, timeoutMs: 120_000 });
     return { ...res, argv };
+  }
+}
+
+/** Runs git against the NAS with ACC's key and the host key that Dave trusted. */
+export class SshNasGitExecutor implements NasGitExecutor {
+  constructor(private readonly baseEnv: NodeJS.ProcessEnv = process.env) {}
+
+  run(req: { gitDir: string; keyPath: string; args: string[]; timeoutMs: number }): Promise<ExecResult> {
+    const { config, env } = gitAuthConfig({ kind: 'nas', keyPath: req.keyPath }, this.baseEnv);
+    return run('git', [...config, ...req.args], { env, cwd: req.gitDir, timeoutMs: req.timeoutMs });
   }
 }
