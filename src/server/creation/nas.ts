@@ -247,10 +247,37 @@ export class NasConnection {
     return r.stdout.includes('ACC_REPO_OK') ? true : r.stdout.includes('ACC_REPO_MISSING') ? false : null;
   }
 
+  /**
+   * What the NAS holds at a repo path: a bare repo, something else, or
+   * nothing. It also says whether the base path exists.
+   */
+  async repoState(repoPath: string): Promise<{ state: 'repo' | 'other' | 'missing'; basePathExists: boolean }> {
+    const q = shellQuote(repoPath);
+    const r = await this.read(
+      `if [ -f ${shellQuote(`${repoPath}/HEAD`)} ]; then echo ACC_REPO; elif [ -e ${q} ]; then echo ACC_OTHER; else echo ACC_MISSING; fi; ` +
+        `if [ -d ${shellQuote(this.nas.basePath)} ]; then echo ACC_BASE_OK; fi`,
+    );
+    const state = r.stdout.includes('ACC_REPO') ? 'repo' : r.stdout.includes('ACC_OTHER') ? 'other' : r.stdout.includes('ACC_MISSING') ? 'missing' : null;
+    if (r.code !== 0 || !state) throw new ConflictError(`ACC could not look for ${repoPath} on ${this.nas.host}. SSH exited with code ${r.code}.`);
+    return { state, basePathExists: r.stdout.includes('ACC_BASE_OK') };
+  }
+
+  /** Creates a bare repo and every missing folder above it, after the host key check. */
+  async createRepo(repoPath: string, branch: string): Promise<void> {
+    await this.requireTrustedHostKey();
+    const r = await this.deps.ssh.run(this.target(), createRepoCommand(repoPath, branch), { timeoutMs: 60_000 });
+    if (r.code !== 0) throw new ConflictError(r.stderr.trim().split(/\r?\n/)[0]?.slice(0, 300) || `SSH exited with code ${r.code}.`);
+  }
+
   /** The ssh URL of a bare repo in the base path. */
   repoUrl(name: string): string {
-    const s = this.settings();
-    return `ssh://${s.user}@${s.host}${s.port === 22 ? '' : `:${s.port}`}${s.basePath.replace(/\/+$/, '')}/${name}`;
+    return this.urlOf(`${this.nas.basePath.replace(/\/+$/, '')}/${name}`);
+  }
+
+  /** The ssh URL of a repo path on the NAS. */
+  urlOf(repoPath: string): string {
+    const s = this.nas;
+    return `ssh://${s.user}@${s.host}${s.port === 22 ? '' : `:${s.port}`}${repoPath}`;
   }
 
   /** Tests the connection, git on the NAS, and the base path. */
@@ -282,6 +309,15 @@ export class NasConnection {
     else message = `ACC signed in, but the base path ${s.basePath} does not exist.`;
     return { ok: false, message, setupSteps: setupSteps(s, this.keyStatus().publicKey), gitVersion, basePathExists };
   }
+}
+
+/** The shell command that creates a bare repo on the NAS. It stops when the path exists. */
+export function createRepoCommand(repoPath: string, branch: string): string {
+  const q = shellQuote(repoPath);
+  return (
+    `if test -e ${q}; then echo "ACC: ${repoPath.replace(/["\\$`]/g, '')} already exists." >&2; exit 3; fi && ` +
+    `mkdir -p ${shellQuote(path.posix.dirname(repoPath))} && git init --bare -q ${q} && git --git-dir=${q} symbolic-ref HEAD ${shellQuote(`refs/heads/${branch}`)}`
+  );
 }
 
 /** The steps to enable SSH and the Git Server package on a Synology NAS. */

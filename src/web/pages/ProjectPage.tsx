@@ -12,6 +12,7 @@ import { api, subscribeEvents } from '../api';
 import { StartTaskForm } from '../components/StartTaskForm';
 import { AccountTag } from '../components/AccountTag';
 import { HostConversations } from '../components/HostConversations';
+import { NasPanel } from '../components/NasPanel';
 import { AccOffer, DefinitionPicker, FailedChecks } from '../components/RuntimeChoice';
 import { RefreshIcon } from '../components/icons';
 import { ChatPanel, PromptsPanel } from '../components/SessionPanels';
@@ -407,6 +408,7 @@ export function ProjectPage({ id }: { id: number }) {
         </div>
         <aside className="project-side" aria-label="Project details">
           <RuntimePanel project={project} />
+          <NasPanel key={project.id} projectId={project.id} />
           <LooseConversations projectId={project.id} current={conversationId} />
           {isVolume ? (
             <section className="panel" aria-labelledby="host-convs-none">

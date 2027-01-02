@@ -42,6 +42,9 @@ import {
   GitPushExecutor,
   OpenSshExecutor,
   refusingGitHub,
+  refusingNasGit,
+  SshNasGitExecutor,
+  type NasGitExecutor,
   refusingPush,
   refusingSsh,
   type GitHubExecutor,
@@ -50,6 +53,7 @@ import {
 } from './creation/executors.js';
 import { NasService, SshKeyscanScanner, type HostKeyScanner } from './creation/nas.js';
 import { CreationService } from './creation/service.js';
+import { NasProjectsService } from './nas-projects/service.js';
 import { ProjectSettingsService } from './project-settings/service.js';
 import { EffectiveSetupService, type EffectiveSetupDeps } from './project-settings/effective.js';
 import { createHookService, type HookService } from './hook/index.js';
@@ -110,6 +114,8 @@ export interface AppContext {
   nas: NasService;
   /** Project creation (milestone M9). */
   creation: CreationService;
+  /** Puts existing projects on the NAS and pushes their commits there (spec section 6.11, items 8 to 10). */
+  nasProjects: NasProjectsService;
   /** The project settings page (milestone M9). */
   projectSettings: ProjectSettingsService;
   /** The outside-session hook (milestone M10). */
@@ -175,6 +181,7 @@ export interface ContextOptions {
   claudeUserConfigFile?: string | null;
   /** Runs SSH on the NAS (milestone M9). Under Vitest the default refuses every call. */
   sshExecutor?: SshExecutor;
+  nasGitExecutor?: NasGitExecutor;
   /** Runs gh as one account (milestone M9). Under Vitest the default refuses every call. */
   githubExecutor?: GitHubExecutor;
   /** Pushes the first commit of a created project (milestone M9). Under Vitest the default refuses every call. */
@@ -479,6 +486,17 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     translator,
     log: opts.log,
   });
+  const nasProjects = new NasProjectsService({
+    config,
+    store,
+    accounts,
+    accountsStore,
+    nas,
+    git: opts.gitRunner ?? new ExecGitRunner(),
+    nasGit: opts.nasGitExecutor ?? (underTest ? refusingNasGit : new SshNasGitExecutor()),
+    translator,
+    bus,
+  });
   const ghToken = opts.projectVolumes?.tokenReader ?? (underTest ? refusingTokenReader : ghCliTokenReader);
   const addProject = new AddProjectService({
     accounts,
@@ -717,6 +735,7 @@ export function createContext(config: Config, opts: ContextOptions = {}): AppCon
     asana,
     nas,
     creation,
+    nasProjects,
     projectSettings,
     effectiveSetup,
     hook,

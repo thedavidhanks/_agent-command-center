@@ -33,6 +33,8 @@ import { catalogRoutes } from './catalog/routes.js';
 import type { CatalogService } from './catalog/service.js';
 import { creationRoutes } from './creation/routes.js';
 import type { CreationService } from './creation/service.js';
+import { nasProjectRoutes } from './nas-projects/routes.js';
+import type { NasProjectsService } from './nas-projects/service.js';
 import { projectSettingsRoutes } from './project-settings/routes.js';
 import type { ProjectSettingsService } from './project-settings/service.js';
 import type { PromptBroker } from './prompts/broker.js';
@@ -82,6 +84,7 @@ export interface AppDeps {
   catalog?: CatalogService;
   asana?: AsanaService;
   creation?: CreationService;
+  nasProjects?: NasProjectsService;
   projectSettings?: ProjectSettingsService;
   /** Milestone M12. Optional, so older callers still build an app. */
   review?: ReviewService;
@@ -152,6 +155,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.catalog) await app.register(catalogRoutes, { catalog: deps.catalog });
   if (deps.asana) await app.register(asanaRoutes, { asana: deps.asana });
   if (deps.creation) await app.register(creationRoutes, { creation: deps.creation });
+  if (deps.nasProjects) await app.register(nasProjectRoutes, { nasProjects: deps.nasProjects });
   if (deps.projectSettings) await app.register(projectSettingsRoutes, { projectSettings: deps.projectSettings });
   if (hook) await app.register(hookRoutes, { hook });
   if (deps.review) await app.register(reviewRoutes, { review: deps.review });

@@ -1214,7 +1214,7 @@ Under Vitest, the context uses safe defaults unless a test injects its own value
 5. A GitHub repo needs its own confirmation.
    The create call must send `confirmGitHubRepo` with the exact `owner/name` from the preview (spec section 6.11, item 5).
 6. A project can use only its own accounts. The version-control account must be of the kind that the project's remote needs (Phase 8 spec section 5.4).
-7. ACC pushes once, to send a created project's first commit. It never pushes on a schedule (spec section 6.11, item 7).
+7. ACC pushes a created project's first commit, and it pushes to the NAS when Dave confirms a preview (spec section 6.11, items 6 to 10). It never pushes on a schedule and never forces a push.
 8. ACC's own container runs the NAS command, `gh repo create`, and the first push.
    For GitHub, it reads only the token of the project's own account with `gh auth token --user <login>` and passes it as `GH_TOKEN`.
    The token never appears on a command line or in a log.
@@ -1294,7 +1294,7 @@ Each NAS is an account. The account routes save its host, user, port, and base p
 ACC never accepts a NAS host key on its own (Dave's decision of 2026-12-23,
 "remember it"). Dave checks the key once on the account's card and trusts it.
 After that, every SSH command ACC makes to the NAS, the account check, the
-bare-repo create, the first push, and a volume clone, refuses to run unless
+bare-repo create, every push, and a volume clone, refuses to run unless
 the NAS still offers that exact key. The trusted key lives as one
 `known_hosts` line in `acc_known_hosts`, next to the account's own key, never
 in SQLite.
@@ -1316,6 +1316,23 @@ in SQLite.
    git push. The volume clone (milestone M19, which runs inside a throwaway
    container) gets the trusted line on stdin ahead of the private key and
    writes it to its own temp file with the same strict setting.
+
+### Existing projects on the NAS (spec section 6.11, items 8 to 10)
+
+`src/server/nas-projects/` holds this feature, and `src/web/components/NasPanel.tsx` shows it on the project page.
+
+1. `GET /api/projects/:id/nas` returns `status`. Its `mode` is `link`, `push`, or `none`. It never reaches the NAS.
+2. `POST /api/projects/:id/nas/link/preview` and `POST /api/projects/:id/nas/link` put a project without an `origin` on the NAS.
+   The body takes `accountId`, `repoName`, and `includeSecrets`.
+3. `POST /api/projects/:id/nas/push/preview` and `POST /api/projects/:id/nas/push` push one `branch`.
+4. Each action call also takes the preview's `planKey`. ACC plans again and answers 409 with the new preview when anything changed.
+   Otherwise it answers 200 with `result`, which holds `ok` and the `steps`.
+5. `clean-repo.ts` makes a temporary bare repo that borrows the project's commits through git's `alternates` file.
+   Every git command that uses the NAS key runs there. An agent can write to the project's own `.git/config`, and that file could send the push to another repo or run a program.
+   `project-git.ts` reads the project's repo, and no git command that writes runs in it. `safe-dir.ts` makes ACC's own small changes there and follows no symbolic link.
+6. `leave-out.ts` holds the patterns for dependency folders and the names that suggest a secret.
+7. ACC builds the first commit in its own repo outside the folder, and then renames the finished repo to `.git`. A failure before that leaves the folder as it was. A failed NAS step keeps the commit, and the panel offers the action again.
+8. `test/nas-projects.test.ts` and `test/e2e/nas.spec.ts` run real git against a fixture folder. A stand-in for `ssh` runs each remote command locally.
 
 ### Project settings API (spec section 6.12, items 4 and 5)
 
