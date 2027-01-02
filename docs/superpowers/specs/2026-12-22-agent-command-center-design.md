@@ -1493,6 +1493,11 @@ builder runs that skill when building the front end.
 9. **Setup.** Takes over every page on a new instance until a project can be
    added ([Phase 8 spec](2026-12-24-first-run-setup-and-accounts-design.md), section 4). After setup, a check that fails shows a "Setup
    needs attention" banner on every page instead.
+10. **The header.** Dave decided on 2027-01-01 that the header shows neither
+    the "ACC" mark nor the name "Agent Command Center", because both led to
+    the same page as the Home tab. The Home tab comes first. The browser
+    tab's title still carries the name. The setup screen has no tabs, so its
+    header shows the name as plain text.
 
 ### 6.17 Running the app every day
 

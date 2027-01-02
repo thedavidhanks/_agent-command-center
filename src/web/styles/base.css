@@ -171,24 +171,7 @@ main:focus {
   outline-color: var(--rail-ink);
 }
 
-.rail-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  flex: none;
-}
-.rail-mark {
-  display: inline-grid;
-  place-items: center;
-  height: 1.75rem;
-  padding: 0 0.45rem;
-  border-radius: var(--radius-sm);
-  background: var(--rail-ink);
-  color: var(--rail);
-  font-weight: 750;
-  font-size: var(--fs-sm);
-  letter-spacing: 0.06em;
-}
+/* The setup screen has no tabs, so it shows the app's name as plain text. */
 .rail-name {
   font-weight: 600;
   font-size: var(--fs-sm);
@@ -278,6 +261,10 @@ main:focus {
   gap: var(--s-3);
   flex: none;
 }
+/* While ACC loads, the status stands alone. It keeps its place on the right. */
+.rail-status:only-child {
+  margin-left: auto;
+}
 .rail-count {
   padding: 0.3rem 0.7rem;
   border-radius: 999px;
@@ -326,16 +313,6 @@ main:focus {
   background: var(--rail-hot);
 }
 
-@media (max-width: 1100px) {
-  .rail-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-}
 @media (max-width: 860px) {
   .rail {
     flex-wrap: wrap;

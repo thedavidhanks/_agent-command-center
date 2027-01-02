@@ -17,6 +17,17 @@ test('Projects lists the fixture projects grouped by folder', async ({ page }) =
   await expect(page.getByText('A small web app that tracks climbing routes')).toBeVisible();
 });
 
+test('The header starts with the Home tab and shows no second brand link to Home', async ({ page }) => {
+  await page.goto('/projects');
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('link').first()).toHaveText('Home');
+  await expect(header.locator('a[href="/"]')).toHaveCount(1);
+  await expect(header).not.toContainText('Agent Command Center');
+  await header.getByRole('link', { name: 'Home' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(header.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+});
+
 test('Search narrows the projects', async ({ page }) => {
   await page.goto('/projects');
   await expect(page.getByTestId('project-row')).toHaveCount(6);
